@@ -26,7 +26,7 @@ describe('FEAT-ADMIN-04: Policies Schema & UTF-8 Byte Limit Tests', () => {
 
     const invalidResult = PolicyContentSchema.safeParse(over100KiB);
     assert.strictEqual(invalidResult.success, false);
-    assert.match(invalidResult.error!.errors[0].message, /100 KiB/);
+    assert.match(invalidResult.error!.issues[0].message, /100 KiB/);
   });
 
   it('correctly calculates multi-byte UTF-8 emoji and non-ASCII characters against byte limit', () => {
@@ -50,7 +50,7 @@ describe('FEAT-ADMIN-04: Policies Schema & UTF-8 Byte Limit Tests', () => {
 
     const invalidEmoji = PolicyContentSchema.safeParse(overEmoji);
     assert.strictEqual(invalidEmoji.success, false);
-    assert.match(invalidEmoji.error!.errors[0].message, /100 KiB/);
+    assert.match(invalidEmoji.error!.issues[0].message, /100 KiB/);
   });
 
   it('validates UpdatePolicySchema requiring valid action and positive base revision', () => {
