@@ -419,6 +419,7 @@ metadata:
   labels:
     app: nst-migration
 spec:
+  activeDeadlineSeconds: ${TIMEOUT_SECS}
   backoffLimit: 1
   template:
     metadata:
@@ -451,7 +452,7 @@ spec:
               fi
 
               echo "Executing Prisma migrate deploy..."
-              exec /app/node_modules/.bin/prisma migrate deploy --schema=packages/database/prisma/schema.prisma
+              /app/node_modules/.bin/prisma migrate deploy --schema=packages/database/prisma/schema.prisma
           envFrom:
             - secretRef:
                 name: nst-db-admin-secrets
@@ -487,6 +488,9 @@ kubectl get pods -l app=nst-migration -n "${NAMESPACE}" -o wide || true
 
 echo "--- Recent Events in ${NAMESPACE} ---"
 kubectl get events -n "${NAMESPACE}" --sort-by='.metadata.creationTimestamp' | tail -n 15 || true
+
+echo ">>> Cleaning up failed/timed-out migration Job '${JOB_NAME}' so future runs are not blocked..."
+kubectl delete job "${JOB_NAME}" --namespace="${NAMESPACE}" --ignore-not-found --wait=false || true
 
 if [ -n "$GITHUB_STEP_SUMMARY" ]; then
   cat << EOF >> "$GITHUB_STEP_SUMMARY"
