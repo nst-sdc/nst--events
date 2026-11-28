@@ -427,16 +427,6 @@ spec:
         app: nst-migration
     spec:
       restartPolicy: Never
-      affinity:
-        nodeAffinity:
-          preferredDuringSchedulingIgnoredDuringExecution:
-            - weight: 100
-              preference:
-                matchExpressions:
-                  - key: kubernetes.io/hostname
-                    operator: NotIn
-                    values:
-                      - nst-n10
       imagePullSecrets:
         - name: ghcr-pull-secret
       containers:
@@ -462,7 +452,48 @@ spec:
               fi
 
               echo "Executing Prisma migrate deploy..."
-              /app/node_modules/.bin/prisma migrate deploy --schema=packages/database/prisma/schema.prisma
+              node -e '
+                const { spawn } = require("child_process");
+                const child = spawn(
+                  "/app/node_modules/.bin/prisma",
+                  ["migrate", "deploy", "--schema=packages/database/prisma/schema.prisma"],
+                  { stdio: ["ignore", "pipe", "pipe"] }
+                );
+                let out = "";
+                let err = "";
+                let exitTimer = null;
+                const maybeExitOnEacces = () => {
+                  const ok = /(No pending migrations to apply\.|All migrations have been successfully applied\.)/.test(out);
+                  const eacces = /\[schema-engine\] error: Error: kill EACCES/.test(err);
+                  if (ok && eacces && !exitTimer) {
+                    exitTimer = setTimeout(() => {
+                      console.log(">>> Prisma migrate deploy completed; exiting 0 after schema-engine kill EACCES.");
+                      process.exit(0);
+                    }, 2000);
+                    exitTimer.unref();
+                  }
+                };
+                child.stdout.on("data", (d) => {
+                  const s = d.toString();
+                  out += s;
+                  process.stdout.write(s);
+                  maybeExitOnEacces();
+                });
+                child.stderr.on("data", (d) => {
+                  const s = d.toString();
+                  err += s;
+                  process.stderr.write(s);
+                  maybeExitOnEacces();
+                });
+                child.on("close", (code) => {
+                  if (exitTimer) clearTimeout(exitTimer);
+                  process.exit(code ?? 1);
+                });
+                child.on("error", (e) => {
+                  console.error(e);
+                  process.exit(1);
+                });
+              '
           envFrom:
             - secretRef:
                 name: nst-db-admin-secrets
