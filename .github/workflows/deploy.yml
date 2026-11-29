@@ -44,8 +44,14 @@ jobs:
 
       - name: Determine Target Commit SHA
         id: vars
+        env:
+          RAW_TARGET_SHA: ${{ inputs.target_sha || github.event.workflow_run.head_sha || github.sha }}
         run: |
-          TARGET_SHA="${{ inputs.target_sha || github.event.workflow_run.head_sha || github.sha }}"
+          if ! printf '%s' "${RAW_TARGET_SHA}" | grep -Eq '^[a-fA-F0-9]{7,40}$'; then
+            echo "Invalid target_sha format" >&2
+            exit 1
+          fi
+          TARGET_SHA="${RAW_TARGET_SHA}"
           SHORT_SHA=$(git rev-parse --short "${TARGET_SHA}")
           echo "target_sha=${TARGET_SHA}" >> "$GITHUB_OUTPUT"
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
@@ -285,7 +291,7 @@ jobs:
           EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID: 319324933029-901cuprefv2br5qtdradc7e8t5vij3or.apps.googleusercontent.com
         run: |
           cd apps/mobile
-          npx --yes eas-cli update --channel production --environment production --message "Deploy ${{ needs.deploy.outputs.short_sha }}: auto-update" --non-interactive
+          eas update --channel production --environment production --message "Deploy ${{ needs.deploy.outputs.short_sha }}: auto-update" --non-interactive
 
       - name: Mobile OTA Summary
         if: always()

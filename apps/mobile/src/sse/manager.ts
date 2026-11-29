@@ -4,23 +4,27 @@ type SSECallback = (data: any) => void;
 
 export class SSEManager {
   private url: string;
-  private token: string;
+  private getToken: () => string | null;
   private eventSource: EventSource | null = null;
   private reconnectAttempt: number = 0;
   private lastEventId: string | null = null;
   private heartbeatTimeout: any = null;
+  private reconnectTimeout: any = null;
   private listeners: Map<string, SSECallback[]> = new Map();
 
-  constructor(url: string, token: string) {
+  constructor(url: string, tokenOrGetter: string | (() => string | null)) {
     this.url = url;
-    this.token = token;
+    this.getToken = typeof tokenOrGetter === 'function' ? tokenOrGetter : () => tokenOrGetter;
   }
 
   connect() {
     if (this.eventSource) return;
 
+    const token = this.getToken();
+    if (!token) return;
+
     const headers: Record<string, string> = {
-      Authorization: `Bearer ${this.token}`,
+      Authorization: `Bearer ${token}`,
     };
 
     if (this.lastEventId) {
@@ -102,12 +106,20 @@ export class SSEManager {
 
     this.reconnectAttempt++;
 
-    setTimeout(() => {
+    if (this.reconnectTimeout) {
+      clearTimeout(this.reconnectTimeout);
+    }
+    this.reconnectTimeout = setTimeout(() => {
+      this.reconnectTimeout = null;
       this.connect();
     }, totalDelay);
   }
 
   disconnect() {
+    if (this.reconnectTimeout) {
+      clearTimeout(this.reconnectTimeout);
+      this.reconnectTimeout = null;
+    }
     if (this.eventSource) {
       this.eventSource.removeAllEventListeners();
       this.eventSource.close();

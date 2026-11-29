@@ -22,8 +22,11 @@ coverage/
 
 # Environment
 .env
+**/.env
 .env.local
 .env.*.local
+**/.env.*
+infrastructure/kubernetes/*.local*
 
 # OS / IDE
 .DS_Store

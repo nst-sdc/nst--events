@@ -7,9 +7,9 @@ export const createClub = async (
   callerId: string,
   data: { name: string; description?: string; initial_admin_id: string; banner_url?: string | null }
 ) => {
-  return withUserContext(callerId, async (tx) => {
+  const club = await withUserContext(callerId, async (tx) => {
     try {
-      const club = await tx.club.create({
+      const created = await tx.club.create({
         data: {
           name: data.name,
           description: data.description,
@@ -24,7 +24,7 @@ export const createClub = async (
         },
       });
       await tx.$executeRaw`SELECT increment_user_security_version(${data.initial_admin_id}::uuid)`;
-      return club;
+      return created;
     } catch (err: any) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
         throw new ConflictError('Club name already exists');
@@ -33,6 +33,13 @@ export const createClub = async (
       throw err;
     }
   });
+  await withUserContext(data.initial_admin_id, async (tx) => {
+    await tx.refreshToken.updateMany({
+      where: { userId: data.initial_admin_id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+  });
+  return club;
 };
 
 export const updateClub = async (
@@ -223,7 +230,7 @@ export const addMember = async (
   userId: string,
   role: ClubRole
 ) => {
-  return withUserContext(callerId, async (tx) => {
+  const result = await withUserContext(callerId, async (tx) => {
     try {
       const membership = await tx.clubMembership.create({
         data: {
@@ -241,6 +248,13 @@ export const addMember = async (
       mapDatabaseError(err);
     }
   });
+  await withUserContext(userId, async (tx) => {
+    await tx.refreshToken.updateMany({
+      where: { userId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+  });
+  return result;
 };
 
 export const updateMemberRole = async (
@@ -249,7 +263,7 @@ export const updateMemberRole = async (
   userId: string,
   role: ClubRole
 ) => {
-  return withUserContext(callerId, async (tx) => {
+  const result = await withUserContext(callerId, async (tx) => {
     const membership = await tx.clubMembership.findFirst({
       where: { clubId, userId, deletedAt: null },
     });
@@ -292,10 +306,19 @@ export const updateMemberRole = async (
       mapDatabaseError(err);
     }
   });
+  if (result) {
+    await withUserContext(userId, async (tx) => {
+      await tx.refreshToken.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    });
+  }
+  return result;
 };
 
 export const removeMember = async (callerId: string, clubId: string, userId: string) => {
-  return withUserContext(callerId, async (tx) => {
+  const removed = await withUserContext(callerId, async (tx) => {
     const membership = await tx.clubMembership.findFirst({
       where: { clubId, userId, deletedAt: null },
     });
@@ -316,6 +339,15 @@ export const removeMember = async (callerId: string, clubId: string, userId: str
       mapDatabaseError(err);
     }
   });
+  if (removed) {
+    await withUserContext(userId, async (tx) => {
+      await tx.refreshToken.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    });
+  }
+  return removed;
 };
 
 export const searchClubs = async (

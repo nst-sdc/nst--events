@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import { renderMarkdownToSafeHtml } from '@/lib/server-markdown';
+import { escapeHtml, renderMarkdownToSafeHtml } from '@/lib/server-markdown';
 
 export const dynamic = 'force-dynamic';
 
@@ -137,7 +137,7 @@ function renderPolicyPageHtml(policy: {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>${policy.title || 'Privacy Policy — NST Events'}</title>
+  <title>${escapeHtml(policy.title || 'Privacy Policy — NST Events')}</title>
   <meta name="description" content="NST Events Privacy Policy, data retention, and student privacy rights." />
   <link rel="icon" href="/favicon.ico" />
   <style>
@@ -217,15 +217,15 @@ function renderPolicyPageHtml(policy: {
 <body>
   <div id="stale-warning-banner" role="alert"></div>
 
-  <div id="privacy-policy-root" class="container" data-origin-timestamp="${policy.published_at || ''}">
+  <div id="privacy-policy-root" class="container" data-origin-timestamp="${escapeHtml(String(policy.published_at || ''))}">
     <header class="header">
       <h1 style="font-size: 2.25rem; font-weight: 800; letter-spacing: -0.025em; margin: 0 0 0.5rem 0; color: #09090b;">
-        ${policy.title || 'Privacy Policy — NST Events'}
+        ${escapeHtml(policy.title || 'Privacy Policy — NST Events')}
       </h1>
       <div class="badge-bar">
         <span class="badge-pill badge-live">● Verified Active</span>
-        <span class="badge-pill">Version ${policy.published_version}</span>
-        <span><strong>Published:</strong> ${formattedDate}</span>
+        <span class="badge-pill">Version ${escapeHtml(String(policy.published_version ?? ''))}</span>
+        <span><strong>Published:</strong> ${escapeHtml(formattedDate)}</span>
       </div>
     </header>
 

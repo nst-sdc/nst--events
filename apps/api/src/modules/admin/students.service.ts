@@ -154,6 +154,16 @@ export const studentsService = {
         },
       });
 
+      return { updated, revokedUserId: user?.id ?? null };
+    }).then(async ({ updated, revokedUserId }) => {
+      if (revokedUserId) {
+        await withUserContext(revokedUserId, async (tx) => {
+          await tx.refreshToken.updateMany({
+            where: { userId: revokedUserId, revokedAt: null },
+            data: { revokedAt: new Date() },
+          });
+        });
+      }
       return updated;
     });
   },

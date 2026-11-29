@@ -49,7 +49,7 @@ export async function loginWithIdToken(
   const domain = normalizedEmail.split('@')[1];
 
   const ALLOWED_DOMAINS = env.ALLOWED_EMAIL_DOMAINS.split(',').map((d) => d.trim().toLowerCase());
-  const isReviewerException = isReviewerEmail(normalizedEmail);
+  const isReviewerException = env.ENABLE_STORE_REVIEWER_LOGIN && isReviewerEmail(normalizedEmail);
 
   if (!isReviewerException && !ALLOWED_DOMAINS.includes(domain)) {
     throw new ForbiddenError('INSTITUTIONAL_DOMAIN_NOT_ALLOWED');
@@ -294,12 +294,23 @@ export async function refreshTokens(
       throw new UnauthorizedError('Refresh token expired');
     }
 
-    // 4. Check user soft-delete
+    // 4. Check user soft-delete and active student directory status
     const user = await tx.user.findUnique({
       where: { id: existingToken.user_id },
     });
     if (!user || user.deletedAt !== null) {
       throw new ForbiddenError('Account deactivated');
+    }
+
+    const normalizedEmail = user.email.trim().toLowerCase();
+    const domain = normalizedEmail.split('@')[1];
+    if (domain === 'adypu.edu.in') {
+      const studentLookup = await tx.$queryRaw<Array<{ status: string }>>`
+        SELECT * FROM lookup_authorized_student(${normalizedEmail})
+      `;
+      if (!studentLookup || studentLookup.length === 0 || studentLookup[0].status !== 'ACTIVE') {
+        throw new ForbiddenError('STUDENT_ACCESS_NOT_AUTHORIZED');
+      }
     }
 
     // 5. Normal rotation: revoke this row, insert child row with same family_id

@@ -50,8 +50,18 @@ spec:
             - /bin/sh
             - -c
             - until nc -z -w 2 nst-postgres-service 5432; do echo "Waiting for nst-postgres-service:5432..."; sleep 2; done; echo "Postgres is ready."
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: api
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           image: ghcr.io/nst-sdc/nst-api:latest
           imagePullPolicy: IfNotPresent
           ports:

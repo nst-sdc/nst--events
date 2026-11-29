@@ -138,13 +138,21 @@ export const apiClient = async <T = any>(endpoint: string, options: RequestInit 
   }
 
   // Ensure credentials (cookies) are sent with every request
+  const controller = !options.signal ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 15000) : null;
   const fetchOptions: RequestInit = {
     ...options,
     headers,
+    ...(controller ? { signal: controller.signal } : {}),
     credentials: (endpoint === '/auth/refresh' || endpoint === '/auth/logout') ? 'include' : 'omit',
   };
 
-  let response = await fetch(`${API_BASE_URL}${endpoint}`, fetchOptions);
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${endpoint}`, fetchOptions);
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
   let requestId = response.headers.get('x-request-id') || undefined;
 
   // Intercept 401 Unauthorized for transparent refresh & retry (exactly once)

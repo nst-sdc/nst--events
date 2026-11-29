@@ -427,6 +427,16 @@ spec:
         app: nst-migration
     spec:
       restartPolicy: Never
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: NotIn
+                    values:
+                      - nst-n10
       imagePullSecrets:
         - name: ghcr-pull-secret
       containers:

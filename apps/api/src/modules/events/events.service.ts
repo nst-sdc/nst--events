@@ -372,7 +372,6 @@ export const listEvents = async (callerId: string, query: ListEventsQuery): Prom
       include: { 
         eventClubs: { include: { club: true } }, 
         eventAudienceBatches: true,
-        _count: { select: { eventRegistrations: { where: { deletedAt: null, registrationStatus: { not: 'CANCELLED' } } } } },
       },
     });
 
@@ -383,39 +382,47 @@ export const listEvents = async (callerId: string, query: ListEventsQuery): Prom
     let finalItems: any = items;
     if (items.length > 0) {
       const ids = items.map((i) => i.id);
-      const geo = await tx.$queryRaw<{ id: string; geojson: string }[]>`
-        SELECT id, ST_AsGeoJSON(location_geofence) as geojson 
-        FROM events 
-        WHERE id IN (${Prisma.join(ids.map(id => Prisma.sql`${id}::uuid`))})
-      `;
+      const [geo, participantCountsResult, attentionResult, timeResult] = await Promise.all([
+        tx.$queryRaw<{ id: string; geojson: string }[]>`
+          SELECT id, ST_AsGeoJSON(location_geofence) as geojson
+          FROM events
+          WHERE id IN (${Prisma.join(ids.map(id => Prisma.sql`${id}::uuid`))})
+        `,
+        // Authoritative individual participant count via SECURITY DEFINER RPC (matches getEventById, avoids student RLS undercount)
+        tx.$queryRaw<{ event_id: string; participant_count: number }[]>`
+          SELECT e_id AS event_id, public.get_event_participant_count(e_id) AS participant_count
+          FROM unnest(${ids}::uuid[]) AS e_id
+        `,
+        tx.$queryRaw<{ event_id: string; below_minimum_team_count: number }[]>`
+          SELECT
+            e.id as event_id,
+            COUNT(t.id)::int as below_minimum_team_count
+          FROM events e
+          JOIN teams t ON t.event_id = e.id
+          WHERE e.id IN (${Prisma.join(ids.map(id => Prisma.sql`${id}::uuid`))})
+            AND t.status = 'REGISTERED'
+            AND t.deleted_at IS NULL
+            AND e.deleted_at IS NULL
+            AND e.registration_type = 'TEAM'
+            AND e.metadata->>'minimum_team_size' IS NOT NULL
+            AND (
+              SELECT COUNT(*) FROM event_registrations er
+              WHERE er.team_id = t.id AND er.deleted_at IS NULL
+            ) < (e.metadata->>'minimum_team_size')::int
+          GROUP BY e.id
+        `,
+        tx.$queryRaw<{ now: Date }[]>`SELECT now() as now`,
+      ]);
       const geoMap = new Map(geo.map((g) => [g.id, g.geojson ? JSON.parse(g.geojson) : null]));
-      
-      const attentionResult = await tx.$queryRaw<{ event_id: string; below_minimum_team_count: number }[]>`
-        SELECT
-          e.id as event_id,
-          COUNT(t.id)::int as below_minimum_team_count
-        FROM events e
-        JOIN teams t ON t.event_id = e.id
-        WHERE e.id IN (${Prisma.join(ids.map(id => Prisma.sql`${id}::uuid`))})
-          AND t.status = 'REGISTERED'
-          AND t.deleted_at IS NULL
-          AND e.deleted_at IS NULL
-          AND e.registration_type = 'TEAM'
-          AND e.metadata->>'minimum_team_size' IS NOT NULL
-          AND (
-            SELECT COUNT(*) FROM event_registrations er
-            WHERE er.team_id = t.id AND er.deleted_at IS NULL
-          ) < (e.metadata->>'minimum_team_size')::int
-        GROUP BY e.id
-      `;
+      const participantCountMap = new Map(
+        participantCountsResult.map((p) => [p.event_id, Number(p.participant_count) || 0])
+      );
       const attentionMap = new Map(attentionResult.map((a) => [a.event_id, a.below_minimum_team_count]));
-      
-      const timeResult = await tx.$queryRaw<{ now: Date }[]>`SELECT now() as now`;
       const dbNow = timeResult[0].now;
 
       finalItems = items.map((item) => {
-        const { eventAudienceBatches, _count, ...rest } = item;
-        const participantCount = _count?.eventRegistrations ?? 0;
+        const { eventAudienceBatches, ...rest } = item;
+        const participantCount = participantCountMap.get(item.id) ?? 0;
         return {
           ...rest,
           participantCount,
@@ -771,7 +778,7 @@ export const deleteEvent = async (callerId: string, eventId: string) => {
 };
 
 export const cancelEvent = async (callerId: string, eventId: string, reason: string) => {
-  return withUserContext(callerId, async (tx) => {
+  const txResult = await withUserContext(callerId, async (tx) => {
     const existing = await tx.event.findUnique({
       where: { id: eventId },
       select: { id: true, title: true, state: true, deletedAt: true },
@@ -820,39 +827,62 @@ export const cancelEvent = async (callerId: string, eventId: string, reason: str
         select: { userId: true },
       });
 
-      const uniqueUserIds = Array.from(new Set(attendees.map((a: any) => a.userId)));
-
-      for (const uid of uniqueUserIds) {
-        try {
-          await enqueueNotification({
-            tx,
-            userId: uid,
-            type: 'EVENT_CANCELLED',
-            title: `Event Cancelled: ${existing.title}`,
-            body: reason || `The event "${existing.title}" has been cancelled.`,
-            metadata: {
-              schema_version: 1,
-              routing: {
-                target: 'event_details',
-                fallback: `/student/events/${eventId}`,
-                params: { eventId },
-              },
-              entity_ids: {
-                event_id: eventId,
-              },
-            },
-            preferenceGate: 'event_reminders',
-            priority: 'HIGH',
-            idempotencyString: `event-cancelled-${eventId}`,
-          });
-        } catch (notifErr) {
-          logger.error({ err: notifErr, userId: uid, eventId }, 'Failed to enqueue cancellation notification for recipient');
-        }
-      }
+      const uniqueUserIds = Array.from(new Set(attendees.map((a: any) => a.userId as string)));
+      return { updatedEvent, uniqueUserIds, eventTitle: existing.title };
     }
 
-    return updatedEvent;
+    return { updatedEvent, uniqueUserIds: [] as string[], eventTitle: existing.title };
   });
+
+  if ('id' in txResult && !('updatedEvent' in txResult)) {
+    return txResult;
+  }
+
+  const { updatedEvent, uniqueUserIds, eventTitle } = txResult as {
+    updatedEvent: any;
+    uniqueUserIds: string[];
+    eventTitle: string;
+  };
+
+  const BATCH_SIZE = 25;
+  for (let i = 0; i < uniqueUserIds.length; i += BATCH_SIZE) {
+    const batch = uniqueUserIds.slice(i, i + BATCH_SIZE);
+    try {
+      await withUserContext(callerId, async (tx) => {
+        for (const uid of batch) {
+          try {
+            await enqueueNotification({
+              tx,
+              userId: uid,
+              type: 'EVENT_CANCELLED',
+              title: `Event Cancelled: ${eventTitle}`,
+              body: reason || `The event "${eventTitle}" has been cancelled.`,
+              metadata: {
+                schema_version: 1,
+                routing: {
+                  target: 'event_details',
+                  fallback: `/student/events/${eventId}`,
+                  params: { eventId },
+                },
+                entity_ids: {
+                  event_id: eventId,
+                },
+              },
+              preferenceGate: 'event_reminders',
+              priority: 'HIGH',
+              idempotencyString: `event-cancelled-${eventId}`,
+            });
+          } catch (notifErr) {
+            logger.error({ err: notifErr, userId: uid, eventId }, 'Failed to enqueue cancellation notification for recipient');
+          }
+        }
+      });
+    } catch (batchErr) {
+      logger.error({ err: batchErr, eventId }, 'Failed to enqueue cancellation notification batch');
+    }
+  }
+
+  return updatedEvent;
 };
 
 export const archiveEvent = async (callerId: string, eventId: string) => {
@@ -951,7 +981,7 @@ export const submitForApproval = async (callerId: string, eventId: string) => {
 };
 
 export const approveEvent = async (callerId: string, eventId: string) => {
-  return withUserContext(callerId, async (tx) => {
+  const { recipients, eventTitle, clubName, primaryClubId } = await withUserContext(callerId, async (tx) => {
     const event = await tx.event.findUnique({
       where: { id: eventId },
       include: { eventClubs: { include: { club: true } } },
@@ -982,28 +1012,48 @@ export const approveEvent = async (callerId: string, eventId: string) => {
       select: { userId: true },
     });
 
-    const recipients = new Set(members.map(m => m.userId));
-
-    for (const userId of recipients) {
-      await enqueueNotification({
-        tx,
-        userId,
-        type: 'EVENT_APPROVED',
-        title: `New Event: ${event.title}`,
-        body: `${clubName} just published a new event!`,
-        metadata: {
-          schema_version: 1,
-          routing: { target: `/events/${eventId}`, fallback: '/events', params: { event_id: eventId } },
-          entity_ids: { event_id: eventId, club_id: event.eventClubs[0]?.clubId },
-          action_payload: { status: 'PUBLISHED' },
-        },
-        preferenceGate: 'club_announcements',
-        idempotencyString: `EVENT_APPROVED${userId}${eventId}published`,
-      });
-    }
-
-    return { state: 'PUBLISHED' };
+    const recipients = Array.from(new Set(members.map(m => m.userId)));
+    return {
+      recipients,
+      eventTitle: event.title,
+      clubName,
+      primaryClubId: event.eventClubs[0]?.clubId,
+    };
   });
+
+  const BATCH_SIZE = 25;
+  for (let i = 0; i < recipients.length; i += BATCH_SIZE) {
+    const batch = recipients.slice(i, i + BATCH_SIZE);
+    try {
+      await withUserContext(callerId, async (tx) => {
+        for (const userId of batch) {
+          try {
+            await enqueueNotification({
+              tx,
+              userId,
+              type: 'EVENT_APPROVED',
+              title: `New Event: ${eventTitle}`,
+              body: `${clubName} just published a new event!`,
+              metadata: {
+                schema_version: 1,
+                routing: { target: `/events/${eventId}`, fallback: '/events', params: { event_id: eventId } },
+                entity_ids: { event_id: eventId, club_id: primaryClubId },
+                action_payload: { status: 'PUBLISHED' },
+              },
+              preferenceGate: 'club_announcements',
+              idempotencyString: `EVENT_APPROVED${userId}${eventId}published`,
+            });
+          } catch (notifErr) {
+            logger.error({ err: notifErr, userId, eventId }, 'Failed to enqueue approval notification for recipient');
+          }
+        }
+      });
+    } catch (batchErr) {
+      logger.error({ err: batchErr, eventId }, 'Failed to enqueue approval notification batch');
+    }
+  }
+
+  return { state: 'PUBLISHED' };
 };
 
 export const rejectEvent = async (callerId: string, eventId: string, reason: string) => {

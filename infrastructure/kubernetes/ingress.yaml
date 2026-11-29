@@ -44,13 +44,6 @@ spec:
                 name: nst-api-service
                 port:
                   number: 80
-          - path: /webhooks
-            pathType: Prefix
-            backend:
-              service:
-                name: nst-api-service
-                port:
-                  number: 80
           - path: /
             pathType: Prefix
             backend:

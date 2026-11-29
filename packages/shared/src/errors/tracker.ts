@@ -73,6 +73,27 @@ const DEFAULT_SENSITIVE_KEYS = new Set([
   'code',
 ]);
 
+const SUBSTRING_SENSITIVE_KEYS = [
+  'secret',
+  'password',
+  'token',
+  'cookie',
+  'authorization',
+  'totp',
+  'nonce',
+  'api_key',
+  'apikey',
+  'session_id',
+  'qr_secret',
+  'qrsecret',
+];
+
+function scrubStringSecrets(input: string): string {
+  return input
+    .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/([?&](?:token|access_token|refresh_token|secret|code|nonce)=)[^&\s]+/gi, '$1[REDACTED]');
+}
+
 /**
  * Deeply scrubs sensitive keys and values from objects before transmission
  */
@@ -89,7 +110,10 @@ export function scrubSensitiveData<T>(data: T, customKeys?: Set<string>): T {
   const cleaned: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
     const lowerKey = key.toLowerCase();
-    if (sensitiveKeys.has(lowerKey) || lowerKey.includes('secret') || lowerKey.includes('password') || lowerKey.includes('token')) {
+    if (
+      sensitiveKeys.has(lowerKey) ||
+      SUBSTRING_SENSITIVE_KEYS.some((sub) => lowerKey.includes(sub))
+    ) {
       cleaned[key] = '[REDACTED]';
     } else if (typeof value === 'object' && value !== null) {
       cleaned[key] = scrubSensitiveData(value, sensitiveKeys);
@@ -112,6 +136,7 @@ export class ErrorTracker {
   private capturedEvents: CapturedErrorEvent[] = [];
   private currentUser: { id?: string; email?: string; role?: string } | null = null;
   private maxBreadcrumbs = 30;
+  private maxCapturedEvents = 100;
 
   public init(config: ErrorTrackerConfig): void {
     this.config = {
@@ -158,8 +183,8 @@ export class ErrorTracker {
       service: this.config.serviceName,
       environment: this.config.environment || 'development',
       level,
-      message: errObj.message || 'Error',
-      stack: errObj.stack,
+      message: scrubStringSecrets(errObj.message || 'Error'),
+      stack: errObj.stack ? scrubStringSecrets(errObj.stack) : undefined,
       userId: context?.userId || this.currentUser?.id,
       requestId: context?.requestId,
       tags: context?.tags ? (scrubSensitiveData(context.tags, this.sensitiveKeys) as Record<string, string>) : {},
@@ -168,6 +193,9 @@ export class ErrorTracker {
     };
 
     this.capturedEvents.push(event);
+    if (this.capturedEvents.length > this.maxCapturedEvents) {
+      this.capturedEvents.shift();
+    }
 
     if (this.config.onCapture) {
       try {

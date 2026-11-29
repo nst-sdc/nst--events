@@ -444,13 +444,13 @@ export class AttendanceService {
         where,
         take: limit + 1,
         ...(cursor && { cursor: { id: cursor }, skip: 1 }),
-        orderBy: { markedAt: 'desc' },
+        orderBy: [{ markedAt: 'desc' }, { id: 'desc' }],
         include: { user: { select: { id: true, fullName: true, email: true } } },
       });
       let nextCursor = undefined;
       if (records.length > limit) {
-        const nextItem = records.pop();
-        nextCursor = nextItem!.id;
+        records.pop();
+        nextCursor = records[records.length - 1]?.id;
       }
       return { data: records, nextCursor };
     });
@@ -466,7 +466,7 @@ export class AttendanceService {
         },
         take: limit + 1,
         ...(cursor && { cursor: { id: cursor }, skip: 1 }),
-        orderBy: { markedAt: 'desc' },
+        orderBy: [{ markedAt: 'desc' }, { id: 'desc' }],
         include: {
           session: {
             select: {
@@ -491,20 +491,175 @@ export class AttendanceService {
       });
       let nextCursor = undefined;
       if (records.length > limit) {
-        const nextItem = records.pop();
-        nextCursor = nextItem!.id;
+        records.pop();
+        nextCursor = records[records.length - 1]?.id;
       }
       return { data: records, nextCursor };
     });
   }
 
+  async getAttendanceRoster(
+    userId: string,
+    eventId: string,
+    query: {
+      session_id: string;
+      search?: string;
+      filter_status?: 'ALL' | 'UNMARKED' | 'PRESENT' | 'ABSENT' | 'EXCUSED';
+      cursor?: string;
+      limit?: number;
+    }
+  ) {
+    const limit = query.limit || 50;
+    const filterStatus = query.filter_status || 'ALL';
+    const rawSearch = query.search?.trim();
+    const searchPattern = rawSearch ? `%${rawSearch.toLowerCase()}%` : null;
+    const exactSearch = rawSearch || null;
+    const cursor = query.cursor || null;
+
+    return withUserContext(userId, async (tx) => {
+      // 1. Verify session belongs to event
+      const session = await tx.attendanceSession.findUnique({
+        where: { id: query.session_id },
+        select: { eventId: true }
+      });
+
+      if (!session) throw new NotFoundError('Session not found');
+      if (session.eventId !== eventId) {
+        throw new NotFoundError('Session not found in this event');
+      }
+
+      // 2. Compute live session-specific summary counters across ALL eligible registrations for this session
+      // Independent of search, filter, and pagination
+      const countsResult = await tx.$queryRaw<
+        {
+          total: bigint;
+          present: bigint;
+          absent: bigint;
+          excused: bigint;
+        }[]
+      >`
+        SELECT 
+          COUNT(*)::bigint AS total,
+          COUNT(CASE WHEN ar.status = 'PRESENT' THEN 1 END)::bigint AS present,
+          COUNT(CASE WHEN ar.status = 'ABSENT' THEN 1 END)::bigint AS absent,
+          COUNT(CASE WHEN ar.status = 'EXCUSED' THEN 1 END)::bigint AS excused
+        FROM event_registrations er
+        LEFT JOIN attendance_records ar 
+          ON ar.session_id = ${query.session_id}::uuid 
+          AND ar.user_id = er.user_id
+        WHERE er.event_id = ${eventId}::uuid 
+          AND er.deleted_at IS NULL 
+          AND er.registration_status = 'REGISTERED'
+      `;
+
+      const total = Number(countsResult[0]?.total ?? 0);
+      const present = Number(countsResult[0]?.present ?? 0);
+      const absent = Number(countsResult[0]?.absent ?? 0);
+      const excused = Number(countsResult[0]?.excused ?? 0);
+      const unmarked = Math.max(0, total - (present + absent + excused));
+
+      const summary = {
+        total,
+        present,
+        absent,
+        unmarked,
+        excused
+      };
+
+      // 3. Fetch paginated roster items with search and filter
+      const items = await tx.$queryRaw<any[]>`
+        SELECT 
+          er.id AS registration_id,
+          er.user_id,
+          u.full_name,
+          u.email,
+          er.registered_at,
+          er.team_id,
+          t.name AS team_name,
+          ar.id AS attendance_id,
+          ar.session_id,
+          ar.status AS attendance_status,
+          ar.method AS attendance_method,
+          ar.marked_at,
+          ar.marked_by,
+          ar.audit_metadata,
+          m.full_name AS marker_name
+        FROM event_registrations er
+        JOIN users u ON er.user_id = u.id
+        LEFT JOIN teams t ON er.team_id = t.id
+        LEFT JOIN attendance_records ar 
+          ON ar.session_id = ${query.session_id}::uuid 
+          AND ar.user_id = er.user_id
+        LEFT JOIN users m ON ar.marked_by = m.id
+        WHERE er.event_id = ${eventId}::uuid 
+          AND er.deleted_at IS NULL 
+          AND er.registration_status = 'REGISTERED'
+          AND (
+            ${searchPattern}::text IS NULL OR
+            LOWER(u.full_name) LIKE ${searchPattern}::text OR
+            LOWER(u.email) LIKE ${searchPattern}::text OR
+            er.id::text = ${exactSearch}::text OR
+            er.user_id::text = ${exactSearch}::text
+          )
+          AND (
+            ${filterStatus}::text = 'ALL' OR
+            (${filterStatus}::text = 'UNMARKED' AND ar.id IS NULL) OR
+            (${filterStatus}::text = 'PRESENT' AND ar.status = 'PRESENT') OR
+            (${filterStatus}::text = 'ABSENT' AND ar.status = 'ABSENT') OR
+            (${filterStatus}::text = 'EXCUSED' AND ar.status = 'EXCUSED')
+          )
+          AND (${cursor}::uuid IS NULL OR er.id > ${cursor}::uuid)
+        ORDER BY er.id ASC
+        LIMIT ${limit + 1}
+      `;
+
+      const has_more = items.length > limit;
+      if (has_more) items.pop();
+
+      const next_cursor = has_more && items.length > 0 ? items[items.length - 1].registration_id : null;
+
+      const data = items.map((row) => ({
+        registrationId: row.registration_id,
+        userId: row.user_id,
+        fullName: row.full_name || 'Unknown',
+        email: row.email,
+        registeredAt: row.registered_at ? new Date(row.registered_at).toISOString() : '',
+        teamId: row.team_id,
+        teamName: row.team_name || null,
+        attendanceRecord: row.attendance_id ? {
+          id: row.attendance_id,
+          sessionId: row.session_id,
+          userId: row.user_id,
+          markedBy: row.marked_by,
+          markedAt: row.marked_at ? new Date(row.marked_at).toISOString() : '',
+          method: row.attendance_method,
+          status: row.attendance_status,
+          auditMetadata: row.audit_metadata || null,
+          marker: row.marked_by ? {
+            id: row.marked_by,
+            fullName: row.marker_name || 'Admin',
+          } : null,
+        } : null,
+      }));
+
+      return {
+        data,
+        summary,
+        pagination: {
+          next_cursor,
+          has_more,
+        },
+      };
+    });
+  }
+
   async manualMarkAttendance(
     userId: string,
-    eventIdOrPayload: string | { session_id: string; user_id: string },
-    maybePayload?: { session_id: string; user_id: string }
+    eventIdOrPayload: string | { session_id: string; user_id: string; status?: 'PRESENT' | 'ABSENT'; reason?: string },
+    maybePayload?: { session_id: string; user_id: string; status?: 'PRESENT' | 'ABSENT'; reason?: string }
   ) {
     let eventId: string | undefined;
-    let payload: { session_id: string; user_id: string };
+    let payload: { session_id: string; user_id: string; status?: 'PRESENT' | 'ABSENT'; reason?: string };
 
     if (typeof eventIdOrPayload === 'string') {
       eventId = eventIdOrPayload;
@@ -512,6 +667,9 @@ export class AttendanceService {
     } else {
       payload = eventIdOrPayload;
     }
+
+    const status = payload.status || 'PRESENT';
+    const reason = payload.reason?.trim() || null;
 
     try {
       const result = await withUserContext(userId, async (tx) => {
@@ -531,18 +689,32 @@ export class AttendanceService {
         });
         
         if (event) {
+          if (event.state === 'CANCELLED') {
+            throw new UnprocessableEntityError('EVENT_CANCELLED (EVENT_LOCKED)');
+          }
+
           const dbTimeResult = await tx.$queryRaw<{ now: Date }[]>`SELECT now() as now`;
           const dbNow = dbTimeResult[0].now;
           const finalDeadline = new Date(event.endTime.getTime() + 24 * 60 * 60 * 1000);
+          const isEffectiveLocked = event.isLocked || (event.state as string) === 'COMPLETED' || event.state === 'ARCHIVED' || dbNow >= finalDeadline;
           
-          if (event.state !== 'PUBLISHED' || event.isLocked || dbNow >= finalDeadline) {
+          if (isEffectiveLocked) {
+            if (!reason) {
+              throw new UnprocessableEntityError('REASON_REQUIRED_FOR_LOCKED_EVENT');
+            }
+          } else if (event.state !== 'PUBLISHED') {
             throw new UnprocessableEntityError('EVENT_LOCKED');
           }
         }
 
         return await tx.$queryRaw<any[]>`
           WITH rpc AS (
-            SELECT * FROM manual_mark_attendance(${payload.session_id}::uuid, ${payload.user_id}::uuid)
+            SELECT * FROM manual_mark_attendance(
+              ${payload.session_id}::uuid,
+              ${payload.user_id}::uuid,
+              ${status}::text,
+              ${reason}::text
+            )
           )
           SELECT rpc.*, current_setting('app.attendance_is_new', true) as is_new
           FROM rpc
@@ -557,6 +729,68 @@ export class AttendanceService {
       mapDatabaseError(error);
     }
   }
+
+  async bulkManualMarkAttendance(
+    userId: string,
+    eventId: string,
+    payload: { session_id: string; user_ids: string[]; reason?: string }
+  ) {
+    const reason = payload.reason?.trim() || null;
+
+    try {
+      const result = await withUserContext(userId, async (tx) => {
+        const session = await tx.attendanceSession.findUnique({
+          where: { id: payload.session_id },
+          select: { eventId: true },
+        });
+
+        if (!session) throw new NotFoundError('Session not found');
+        if (session.eventId !== eventId) {
+          throw new NotFoundError('Session not found in this event');
+        }
+
+        const event = await tx.event.findUnique({
+          where: { id: session.eventId },
+          select: { state: true, isLocked: true, endTime: true }
+        });
+
+        if (event) {
+          if (event.state === 'CANCELLED') {
+            throw new UnprocessableEntityError('EVENT_CANCELLED (EVENT_LOCKED)');
+          }
+
+          const dbTimeResult = await tx.$queryRaw<{ now: Date }[]>`SELECT now() as now`;
+          const dbNow = dbTimeResult[0].now;
+          const finalDeadline = new Date(event.endTime.getTime() + 24 * 60 * 60 * 1000);
+          const isEffectiveLocked = event.isLocked || (event.state as string) === 'COMPLETED' || event.state === 'ARCHIVED' || dbNow >= finalDeadline;
+
+          if (isEffectiveLocked) {
+            if (!reason) {
+              throw new UnprocessableEntityError('REASON_REQUIRED_FOR_LOCKED_EVENT');
+            }
+          } else if (event.state !== 'PUBLISHED') {
+            throw new UnprocessableEntityError('EVENT_LOCKED');
+          }
+        }
+
+        const bulkRes = await tx.$queryRaw<{ processed: number }[]>`
+          SELECT (bulk_manual_mark_attendance(
+            ${payload.session_id}::uuid,
+            ${payload.user_ids}::uuid[],
+            ${reason}::text
+          )->>'processed')::int as processed
+        `;
+
+        return bulkRes[0] || { processed: 0 };
+      });
+
+      return { processed: Number(result.processed || 0), success: true };
+    } catch (error: unknown) {
+      if ((error as any).statusCode) throw error;
+      mapDatabaseError(error);
+    }
+  }
+
 
   async submitAttendanceDispute(userId: string, payload: { session_id: string; reason: string; evidence_urls?: string[] }) {
     try {
@@ -610,13 +844,13 @@ export class AttendanceService {
         where,
         take: limit + 1,
         ...(cursor && { cursor: { id: cursor }, skip: 1 }),
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         include: { user: { select: { id: true, fullName: true } } },
       });
       let nextCursor = undefined;
       if (disputes.length > limit) {
-        const nextItem = disputes.pop();
-        nextCursor = nextItem!.id;
+        disputes.pop();
+        nextCursor = disputes[disputes.length - 1]?.id;
       }
       return { data: disputes, nextCursor };
     });

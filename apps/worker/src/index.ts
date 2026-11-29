@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import express from 'express';
 import { PrismaClient } from '@nst/database';
 import { Expo } from 'expo-server-sdk';
@@ -53,7 +54,29 @@ app.get('/ready', async (req, res) => {
   });
 });
 
+function timingSafeTokenCompare(provided: string, expected: string): boolean {
+  const providedBuf = Buffer.from(provided, 'utf8');
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  if (providedBuf.length !== expectedBuf.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(providedBuf, expectedBuf);
+}
+
 app.get('/metrics', async (req, res) => {
+  const expectedToken = config.METRICS_TOKEN?.trim() || '';
+  if (process.env.NODE_ENV === 'production' && !expectedToken) {
+    res.status(503).json({ error: 'Metrics endpoint not configured' });
+    return;
+  }
+  if (expectedToken) {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token || !timingSafeTokenCompare(token, expectedToken)) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+  }
   try {
     res.set('Content-Type', registry.contentType);
     res.end(await registry.metrics());

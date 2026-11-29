@@ -1,6 +1,19 @@
 import 'dotenv/config';
 import { z } from 'zod';
 
+const envBoolean = (defaultVal: boolean) =>
+  z
+    .preprocess((val) => {
+      if (typeof val === 'boolean') return val;
+      if (typeof val === 'string') {
+        const normalized = val.trim().toLowerCase();
+        if (['true', '1', 'yes'].includes(normalized)) return true;
+        if (['false', '0', 'no', ''].includes(normalized)) return false;
+      }
+      return val;
+    }, z.boolean())
+    .default(defaultVal);
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().default(3001),
@@ -13,7 +26,8 @@ const envSchema = z.object({
   ALLOWED_EMAIL_DOMAINS: z.string().default('adypu.edu.in,newtonschool.co'),
   ALLOWED_ORIGINS: z.string().default('http://localhost:3000,http://localhost:3001'),
   WEB_APP_URL: z.string().url('WEB_APP_URL must be a valid URL').default('http://localhost:3000'),
-  ALLOW_INSECURE_COOKIES_LOCAL_DEV: z.coerce.boolean().default(false),
+  ALLOW_INSECURE_COOKIES_LOCAL_DEV: envBoolean(false),
+  ENABLE_STORE_REVIEWER_LOGIN: envBoolean(false),
   MIN_APP_VERSION: z.string().default('1.0.0'),
   RATE_LIMIT_REPLICAS: z.coerce.number().min(1).default(2),
   RATE_LIMIT_USER_MAX: z.coerce.number().min(1).default(2000),
@@ -36,7 +50,7 @@ const envSchema = z.object({
     .string({ error: 'AUTH_EVENTS_IP_PEPPER is required via environment variable' })
     .min(1, 'AUTH_EVENTS_IP_PEPPER is required via environment variable'),
 
-  AUTH_EVENTS_STORE_RAW_IP: z.coerce.boolean().default(false),
+  AUTH_EVENTS_STORE_RAW_IP: envBoolean(false),
   AUTH_EVENTS_RETENTION_DAYS: z.coerce.number().min(1).default(90),
   METRICS_TOKEN: z.string().default(''),
 }).superRefine((data, ctx) => {
@@ -81,6 +95,11 @@ export function assertProductionConfig(config: Env): void {
     if (!config.METRICS_TOKEN || config.METRICS_TOKEN.trim() === '') {
       throw new Error(
         '[STARTUP_VALIDATION_FAILED] Production startup halted: METRICS_TOKEN must be set in production.'
+      );
+    }
+    if (config.ALLOW_INSECURE_COOKIES_LOCAL_DEV) {
+      throw new Error(
+        '[STARTUP_VALIDATION_FAILED] Production startup halted: ALLOW_INSECURE_COOKIES_LOCAL_DEV must not be true in production.'
       );
     }
   }

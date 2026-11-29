@@ -19,6 +19,8 @@ const configSchema = z.object({
   NOTIFICATION_JOBS_RETENTION_DAYS: z.coerce.number().int().positive().default(7),
   NOTIFICATION_JOBS_RETENTION_INTERVAL_MS: z.coerce.number().int().positive().default(3600000), // 1 hour
   NOTIFICATION_JOBS_PURGE_BATCH_SIZE: z.coerce.number().int().positive().default(500),
+  AUTH_EVENTS_RETENTION_INTERVAL_MS: z.coerce.number().int().positive().default(3600000), // 1 hour
+  METRICS_TOKEN: z.string().default(''),
 });
 
 const parsed = configSchema.safeParse(process.env);

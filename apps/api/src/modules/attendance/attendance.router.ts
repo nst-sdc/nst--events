@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { z } from 'zod';
 import rateLimit from 'express-rate-limit';
 import { authenticate } from '../../middleware/authenticate';
 import { canManageEvent, requireRole } from '../../middleware/authorize';
@@ -7,6 +8,7 @@ import { NotFoundError } from '../../lib/errors';
 import { 
   generateQrSchema, markAttendanceSchema, syncOfflineSchema,
   getEventAttendanceSchema, getMeAttendanceSchema, manualMarkSchema,
+  bulkManualMarkSchema, getAttendanceRosterSchema,
   submitDisputeSchema, getDisputesSchema, resolveDisputeSchema, reviewFlaggedSchema
 } from './attendance.schema';
 import { attendanceService } from './attendance.service';
@@ -118,6 +120,22 @@ attendanceRouter.post(
   }
 );
 
+// GET /events/:id/attendance/roster
+attendanceRouter.get(
+  '/events/:id/attendance/roster',
+  authenticate,
+  validate(getAttendanceRosterSchema),
+  canManageEvent((req) => req.params.id, ['CLUB_ADMIN', 'CORE_MEMBER', 'FACULTY_MENTOR']),
+  async (req, res, next) => {
+    try {
+      const result = await attendanceService.getAttendanceRoster(req.user!.id, req.params.id, req.query as any);
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
 // GET /events/:id/attendance
 attendanceRouter.get(
   '/events/:id/attendance',
@@ -134,10 +152,17 @@ attendanceRouter.get(
   }
 );
 
+const eventIdParamsSchema = z.object({
+  params: z.object({
+    id: z.string().uuid(),
+  }),
+});
+
 // GET /events/:id/attendance/export
 attendanceRouter.get(
   '/events/:id/attendance/export',
   authenticate,
+  validate(eventIdParamsSchema),
   canManageEvent((req) => req.params.id, ['CLUB_ADMIN', 'CORE_MEMBER', 'FACULTY_MENTOR']),
   async (req, res, next) => {
     try {
@@ -179,6 +204,25 @@ attendanceRouter.post(
       const payload = req.body;
       const { is_new, attendance_record } = await attendanceService.manualMarkAttendance(userId, eventId, payload);
       res.status(is_new ? 201 : 200).json(attendance_record);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// POST /events/:id/attendance/manual/bulk
+attendanceRouter.post(
+  '/events/:id/attendance/manual/bulk',
+  authenticate,
+  canManageEvent((req) => req.params.id, ['CLUB_ADMIN']),
+  validate(bulkManualMarkSchema),
+  async (req, res, next) => {
+    try {
+      const userId = req.user!.id;
+      const eventId = req.params.id;
+      const payload = req.body;
+      const result = await attendanceService.bulkManualMarkAttendance(userId, eventId, payload);
+      res.status(200).json(result);
     } catch (error) {
       next(error);
     }

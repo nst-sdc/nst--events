@@ -14,18 +14,27 @@ export async function processAuthEventsRetention(
   const cutoffDate = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 
   try {
-    const deleted = await prisma.authEvent.deleteMany({
-      where: {
-        createdAt: {
-          lt: cutoffDate,
-        },
-      },
-    });
+    let totalDeleted = 0;
+    const BATCH_SIZE = 500;
+    const MAX_BATCHES = 10;
 
-    if (deleted.count > 0) {
-      logger.info({ count: deleted.count, cutoffDate }, '🧹 Purged expired auth_events');
+    for (let i = 0; i < MAX_BATCHES; i++) {
+      const deletedCount: number = await prisma.$executeRaw`
+        DELETE FROM auth_events
+        WHERE id IN (
+          SELECT id FROM auth_events
+          WHERE created_at < ${cutoffDate}
+          LIMIT ${BATCH_SIZE}
+        )
+      `;
+      totalDeleted += deletedCount;
+      if (deletedCount < BATCH_SIZE) break;
     }
-    return deleted.count;
+
+    if (totalDeleted > 0) {
+      logger.info({ count: totalDeleted, cutoffDate }, '🧹 Purged expired auth_events');
+    }
+    return totalDeleted;
   } catch (err: any) {
     logger.error(
       { error: { failure_reason: 'AuthEventsRetentionPurgeError', stack: err.stack } },

@@ -9,7 +9,6 @@ export const adminUsersService = {
   async listUsers(adminUserId: string, query: ListAdminUsersQuery) {
     return withUserContext(adminUserId, async (tx) => {
       const { q, cursor, limit, scope } = query;
-    console.log("!!! ADMIN USERS QUERY !!!", query);
 
 
     const where: any = {
@@ -215,6 +214,14 @@ export const adminUsersService = {
         },
       });
 
+      return updatedUser;
+    }).then(async (updatedUser) => {
+      await withUserContext(targetUserId, async (tx) => {
+        await tx.refreshToken.updateMany({
+          where: { userId: targetUserId, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+      });
       return updatedUser;
     });
   },

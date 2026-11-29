@@ -13,9 +13,14 @@ export const APP_VERSION = Constants.expoConfig?.version || '1.0.0';
 let isRefreshing = false;
 let refreshPromise: Promise<RefreshResult> | null = null;
 
+const DEFAULT_TIMEOUT_MS = 15000;
+
 const executeFetch = async (url: string, init: RequestInit): Promise<Response> => {
+  const controller = !init.signal ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS) : null;
+  const fetchInit: RequestInit = controller ? { ...init, signal: controller.signal } : init;
   try {
-    return await fetch(url, init);
+    return await fetch(url, fetchInit);
   } catch (err: any) {
     if (
       Platform.OS === 'android' &&
@@ -29,9 +34,11 @@ const executeFetch = async (url: string, init: RequestInit): Promise<Response> =
           `[API] Direct connection to localhost failed on Android. Retrying with emulator alias: ${fallbackUrl}`
         );
       }
-      return await fetch(fallbackUrl, init);
+      return await fetch(fallbackUrl, fetchInit);
     }
     throw err;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
   }
 };
 

@@ -1,5 +1,6 @@
 import { withUserContext } from '@nst/database';
 import { DashboardSummaryResponse } from './dashboard.schema';
+import { SCORE_RULES } from '../../config/score-rules';
 
 export const dashboardService = {
   async getSummary(userId: string): Promise<DashboardSummaryResponse> {
@@ -94,8 +95,6 @@ export const dashboardService = {
       }));
 
       // 4. Attendance
-      const totalPoints = 0;
-
       const attendedEvents = await tx.$queryRaw<{ count: bigint }[]>`
         SELECT COUNT(DISTINCT s.event_id) as count
         FROM attendance_records ar
@@ -103,6 +102,7 @@ export const dashboardService = {
         WHERE ar.user_id = ${userId}::uuid AND ar.status = 'PRESENT'
       `;
       const eventsAttendedCount = Number(attendedEvents[0]?.count || 0);
+      const totalPoints = eventsAttendedCount * SCORE_RULES.ATTENDANCE;
 
       return {
         upcoming_events,

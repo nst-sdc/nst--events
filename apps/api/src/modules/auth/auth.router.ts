@@ -45,18 +45,14 @@ authRouter.get(
     let platform = 'web';
     try {
       const query = googleCallbackQuerySchema.parse(req.query);
-      const cookieState =
-        req.signedCookies?.[OAUTH_STATE_COOKIE_NAME] ||
-        req.cookies?.[OAUTH_STATE_COOKIE_NAME];
-      if (!cookieState || cookieState !== query.state) {
+      const cookieState = req.signedCookies?.[OAUTH_STATE_COOKIE_NAME];
+      if (typeof cookieState !== 'string' || !cookieState || cookieState !== query.state) {
         throw new UnauthorizedError('Invalid OAuth state parameter');
       }
       platform = cookieState.split(':').pop() || 'web';
 
-      const cookieNonce =
-        req.signedCookies?.[OAUTH_NONCE_COOKIE_NAME] ||
-        req.cookies?.[OAUTH_NONCE_COOKIE_NAME];
-      if (!cookieNonce) {
+      const cookieNonce = req.signedCookies?.[OAUTH_NONCE_COOKIE_NAME];
+      if (typeof cookieNonce !== 'string' || !cookieNonce) {
         throw new UnauthorizedError('Missing OAuth nonce');
       }
 
@@ -263,10 +259,11 @@ authRouter.post(
         );
       }
 
+      const clientPlatform = req.header('x-client-platform')?.trim().toLowerCase();
       res.status(200).json({
         access_token: result.access_token,
         expires_in: result.expires_in,
-        refresh_token: result.refreshToken,
+        ...(clientPlatform === 'mobile' ? { refresh_token: result.refreshToken } : {}),
         user: result.user,
       });
     } catch (err: any) {
