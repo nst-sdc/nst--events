@@ -19,7 +19,7 @@ export function StatusBadge({ status, type = 'default' }: StatusBadgeProps) {
       alignSelf: 'flex-start',
     },
     text: {
-      fontSize: 9, // Slightly smaller than standard MonoLabel
+      fontSize: 12, // Slightly smaller than standard MonoLabel
     },
     
     defaultContainer: {

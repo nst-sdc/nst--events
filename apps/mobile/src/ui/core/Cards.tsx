@@ -64,7 +64,7 @@ export function EventCard({
       marginTop: 2,
     },
     dateTime: {
-      fontSize: 11,
+      fontSize: 12,
       color: theme.colors.onSurface,
     },
     banner: {
@@ -164,7 +164,7 @@ export function ActiveAttendanceCard({
       alignItems: 'center',
     },
     dateTime: {
-      fontSize: 11,
+      fontSize: 12,
       color: theme.colors.onSurface,
     },
     banner: {
@@ -251,11 +251,11 @@ export function LedgerRow({ label, value, isLast = false, valueColor, style }: L
         style,
       ]}
     >
-      <MonoLabel style={{ fontSize: 9, color: theme.colors.onSurfaceVariant }}>
+      <MonoLabel style={{ fontSize: 12, color: theme.colors.onSurfaceVariant }}>
         {label}
       </MonoLabel>
       {typeof value === 'string' ? (
-        <Mono style={{ fontSize: 11, color: valueColor || theme.colors.primary, fontFamily: theme.typography.monoMedium }}>
+        <Mono style={{ fontSize: 12, color: valueColor || theme.colors.primary, fontFamily: theme.typography.monoMedium }}>
           {value}
         </Mono>
       ) : (

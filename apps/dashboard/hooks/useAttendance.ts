@@ -1,5 +1,15 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../lib/api';
+import type { 
+  AttendanceRosterResponse, 
+  AttendanceRosterFilter, 
+  ManualMarkAttendancePayload,
+  BulkManualMarkAttendancePayload,
+  BulkManualMarkAttendanceResponse,
+  AttendanceRosterItem
+} from '@nst/shared';
+
+export type { AttendanceRosterItem, AttendanceRosterResponse, AttendanceRosterFilter };
 
 export interface AttendanceRecord {
   id: string;
@@ -93,21 +103,135 @@ export function useUpdateSession(eventId: string, sessionId: string) {
   });
 }
 
+export function useAttendanceRoster(
+  eventId: string,
+  sessionId?: string,
+  search?: string,
+  filterStatus?: AttendanceRosterFilter
+) {
+  return useInfiniteQuery<AttendanceRosterResponse>({
+    queryKey: ['attendance-roster', eventId, sessionId, search || '', filterStatus || 'ALL'],
+    queryFn: async ({ pageParam = undefined }) => {
+      if (!sessionId) {
+        return {
+          data: [],
+          summary: { total: 0, present: 0, absent: 0, unmarked: 0, excused: 0 },
+          pagination: { has_more: false }
+        };
+      }
+      const cursorParam = pageParam ? `&cursor=${pageParam}` : '';
+      const searchParam = search ? `&search=${encodeURIComponent(search)}` : '';
+      const statusParam = filterStatus && filterStatus !== 'ALL' ? `&filter_status=${filterStatus}` : '';
+      return apiClient<AttendanceRosterResponse>(
+        `/v1/events/${eventId}/attendance/roster?session_id=${sessionId}&limit=50${cursorParam}${searchParam}${statusParam}`
+      );
+    },
+    getNextPageParam: (lastPage) => lastPage.pagination.next_cursor || undefined,
+    initialPageParam: undefined,
+    enabled: !!sessionId,
+  });
+}
+
 export function useManualAttendance(eventId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (payload: { session_id: string; user_id: string }) => {
-      return apiClient(`/v1/events/${eventId}/attendance/manual`, {
+    mutationFn: async (payload: ManualMarkAttendancePayload) => {
+      return apiClient<AttendanceRecord>(`/v1/events/${eventId}/attendance/manual`, {
         method: 'POST',
         body: JSON.stringify(payload)
       });
     },
-    onSuccess: (_, variables) => {
+    onMutate: async (newRecord) => {
+      // Cancel any outgoing refetches so they don't overwrite optimistic update
+      await queryClient.cancelQueries({ queryKey: ['attendance-roster', eventId, newRecord.session_id] });
+
+      // Snapshot the previous state for all matching queries
+      const queryFilter = { queryKey: ['attendance-roster', eventId, newRecord.session_id] };
+      const previousData = queryClient.getQueriesData<any>(queryFilter);
+
+      // Optimistically update matching queries in cache
+      queryClient.setQueriesData<any>(queryFilter, (old: any) => {
+        if (!old || !old.pages) return old;
+
+        return {
+          ...old,
+          pages: old.pages.map((page: AttendanceRosterResponse) => {
+            const currentItem = page.data.find(item => item.userId === newRecord.user_id);
+            if (!currentItem) return page;
+
+            const oldStatus = currentItem.attendanceRecord?.status || 'UNMARKED';
+            const newStatus = newRecord.status || 'PRESENT';
+
+            // Calculate delta for summary
+            const summary = { ...page.summary };
+            if (oldStatus === 'PRESENT') summary.present = Math.max(0, summary.present - 1);
+            else if (oldStatus === 'ABSENT') summary.absent = Math.max(0, summary.absent - 1);
+            else if (oldStatus === 'EXCUSED') summary.excused = Math.max(0, summary.excused - 1);
+            else if (oldStatus === 'UNMARKED') summary.unmarked = Math.max(0, summary.unmarked - 1);
+
+            if (newStatus === 'PRESENT') summary.present += 1;
+            else if (newStatus === 'ABSENT') summary.absent += 1;
+
+            return {
+              ...page,
+              summary,
+              data: page.data.map(item => {
+                if (item.userId !== newRecord.user_id) return item;
+                return {
+                  ...item,
+                  attendanceRecord: {
+                    id: item.attendanceRecord?.id || 'temp-id',
+                    sessionId: newRecord.session_id,
+                    userId: newRecord.user_id,
+                    markedBy: 'me',
+                    markedAt: new Date().toISOString(),
+                    method: 'MANUAL',
+                    status: newStatus,
+                    auditMetadata: { method: 'MANUAL', reason: newRecord.reason },
+                    marker: { id: 'me', fullName: 'You' }
+                  }
+                };
+              })
+            };
+          })
+        };
+      });
+
+      return { previousData };
+    },
+    onError: (_err, _newRecord, context: any) => {
+      // Rollback to previous data on error
+      if (context?.previousData) {
+        context.previousData.forEach(([queryKey, data]: [any, any]) => {
+          queryClient.setQueryData(queryKey, data);
+        });
+      }
+    },
+    onSettled: (_, __, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['attendance-roster', eventId, variables.session_id] });
       queryClient.invalidateQueries({ queryKey: ['attendance', eventId, variables.session_id] });
       queryClient.invalidateQueries({ queryKey: ['event', eventId] });
     }
   });
 }
+
+export function useBulkManualAttendance(eventId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: BulkManualMarkAttendancePayload) => {
+      return apiClient<BulkManualMarkAttendanceResponse>(`/v1/events/${eventId}/attendance/manual/bulk`, {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+    },
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['attendance-roster', eventId, variables.session_id] });
+      queryClient.invalidateQueries({ queryKey: ['attendance', eventId, variables.session_id] });
+      queryClient.invalidateQueries({ queryKey: ['event', eventId] });
+    }
+  });
+}
+
 
 export interface AttendanceDispute {
   id: string;
@@ -162,6 +286,7 @@ export function useResolveAttendanceDispute(eventId?: string, clubId?: string) {
       queryClient.invalidateQueries({ queryKey: ['attendance-disputes', eventId, clubId] });
       if (eventId) {
         queryClient.invalidateQueries({ queryKey: ['attendance', eventId] });
+        queryClient.invalidateQueries({ queryKey: ['attendance-roster', eventId] });
         queryClient.invalidateQueries({ queryKey: ['event', eventId] });
       }
       if (clubId) {

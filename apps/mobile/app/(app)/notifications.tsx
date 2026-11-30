@@ -126,11 +126,11 @@ export default function NotificationsScreen() {
       marginTop: 2,
     },
     timestampText: {
-      fontSize: 10,
+      fontSize: 12,
       color: theme.colors.onSurfaceVariant,
     },
     tapReadText: {
-      fontSize: 9,
+      fontSize: 12,
       color: theme.colors.primary,
     },
     loadingContainer: {

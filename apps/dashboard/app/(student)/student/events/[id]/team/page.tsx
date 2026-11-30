@@ -1,15 +1,14 @@
 'use client';
 
-import { use } from 'react';
+import { use, useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, LogOut, Info, Users, ShieldAlert } from 'lucide-react';
+import { ArrowLeft, LogOut, Info, Users, ShieldAlert, Copy, Check } from 'lucide-react';
 import { useEventDetail, useMyRegistration } from '../../../../../../hooks/useEventDetail';
-import { useTeamLookup, useLeaveTeam, useTeamsList } from '../../../../../../hooks/useTeams';
+import { useTeamLookup, useLeaveTeam } from '../../../../../../hooks/useTeams';
 import { useCurrentUser } from '../../../../../../hooks/useCurrentUser';
 import { Modal } from '../../../../../../components/ui/Modal';
 import { TransferLeadershipModal } from './components/TransferLeadershipModal';
-import { useState, useEffect } from 'react';
 import { isAdministratorAccount } from '../../../../../../lib/auth-helpers';
 
 export default function TeamHubPage({ params }: { params: Promise<{ id: string }> | { id: string } }) {
@@ -20,18 +19,26 @@ export default function TeamHubPage({ params }: { params: Promise<{ id: string }
   const { data: registration, isLoading: isLoadingReg } = useMyRegistration(eventId);
   const { data: currentUser } = useCurrentUser();
 
-  // Determine team ID to lookup (with fallback to event teams list if team_id not directly on registration)
-  const teamsListResult = useTeamsList(eventId);
-  const fallbackTeamId = teamsListResult?.data?.pages
-    ?.flatMap((p) => p.data)
-    ?.find((t) => t.leader_id === currentUser?.id || t.members?.some((m) => m.user_id === currentUser?.id))?.id;
-  const effectiveTeamId = registration?.team_id || fallbackTeamId;
+  const effectiveTeamId = registration?.team_id || (registration as { teamId?: string | null })?.teamId;
 
   const { data: team, isLoading: isLoadingTeam } = useTeamLookup(effectiveTeamId);
   const { mutate: leaveTeam, isPending: isLeaving } = useLeaveTeam(eventId);
 
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const handleCopySquadId = async () => {
+    if (team?.id) {
+      try {
+        await navigator.clipboard.writeText(team.id);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      } catch {
+        // Fallback if clipboard API is restricted
+      }
+    }
+  };
 
   // Redirect to event detail if not a team event
   useEffect(() => {
@@ -308,6 +315,28 @@ export default function TeamHubPage({ params }: { params: Promise<{ id: string }
                 </h3>
                 
                 <div className="space-y-4 font-mono">
+                  <div>
+                    <div className="text-[10px] text-[#475467] dark:text-[#a0a4b8] uppercase tracking-wider mb-1">Squad Identifier</div>
+                    <div className="flex items-center gap-2">
+                      <code className="text-xs font-mono text-[#0A0D14] dark:text-white break-all bg-black/5 dark:bg-white/5 px-2 py-1.5 border border-black/10 dark:border-white/10 select-all flex-1">
+                        {team.id}
+                      </code>
+                      <button
+                        onClick={handleCopySquadId}
+                        className="p-1.5 bg-[#0057FF] hover:bg-[#0042c7] text-white transition-colors border border-black/20 flex-shrink-0 cursor-pointer shadow-[2px_2px_0px_#000]"
+                        title="Copy Squad Identifier"
+                        aria-label="Copy Squad Identifier"
+                      >
+                        {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                    {copied && (
+                      <span className="text-[10px] text-[#0057FF] font-bold mt-1 block tracking-wider uppercase">
+                        ✓ Copied Squad Identifier to Clipboard
+                      </span>
+                    )}
+                  </div>
+
                   <div>
                     <div className="text-[10px] text-[#475467] dark:text-[#a0a4b8] uppercase tracking-wider mb-1">Target Event</div>
                     <div className="text-sm font-bold text-[#0A0D14] dark:text-white leading-snug">{event.title}</div>

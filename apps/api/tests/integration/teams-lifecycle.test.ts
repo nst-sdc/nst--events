@@ -1,53 +1,80 @@
 import { describe, it, before as beforeAll, after as afterAll } from 'node:test';
 import assert from 'node:assert';
+import { randomUUID } from 'node:crypto';
 import { adminPrisma as prisma } from '../helpers/adminDb';
 import { createTeam, leaveTeam, joinTeam } from '../../src/modules/teams/teams.service';
 import { manualWaitlistPromotion, cancelTeam, transferLeadership, removeMember } from '../../src/modules/admin/teams.service';
 
 describe('Team Lifecycle Integration Tests', () => {
+  const RUN_TAG = randomUUID().slice(0, 8);
+  const clubId = randomUUID();
+  const primaryEventId = randomUUID();
+  const leaderFixtureId = randomUUID();
+  const member1FixtureId = randomUUID();
+  const member2FixtureId = randomUUID();
+  const adminFixtureId = randomUUID();
+  const fixtureUserIds = [leaderFixtureId, member1FixtureId, member2FixtureId, adminFixtureId];
+
   let eventId: string;
-  let isolatedEventId: string;
+  let isolatedEventId: string | undefined;
   let leaderId: string;
   let member1Id: string;
   let member2Id: string;
   let adminId: string;
   let teamId: string;
 
-  beforeAll(async () => {
-    // Cleanup first just in case
-    await prisma.eventRegistration.deleteMany({});
-    await prisma.team.deleteMany({});
-    await prisma.notificationJob.deleteMany({});
-    await prisma.notification.deleteMany({});
-    await prisma.eventClub.deleteMany({});
-    await prisma.event.deleteMany({ where: { id: '00000000-0000-0000-0000-000000000005' } });
-    await prisma.club.deleteMany({ where: { id: '00000000-0000-0000-0000-000000000000' } });
-    await prisma.user.deleteMany({ where: { id: { in: ['00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000004'] } } });
+  async function cleanupFixtures() {
+    const eventIds = [primaryEventId, eventId, isolatedEventId].filter((id): id is string => Boolean(id));
+    const ownedEvents = await prisma.event.findMany({
+      where: {
+        OR: [
+          ...(eventIds.length > 0 ? [{ id: { in: eventIds } }] : []),
+          { createdBy: { in: fixtureUserIds } },
+        ],
+      },
+      select: { id: true },
+    });
+    const allEventIds = Array.from(new Set([...eventIds, ...ownedEvents.map((e) => e.id)]));
 
-    // Create users
-    const leader = await prisma.user.create({ data: { id: '00000000-0000-0000-0000-000000000001', email: 'leader@adypu.edu.in', fullName: 'Leader', globalRole: "STUDENT", googleSub: "sub1" } });
-    const member1 = await prisma.user.create({ data: { id: '00000000-0000-0000-0000-000000000002', email: 'member1@adypu.edu.in', fullName: 'Member 1', globalRole: "STUDENT", googleSub: "sub2" } });
-    const member2 = await prisma.user.create({ data: { id: '00000000-0000-0000-0000-000000000003', email: 'member2@adypu.edu.in', fullName: 'Member 2', globalRole: "STUDENT", googleSub: "sub3" } });
-    const admin = await prisma.user.create({ data: { id: '00000000-0000-0000-0000-000000000004', email: 'admin@nst.com', fullName: 'Admin', globalRole: "PLATFORM_ADMIN", googleSub: "sub4" } });
+    if (allEventIds.length > 0) {
+      await prisma.eventRegistration.deleteMany({ where: { eventId: { in: allEventIds } } });
+      await prisma.team.deleteMany({ where: { eventId: { in: allEventIds } } });
+      await prisma.eventClub.deleteMany({ where: { eventId: { in: allEventIds } } });
+      await prisma.event.deleteMany({ where: { id: { in: allEventIds } } });
+    }
+    await prisma.notification.deleteMany({ where: { userId: { in: fixtureUserIds } } });
+    await prisma.clubMembership.deleteMany({ where: { clubId } });
+    await prisma.club.deleteMany({ where: { id: clubId } });
+    await prisma.user.deleteMany({ where: { id: { in: fixtureUserIds } } });
+  }
+
+  beforeAll(async () => {
+    await cleanupFixtures();
+
+    // Create isolated fixture users
+    const leader = await prisma.user.create({ data: { id: leaderFixtureId, email: `leader-${RUN_TAG}@adypu.edu.in`, fullName: 'Leader', globalRole: "STUDENT", googleSub: `sub1-${RUN_TAG}` } });
+    const member1 = await prisma.user.create({ data: { id: member1FixtureId, email: `member1-${RUN_TAG}@adypu.edu.in`, fullName: 'Member 1', globalRole: "STUDENT", googleSub: `sub2-${RUN_TAG}` } });
+    const member2 = await prisma.user.create({ data: { id: member2FixtureId, email: `member2-${RUN_TAG}@adypu.edu.in`, fullName: 'Member 2', globalRole: "STUDENT", googleSub: `sub3-${RUN_TAG}` } });
+    const admin = await prisma.user.create({ data: { id: adminFixtureId, email: `admin-${RUN_TAG}@nst.com`, fullName: 'Admin', globalRole: "PLATFORM_ADMIN", googleSub: `sub4-${RUN_TAG}` } });
 
     leaderId = leader.id;
     member1Id = member1.id;
     member2Id = member2.id;
     adminId = admin.id;
 
-    // Create a club
+    // Create an isolated club
     await prisma.club.create({
       data: {
-        id: '00000000-0000-0000-0000-000000000000',
-        name: 'Test Club',
+        id: clubId,
+        name: `Test Club ${RUN_TAG}`,
       }
     });
 
     // Create a TEAM event with min size 2, max size 3, capacity 4
     const event = await prisma.event.create({
       data: {
-        id: '00000000-0000-0000-0000-000000000005',
-        title: 'Team Event',
+        id: primaryEventId,
+        title: `Team Event ${RUN_TAG}`,
         description: 'Integration test event',
         state: 'PUBLISHED',
         registrationType: 'TEAM',
@@ -55,7 +82,7 @@ describe('Team Lifecycle Integration Tests', () => {
         registrationCount: 0,
         eventClubs: {
           create: {
-            clubId: '00000000-0000-0000-0000-000000000000',
+            clubId,
             isPrimary: true
           }
         },
@@ -76,15 +103,7 @@ describe('Team Lifecycle Integration Tests', () => {
   });
 
   afterAll(async () => {
-    // Cleanup
-    await prisma.eventRegistration.deleteMany({});
-    await prisma.team.deleteMany({});
-    await prisma.notificationJob.deleteMany({});
-    await prisma.notification.deleteMany({});
-    await prisma.eventClub.deleteMany({});
-    await prisma.event.deleteMany({ where: { id: { in: [eventId, isolatedEventId] } } });
-    await prisma.club.deleteMany({ where: { id: '00000000-0000-0000-0000-000000000000' } });
-    await prisma.user.deleteMany({ where: { id: { in: [leaderId, member1Id, member2Id, adminId] } } });
+    await cleanupFixtures();
   });
 
   it('should create a FORMING team and not consume capacity', async () => {
@@ -148,7 +167,12 @@ describe('Team Lifecycle Integration Tests', () => {
     assert.ok(log, 'Audit log TEAM_CANCELLED_BY_LEADER should exist from SQL function');
     
     const jobs = await prisma.notificationJob.findMany();
-    const cancelJobs = jobs.filter(j => (j.payload as any).notification_type === 'TEAM_CANCELLED' && (j.payload as any).user_id !== member1Id);
+    const cancelJobs = jobs.filter(
+      j =>
+        (j.payload as any).notification_type === 'TEAM_CANCELLED' &&
+        (j.payload as any).metadata?.entity_ids?.event_id === eventId &&
+        (j.payload as any).user_id !== member1Id
+    );
     assert.strictEqual(cancelJobs.length, 1, 'Should enqueue TEAM_CANCELLED notification for remaining 1 member');
   });
 
@@ -202,7 +226,7 @@ describe('Team Lifecycle Integration Tests', () => {
         registrationCount: 0,
         eventClubs: {
           create: {
-            clubId: '00000000-0000-0000-0000-000000000000',
+            clubId,
             isPrimary: true
           }
         },

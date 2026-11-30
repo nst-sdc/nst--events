@@ -67,7 +67,7 @@ export const AttendanceSuccessView: React.FC<AttendanceSuccessViewProps> = ({
       paddingVertical: 4,
     },
     detailLabel: {
-      fontSize: 11,
+      fontSize: 12,
       color: theme.colors.onSurfaceVariant,
     },
     detailValueBold: {

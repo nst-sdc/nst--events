@@ -534,13 +534,12 @@ describe('Workstream 13: API Authorization & IDOR Closure Integration Suite', ()
       assert.ok(res.body.detail?.includes('Team not found') || res.body.message?.includes('Team not found'));
     });
 
-    it('6.3: Student accessing teams of published event succeeds with 200', async () => {
+    it('6.3: Student accessing teams of published event is forbidden from directory enumeration (403)', async () => {
       const res = await request(app)
         .get(`/v1/events/${eventAId}/teams`)
         .set('Authorization', `Bearer ${studentAToken}`);
 
-      assert.strictEqual(res.status, 200);
-      assert.ok(Array.isArray(res.body.data));
+      assert.strictEqual(res.status, 403);
     });
   });
 

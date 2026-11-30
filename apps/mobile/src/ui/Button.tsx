@@ -3,6 +3,7 @@ import { TouchableOpacity, StyleSheet, ViewStyle, StyleProp } from 'react-native
 import { useAppTheme } from '../store/theme-store';
 import { MonoLabel } from './core/Typography';
 import { ActivityIndicator } from './core/ActivityIndicator';
+import { haptics } from '../lib/haptics';
 
 export interface ButtonProps {
   title: string;
@@ -88,9 +89,15 @@ export const Button = ({
     textStyle = styles.dangerText;
   }
 
+  const handlePress = () => {
+    if (disabled || loading) return;
+    void haptics.impactMedium();
+    onPress();
+  };
+
   return (
-    <TouchableOpacity 
-      onPress={onPress} 
+    <TouchableOpacity
+      onPress={handlePress}
       disabled={disabled || loading}
       accessibilityLabel={accessibilityLabel || title}
       accessibilityRole={accessibilityRole}

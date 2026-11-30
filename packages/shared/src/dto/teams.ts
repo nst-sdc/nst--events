@@ -24,12 +24,16 @@ export interface TeamListItem {
 
 export interface TeamDetail {
   id: string;
+  event_id?: string;
+  eventId?: string;
   name: string;
   leader_id: string;
   leader_name: string;
   member_count: number;
   status?: string;
   below_minimum?: boolean;
+  minimum_team_size?: number | null;
+  maximum_team_size?: number | null;
   members: TeamMemberItem[];
 }
 
@@ -48,6 +52,7 @@ export type TeamMember = TeamMemberItem;
 
 export interface JoinTeamPayload {
   teamId: string;
+  eventId: string;
   responses?: Array<{ fieldDefinitionId: string; value: string }>;
 }
 

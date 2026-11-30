@@ -8,7 +8,8 @@ import { TextField } from './core/TextField';
 import { DynamicFieldInput } from './DynamicFieldInput';
 import { StatusBadge } from './core/StatusBadge';
 import { ActivityIndicator } from './core/ActivityIndicator';
-import { useTeams, useTeamsList, Team } from '../hooks/use-teams';
+import { useTeams, Team } from '../hooks/use-teams';
+import { apiClient } from '../infrastructure/api';
 import { useEventFormFields } from '../hooks/useEventFormFields';
 import { useProfileValues, ProfileValue } from '../hooks/useProfileValues';
 import {
@@ -26,6 +27,8 @@ interface TeamGatewayModalProps {
   onSuccess?: () => void;
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function TeamGatewayModal({
   eventId,
   isOpen,
@@ -40,6 +43,9 @@ export function TeamGatewayModal({
   const [view, setView] = useState<'GATEWAY' | 'CREATE' | 'JOIN' | 'CONFIRM_JOIN'>('GATEWAY');
   const [teamName, setTeamName] = useState('');
   const [teamNameError, setTeamNameError] = useState<string | null>(null);
+  const [squadIdInput, setSquadIdInput] = useState('');
+  const [squadIdError, setSquadIdError] = useState<string | null>(null);
+  const [isVerifying, setIsVerifying] = useState(false);
   const [selectedTeam, setSelectedTeam] = useState<Team | null>(null);
 
   // Questionnaire state
@@ -56,8 +62,6 @@ export function TeamGatewayModal({
     joinTeamAsync,
     isJoining,
   } = useTeams(eventId);
-
-  const { data: teamsData, isLoading: isLoadingTeams, refetch: refetchTeams } = useTeamsList(eventId);
 
   // Pre-fill profile values when fields or profile values are loaded
   useEffect(() => {
@@ -93,6 +97,9 @@ export function TeamGatewayModal({
     setView('GATEWAY');
     setTeamName('');
     setTeamNameError(null);
+    setSquadIdInput('');
+    setSquadIdError(null);
+    setIsVerifying(false);
     setSelectedTeam(null);
     setFieldErrors({});
     setRegistrationError(null);
@@ -103,6 +110,62 @@ export function TeamGatewayModal({
     onClose();
   };
 
+  const handleVerifySquadId = async () => {
+    const trimmed = squadIdInput.trim();
+    if (!trimmed) {
+      setSquadIdError('Squad Identifier is required.');
+      return;
+    }
+    if (!UUID_REGEX.test(trimmed)) {
+      setSquadIdError('Invalid Squad Identifier format. Must be a valid UUID.');
+      return;
+    }
+
+    setIsVerifying(true);
+    setSquadIdError(null);
+    setRegistrationError(null);
+
+    try {
+      const team = (await apiClient(`/v1/teams/${trimmed}?eventId=${eventId}`)) as Team;
+      const teamEventId = team.event_id || team.eventId;
+      if (teamEventId && teamEventId !== eventId) {
+        setSquadIdError('This squad does not belong to this event.');
+        return;
+      }
+      if (team.status === 'CANCELLED') {
+        setSquadIdError('This squad is no longer accepting members.');
+        return;
+      }
+      if (
+        team.maximum_team_size &&
+        team.member_count !== undefined &&
+        team.member_count >= team.maximum_team_size
+      ) {
+        setSquadIdError('This squad is full.');
+        return;
+      }
+      setSelectedTeam(team);
+      setView('CONFIRM_JOIN');
+    } catch (err: any) {
+      const msg = err?.message || '';
+      if (err?.status === 404 || msg.includes('TEAM_NOT_FOUND') || msg.includes('not found')) {
+        setSquadIdError('Squad not found.');
+      } else if (err?.status === 400 && msg.includes('belongs to another event')) {
+        setSquadIdError('This squad does not belong to this event.');
+      } else if (err?.status === 409 && (msg.includes('ALREADY_REGISTERED') || msg.includes('another squad'))) {
+        setSquadIdError('You are already part of another squad for this event.');
+      } else if (msg.includes('cancelled') || msg.includes('CANCELLED')) {
+        setSquadIdError('This squad is no longer accepting members.');
+      } else if (msg.includes('full') || msg.includes('maximum size')) {
+        setSquadIdError('This squad is full.');
+      } else {
+        setSquadIdError(msg || 'Failed to verify Squad Identifier.');
+      }
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
   const handleCreate = async () => {
     if (isParticipantCapacityFull) {
       setRegistrationError('Event participant capacity is full.');
@@ -111,14 +174,6 @@ export function TeamGatewayModal({
     if (!teamName.trim()) {
       setTeamNameError('Squad name is required.');
       return;
-    }
-
-    const normalizedInput = teamName.trim().toLowerCase();
-    if (teamsData?.data) {
-      if (teamsData.data.some((t: Team) => t.name.trim().toLowerCase() === normalizedInput)) {
-        setTeamNameError('This team name is already taken.');
-        return;
-      }
     }
 
     // Validate registration questionnaire responses
@@ -190,7 +245,7 @@ export function TeamGatewayModal({
     const responses = eventFormFields && eventFormFields.length > 0 ? toResponsePayload(formResponses) : undefined;
 
     try {
-      await joinTeamAsync({ teamId: selectedTeam.id, responses });
+      await joinTeamAsync({ teamId: selectedTeam.id, eventId, responses });
       handleClose();
       if (onSuccess) {
         onSuccess();
@@ -261,7 +316,7 @@ export function TeamGatewayModal({
         },
         choiceSubtitle: {
           color: theme.colors.onSurfaceVariant,
-          fontSize: 11,
+          fontSize: 12,
         },
         teamItem: {
           padding: theme.spacing.md,
@@ -316,7 +371,7 @@ export function TeamGatewayModal({
                     <MonoLabel style={{ color: theme.colors.error, fontFamily: theme.typography.monoBold }}>
                       PARTICIPANT CAPACITY REACHED
                     </MonoLabel>
-                    <Body style={{ color: theme.colors.onErrorContainer, fontSize: 11 }}>
+                    <Body style={{ color: theme.colors.onErrorContainer, fontSize: 12 }}>
                       This event has reached its maximum participant limit. Squad creation and joining are currently disabled.
                     </Body>
                   </View>
@@ -327,7 +382,7 @@ export function TeamGatewayModal({
                     <MonoLabel style={{ color: theme.colors.primary, fontFamily: theme.typography.monoBold }}>
                       TEAM CAPACITY REACHED
                     </MonoLabel>
-                    <Body style={{ color: theme.colors.onSurface, fontSize: 11 }}>
+                    <Body style={{ color: theme.colors.onSurface, fontSize: 12 }}>
                       Maximum registered teams reached. New squads will enter the waitlist queue, but you can still join existing squads with open spots.
                     </Body>
                   </View>
@@ -362,7 +417,6 @@ export function TeamGatewayModal({
                     setRegistrationError(null);
                     setFieldErrors({});
                     setView('JOIN');
-                    refetchTeams();
                   }}
                   style={[styles.choiceCard, isParticipantCapacityFull && styles.choiceCardDisabled]}
                   activeOpacity={0.7}
@@ -370,9 +424,7 @@ export function TeamGatewayModal({
                 >
                   <Mono style={styles.choiceTitle}>→ JOIN EXISTING SQUAD</Mono>
                   <Body style={styles.choiceSubtitle}>
-                    {isTeamCapacityFull
-                      ? 'Open roster spots available to join'
-                      : 'Browse and join an open roster'}
+                    Enter a Squad Identifier to join
                   </Body>
                 </TouchableOpacity>
               </View>
@@ -386,7 +438,7 @@ export function TeamGatewayModal({
                     <MonoLabel style={{ color: theme.colors.error, fontFamily: theme.typography.monoBold }}>
                       VALIDATION NOTICE
                     </MonoLabel>
-                    <Body style={{ color: theme.colors.onErrorContainer, fontSize: 11 }}>
+                    <Body style={{ color: theme.colors.onErrorContainer, fontSize: 12 }}>
                       {registrationError}
                     </Body>
                   </View>
@@ -461,63 +513,44 @@ export function TeamGatewayModal({
             {/* JOIN VIEW */}
             {view === 'JOIN' && (
               <View style={{ gap: theme.spacing.md }}>
-                {isLoadingTeams ? (
-                  <View style={{ paddingVertical: 32, alignItems: 'center' }}>
-                    <ActivityIndicator size="small" color={theme.colors.primary} />
-                    <MonoLabel style={{ color: theme.colors.onSurfaceVariant, marginTop: 8 }}>
-                      LOADING AVAILABLE SQUADS...
-                    </MonoLabel>
-                  </View>
-                ) : !teamsData?.data || teamsData.data.length === 0 ? (
-                  <View style={{ padding: theme.spacing.xl, alignItems: 'center', gap: 8 }}>
-                    <MonoLabel style={{ color: theme.colors.onSurfaceVariant, textAlign: 'center' }}>
-                      NO OPEN SQUADS FOUND.
-                    </MonoLabel>
-                    <Body style={{ color: theme.colors.onSurfaceVariant, fontSize: 11, textAlign: 'center' }}>
-                      Be the first to create one for this event!
-                    </Body>
-                  </View>
-                ) : (
-                  <View style={{ gap: theme.spacing.sm }}>
-                    {teamsData.data.map((team: Team) => {
-                      const isCancelled = team.status === 'CANCELLED';
-                      return (
-                        <TouchableOpacity
-                          key={team.id}
-                          disabled={isCancelled}
-                          onPress={() => {
-                            setSelectedTeam(team);
-                            setRegistrationError(null);
-                            setFieldErrors({});
-                            setView('CONFIRM_JOIN');
-                          }}
-                          style={[styles.teamItem, isCancelled && { opacity: 0.4 }]}
-                          activeOpacity={0.7}
-                        >
-                          <View style={{ flex: 1 }}>
-                            <Mono style={{ color: theme.colors.onSurface, fontFamily: theme.typography.monoBold }}>
-                              {team.name}
-                            </Mono>
-                            <MonoLabel style={{ color: theme.colors.onSurfaceVariant, fontSize: 10, marginTop: 2 }}>
-                              Leader: {team.leader_name} • {team.member_count} members
-                            </MonoLabel>
-                          </View>
-                          <MonoLabel style={{ color: theme.colors.primary }}>[SELECT]</MonoLabel>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                )}
+                <Body style={{ color: theme.colors.onSurfaceVariant, fontSize: 12 }}>
+                  Enter the Squad Identifier shared by your team leader to verify and enlist in their squad.
+                </Body>
 
-                <Button
-                  title="[ BACK ]"
-                  variant="secondary"
-                  onPress={() => {
-                    setRegistrationError(null);
-                    setFieldErrors({});
-                    setView('GATEWAY');
+                <TextField
+                  label="Squad Identifier"
+                  required
+                  error={squadIdError}
+                  editable={!isVerifying}
+                  value={squadIdInput}
+                  onChangeText={(val) => {
+                    setSquadIdInput(val);
+                    setSquadIdError(null);
                   }}
+                  placeholder="Paste your Team ID here"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  testID="input-squad-id"
                 />
+
+                <View style={{ gap: theme.spacing.sm, marginTop: theme.spacing.sm }}>
+                  <Button
+                    title={isVerifying ? '[ VERIFYING SQUAD... ]' : '[ VERIFY SQUAD ID ]'}
+                    onPress={handleVerifySquadId}
+                    disabled={!squadIdInput.trim() || isVerifying}
+                    loading={isVerifying}
+                    testID="btn-verify-squad-id"
+                  />
+                  <Button
+                    title="[ BACK ]"
+                    variant="secondary"
+                    onPress={() => {
+                      reset();
+                      setView('GATEWAY');
+                    }}
+                    disabled={isVerifying}
+                  />
+                </View>
               </View>
             )}
 
@@ -529,17 +562,21 @@ export function TeamGatewayModal({
                     <MonoLabel style={{ color: theme.colors.error, fontFamily: theme.typography.monoBold }}>
                       VALIDATION NOTICE
                     </MonoLabel>
-                    <Body style={{ color: theme.colors.onErrorContainer, fontSize: 11 }}>
+                    <Body style={{ color: theme.colors.onErrorContainer, fontSize: 12 }}>
                       {registrationError}
                     </Body>
                   </View>
                 )}
 
                 <View style={styles.teamSelectedCard}>
-                  <MonoLabel style={{ color: theme.colors.primary, fontSize: 10 }}>SELECTED SQUAD</MonoLabel>
+                  <MonoLabel style={{ color: theme.colors.primary, fontSize: 12 }}>VERIFIED SQUAD</MonoLabel>
                   <Title style={{ fontSize: 18 }}>{selectedTeam.name}</Title>
-                  <MonoLabel style={{ color: theme.colors.onSurfaceVariant, fontSize: 11 }}>
-                    Leader: {selectedTeam.leader_name} • Current Members: {selectedTeam.member_count}
+                  <MonoLabel style={{ color: theme.colors.onSurfaceVariant, fontSize: 11, marginTop: 2 }}>
+                    Squad ID: {selectedTeam.id}
+                  </MonoLabel>
+                  <MonoLabel style={{ color: theme.colors.onSurfaceVariant, fontSize: 12, marginTop: 4 }}>
+                    Leader: {selectedTeam.leader_name || 'Squad Leader'} • Members: {selectedTeam.member_count}
+                    {selectedTeam.maximum_team_size ? ` / ${selectedTeam.maximum_team_size}` : ''}
                   </MonoLabel>
                 </View>
 
@@ -580,9 +617,10 @@ export function TeamGatewayModal({
                     onPress={handleJoin}
                     disabled={isJoining}
                     loading={isJoining}
+                    testID="btn-confirm-join"
                   />
                   <Button
-                    title="[ BACK TO SQUADS ]"
+                    title="[ BACK ]"
                     variant="secondary"
                     onPress={() => {
                       setRegistrationError(null);

@@ -18,6 +18,10 @@ export interface Team {
   status?: string;
   below_minimum?: boolean;
   members: TeamMember[];
+  event_id?: string;
+  eventId?: string;
+  minimum_team_size?: number | null;
+  maximum_team_size?: number | null;
 }
 
 export interface TeamsResponse {
@@ -34,6 +38,7 @@ export interface CreateTeamPayload {
 
 export interface JoinTeamPayload {
   teamId: string;
+  eventId: string;
   responses?: Array<{ fieldDefinitionId: string; value: string }>;
 }
 
@@ -109,9 +114,12 @@ export const useTeams = (eventId: string) => {
       if (!isOnline) throw { status: 0, message: 'Offline' };
       const teamId = typeof param === 'string' ? param : param.teamId;
       const responses = typeof param === 'string' ? undefined : param.responses;
+      const payloadEventId = typeof param === 'string' ? eventId : (param.eventId || eventId);
+      const bodyPayload: Record<string, any> = { eventId: payloadEventId };
+      if (responses) bodyPayload.responses = responses;
       return apiClient(`/v1/teams/${teamId}/join`, {
         method: 'POST',
-        body: responses ? JSON.stringify({ responses }) : undefined,
+        body: JSON.stringify(bodyPayload),
       });
     },
     onSuccess: (_, param) => {

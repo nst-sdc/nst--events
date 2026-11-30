@@ -39,11 +39,12 @@ const nonDomProps = new Set([
   'animationType',
   'onRequestClose',
   'ellipsizeMode',
+  'onChangeText',
 ]);
 
 const cleanProps = (props: any) => {
   if (!props) return {};
-  const { style, onPress, ...rest } = props;
+  const { style, onPress, onChangeText, ...rest } = props;
   const cleaned: any = {};
   for (const [key, val] of Object.entries(rest)) {
     if (!nonDomProps.has(key)) {
@@ -52,6 +53,12 @@ const cleanProps = (props: any) => {
   }
   if (onPress) {
     cleaned.onClick = onPress;
+  }
+  if (onChangeText && !cleaned.onChange) {
+    cleaned.onChange = (e: any) => {
+      const val = e?.target?.value ?? e?.nativeEvent?.text ?? '';
+      onChangeText(val);
+    };
   }
   if (props.accessibilityRole) {
     cleaned.role = props.accessibilityRole;

@@ -143,16 +143,16 @@ export default function QueuesManagementPage() {
 
   const expandedRowRender = (record: DeadLetter) => {
     return (
-      <div className="bg-gray-50 p-4 border border-gray-200 rounded text-xs space-y-4">
+      <div className="bg-gray-50 dark:bg-gray-900/60 p-4 border border-gray-200 dark:border-gray-800 rounded text-xs space-y-4">
         <div>
-          <strong className="block text-gray-700 mb-1">Last Error:</strong>
-          <pre className="bg-white p-2 rounded border border-gray-200 overflow-auto max-h-40 whitespace-pre-wrap text-red-600">
+          <strong className="block text-gray-700 dark:text-gray-300 mb-1">Last Error:</strong>
+          <pre className="bg-white dark:bg-[#1a0507] text-red-600 dark:text-red-400 p-2 rounded border border-gray-200 dark:border-red-900/50 overflow-auto max-h-40 whitespace-pre-wrap font-mono">
             {record.last_error || 'No error details recorded.'}
           </pre>
         </div>
         <div>
-          <strong className="block text-gray-700 mb-1">Payload:</strong>
-          <pre className="bg-white p-2 rounded border border-gray-200 overflow-auto max-h-40">
+          <strong className="block text-gray-700 dark:text-gray-300 mb-1">Payload:</strong>
+          <pre className="bg-white dark:bg-[#0d1117] text-gray-900 dark:text-[#e6edf3] p-2 rounded border border-gray-200 dark:border-[#30363d] overflow-auto max-h-40 font-mono">
             {record.payload ? JSON.stringify(record.payload, null, 2) : 'No payload'}
           </pre>
         </div>

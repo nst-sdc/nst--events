@@ -65,7 +65,7 @@ export const FilterChip: React.FC<FilterChipProps> = ({
           backgroundColor: theme.colors.primary,
         },
         filterText: {
-          fontSize: 10,
+          fontSize: 12,
           color: theme.colors.onSurfaceVariant,
           fontFamily: theme.typography.monoBold,
           letterSpacing: 0.5,
@@ -85,7 +85,7 @@ export const FilterChip: React.FC<FilterChipProps> = ({
           justifyContent: 'center',
         },
         shortcutText: {
-          fontSize: 10,
+          fontSize: 12,
           fontFamily: theme.typography.monoBold,
           color: theme.colors.primary,
         },
@@ -101,7 +101,7 @@ export const FilterChip: React.FC<FilterChipProps> = ({
           backgroundColor: theme.colors.surfaceContainerHighest,
         },
         segmentText: {
-          fontSize: 10,
+          fontSize: 12,
           color: theme.colors.onSurfaceVariant,
           fontFamily: theme.typography.monoBold,
         },

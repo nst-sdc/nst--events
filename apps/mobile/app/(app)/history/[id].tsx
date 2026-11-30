@@ -65,7 +65,7 @@ export default function AttendanceDetailScreen() {
     },
     emptySessionText: {
       color: theme.colors.onSurfaceVariant,
-      fontSize: 11,
+      fontSize: 12,
       fontStyle: 'italic',
       marginTop: 8,
     },
@@ -116,7 +116,7 @@ export default function AttendanceDetailScreen() {
       flex: 1,
     },
     sessionDateTime: {
-      fontSize: 11,
+      fontSize: 12,
       color: theme.colors.outline,
       marginLeft: 26,
       marginBottom: 6,
@@ -137,7 +137,7 @@ export default function AttendanceDetailScreen() {
       marginTop: 2,
     },
     disputeActionText: {
-      fontSize: 11,
+      fontSize: 12,
       color: theme.colors.primary,
     },
   }), [theme]);

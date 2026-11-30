@@ -92,11 +92,11 @@ export function MobileShell({
     },
     notifBadge: {
       color: theme.colors.onSurfaceVariant,
-      fontSize: 10,
+      fontSize: 12,
     },
     notifBadgeActive: {
       color: theme.colors.primary,
-      fontSize: 10,
+      fontSize: 12,
     },
     container: {
       flex: 1,

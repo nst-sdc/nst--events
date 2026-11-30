@@ -17,6 +17,7 @@ import { AttendanceVerificationView } from '../../../../src/ui/AttendanceVerific
 import { AttendanceSuccessView } from '../../../../src/ui/AttendanceSuccessView';
 import { AttendanceFailureView } from '../../../../src/ui/AttendanceFailureView';
 import { logger } from '../../../../src/lib/logger';
+import { haptics } from '../../../../src/lib/haptics';
 
 type ScanFlowState =
   | 'CHECKING'
@@ -245,6 +246,7 @@ export default function ScanAttendanceScreen() {
       });
 
       logger.info('Mark attendance completed successfully: SUCCESS');
+      void haptics.notifySuccess();
       setFlowState('SUCCESS');
     } catch (err: any) {
       let rawMsg = err.message || 'ATTENDANCE_FAILED';
@@ -285,7 +287,7 @@ export default function ScanAttendanceScreen() {
         toast.show(rawMsg, 'error', 'Invalid QR');
       } else if (rawMsg.includes('QR_EXPIRED') || parsedCode === 'QR_EXPIRED') {
         parsedCode = 'QR_EXPIRED';
-      } else if (parsedCode === 'LOCATION_VERIFICATION_FAILED') {
+      } else if (rawMsg.includes('LOCATION_VERIFICATION_FAILED') || parsedCode === 'LOCATION_VERIFICATION_FAILED') {
         parsedCode = 'LOCATION_VERIFICATION_FAILED';
       } else if (rawMsg.includes('SESSION_CLOSED') || parsedCode === 'SESSION_CLOSED') {
         parsedCode = 'SESSION_CLOSED';
@@ -308,6 +310,20 @@ export default function ScanAttendanceScreen() {
 
       logger.info('Parsed error details', { code: parsedCode, message: rawMsg });
       
+      const warningCodes = new Set([
+        'LOCATION_UNRELIABLE',
+        'LOCATION_TIMEOUT',
+        'QR_EXPIRED',
+        'SIGNATURE_ALREADY_CONSUMED',
+        'ALREADY_RECORDED',
+        'WAITLISTED',
+      ]);
+      if (warningCodes.has(parsedCode)) {
+        void haptics.notifyWarning();
+      } else {
+        void haptics.notifyError();
+      }
+
       setErrorCode(parsedCode);
       setErrorMessage(rawMsg);
       logger.info('Attendance final UI state: FAILURE');

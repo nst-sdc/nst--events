@@ -10,12 +10,18 @@ interface TextFieldProps extends TextInputProps {
   helperText?: string;
 }
 
-export function TextField({ label, required, error, helperText, style, ...props }: TextFieldProps) {
+export function TextField({ label, required, error, helperText, style, onChangeText, onChange, ...props }: TextFieldProps) {
   const theme = useAppTheme();
+
+  const handleChange = (e: any) => {
+    const text = e?.nativeEvent?.text ?? e?.target?.value ?? '';
+    onChangeText?.(text);
+    onChange?.(e);
+  };
 
   const styles = useMemo(() => StyleSheet.create({
     label: {
-      fontSize: 11,
+      fontSize: 12,
       color: theme.colors.onSurfaceVariant,
       letterSpacing: 1,
       textTransform: 'uppercase',
@@ -35,11 +41,11 @@ export function TextField({ label, required, error, helperText, style, ...props 
       borderColor: theme.colors.error,
     },
     error: {
-      fontSize: 10,
+      fontSize: 12,
       color: theme.colors.error,
     },
     helper: {
-      fontSize: 10,
+      fontSize: 12,
       color: theme.colors.outline,
     },
   }), [theme]);
@@ -53,6 +59,8 @@ export function TextField({ label, required, error, helperText, style, ...props 
       <TextInput
         placeholderTextColor={theme.colors.outline}
         style={[styles.input, !!error && styles.inputError, style]}
+        onChangeText={onChangeText}
+        onChange={handleChange}
         {...props}
       />
       {error ? (

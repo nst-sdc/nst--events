@@ -16,7 +16,8 @@ router.get('/:id',
   validate(ParamTeamIdSchema),
   async (req, res, next) => {
     try {
-      const result = await teamsService.getTeamById(req.user!.id, req.params.id);
+      const eventId = req.query?.eventId as string | undefined;
+      const result = await teamsService.getTeamById(req.user!.id, req.params.id, eventId);
       res.status(200).json(result);
     } catch (err) {
       next(err);
@@ -42,7 +43,12 @@ router.post('/:id/join',
   validate(JoinTeamSchema),
   async (req, res, next) => {
     try {
-      const result = await teamsService.joinTeam(req.user!.id, req.params.id, req.body?.responses);
+      const result = await teamsService.joinTeam(
+        req.user!.id,
+        req.params.id,
+        req.body?.responses,
+        req.body?.eventId
+      );
       res.status(201).json(result);
     } catch (err) {
       next(err);

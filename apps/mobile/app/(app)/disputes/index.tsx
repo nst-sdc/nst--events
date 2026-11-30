@@ -76,7 +76,7 @@ export default function MyDisputesScreen() {
       color: theme.colors.onSurface,
     },
     statusLabel: {
-      fontSize: 9,
+      fontSize: 12,
       color: theme.colors.onSurfaceVariant,
       letterSpacing: 0.5,
       marginTop: 2,

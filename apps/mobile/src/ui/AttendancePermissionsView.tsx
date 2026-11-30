@@ -169,7 +169,7 @@ export const AttendancePermissionsView: React.FC<AttendancePermissionsViewProps>
     },
     checkTag: {
       color: theme.colors.onSurfaceVariant,
-      fontSize: 11,
+      fontSize: 12,
     },
     actionSection: {
       gap: theme.spacing.sm,

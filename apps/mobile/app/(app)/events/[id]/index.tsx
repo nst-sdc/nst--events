@@ -302,12 +302,12 @@ export default function EventScreen() {
       borderColor: theme.colors.error,
     },
     modalNoticeText: {
-      fontSize: 11,
+      fontSize: 12,
       lineHeight: 16,
       color: theme.colors.onSurfaceVariant,
     },
     modalWarningText: {
-      fontSize: 11,
+      fontSize: 12,
       lineHeight: 16,
       color: theme.colors.onErrorContainer,
       fontFamily: theme.typography.monoMedium,
@@ -372,7 +372,7 @@ export default function EventScreen() {
           <MonoLabel style={[styles.restrictedText, { color: theme.colors.error }]}>
             ACCESS RESTRICTED // ADMINISTRATOR ACCOUNT
           </MonoLabel>
-          <MonoLabel style={[styles.restrictedText, { fontSize: 10, marginTop: 4, color: theme.colors.onSurfaceVariant }]}>
+          <MonoLabel style={[styles.restrictedText, { fontSize: 12, marginTop: 4, color: theme.colors.onSurfaceVariant }]}>
             ADMINISTRATOR ACCOUNTS CANNOT REGISTER FOR EVENTS
           </MonoLabel>
         </View>
@@ -773,8 +773,8 @@ export default function EventScreen() {
               testID="event-results-published-banner"
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                <MonoLabel style={{ color: theme.colors.podiumGold, fontSize: 11 }}>🏆 OFFICIAL RESULTS & WINNERS</MonoLabel>
-                <Mono style={{ fontSize: 10, color: theme.colors.outline }}>
+                <MonoLabel style={{ color: theme.colors.podiumGold, fontSize: 12 }}>🏆 OFFICIAL RESULTS & WINNERS</MonoLabel>
+                <Mono style={{ fontSize: 12, color: theme.colors.outline }}>
                   REV #{resultsResponse.results.revision_number}
                 </Mono>
               </View>
@@ -804,7 +804,7 @@ export default function EventScreen() {
               }}
               testID="event-results-pending-banner"
             >
-              <MonoLabel style={{ color: theme.colors.outline, fontSize: 10 }}>RESULTS STATUS</MonoLabel>
+              <MonoLabel style={{ color: theme.colors.outline, fontSize: 12 }}>RESULTS STATUS</MonoLabel>
               <Body style={{ fontSize: 12, color: theme.colors.onSurfaceVariant }}>
                 Official results for this event have not been released yet. Evaluations will be certified once judging concludes.
               </Body>
@@ -842,9 +842,9 @@ export default function EventScreen() {
                       >
                         <View style={{ flex: 1, marginRight: 12 }}>
                           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-                            <MonoLabel style={{ color: theme.colors.primary, fontSize: 10 }}>[{f.purpose}]</MonoLabel>
+                            <MonoLabel style={{ color: theme.colors.primary, fontSize: 12 }}>[{f.purpose}]</MonoLabel>
                             {formClosed && (
-                              <MonoLabel style={{ color: theme.colors.error, fontSize: 10 }}>[CLOSED]</MonoLabel>
+                              <MonoLabel style={{ color: theme.colors.error, fontSize: 12 }}>[CLOSED]</MonoLabel>
                             )}
                           </View>
                           <Body style={{ color: theme.colors.onSurface, fontWeight: 'bold' }} numberOfLines={1}>

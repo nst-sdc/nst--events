@@ -144,7 +144,7 @@ model Event {
   endTime               DateTime                  @map("end_time") @db.Timestamptz(6)
   locationName          String?                   @map("location_name")
   /// PostGIS geography point for geofence validation.
-  /// PostGIS extension is enabled via docker/init-pgmq.sql on container init.
+  /// PostGIS extension is provided by the postgis/postgis:16-3.4 image and migrations.
   /// Access via $queryRaw / $executeRaw with ST_ functions (not via Prisma Client).
   locationGeofence      Unsupported("geography")? @map("location_geofence")
   eventType             EventType                 @map("event_type")

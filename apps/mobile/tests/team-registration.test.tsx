@@ -212,21 +212,107 @@ describe('Mobile Team Workflow', () => {
       expect(screen.getByText('PROJECT LINK *')).toBeTruthy();
     });
 
-    it('allows switching to Join Squad and selecting an open team', async () => {
-      vi.mocked(apiClient).mockImplementation(async (url: string) => {
-        if (url === '/v1/events/event-1/teams?limit=50') {
+    it('allows entering Squad Identifier, verifying team, and confirming join', async () => {
+      const mockTeamId = '11111111-2222-3333-4444-555555555555';
+      const onJoinSuccess = vi.fn();
+
+      vi.mocked(apiClient).mockImplementation(async (url: string, opts?: any) => {
+        if (url === `/v1/teams/${mockTeamId}?eventId=event-1`) {
           return {
-            data: [
-              {
-                id: 'team-42',
-                name: 'Cyber Ninjas',
-                leader_id: 'lead-1',
-                leader_name: 'Cipher Master',
-                member_count: 2,
-                members: [],
-              },
-            ],
-            pagination: {},
+            id: mockTeamId,
+            eventId: 'event-1',
+            name: 'Cyber Ninjas',
+            leader_id: 'lead-1',
+            leader_name: 'Cipher Master',
+            member_count: 2,
+            maximum_team_size: 4,
+            status: 'REGISTERED',
+            members: [],
+          };
+        }
+        if (url === `/v1/teams/${mockTeamId}/join` && opts?.method === 'POST') {
+          return { status: 'REGISTERED' };
+        }
+        if (url === '/v1/events/event-1/form-fields') {
+          return { data: [] };
+        }
+        if (url === '/v1/users/me/profile-values') {
+          return { data: [] };
+        }
+        return {};
+      });
+
+      render(
+        <TeamGatewayModal
+          eventId="event-1"
+          isOpen={true}
+          onClose={vi.fn()}
+          onSuccess={onJoinSuccess}
+        />,
+        { wrapper }
+      );
+
+      await waitFor(() => expect(screen.getByText('→ JOIN EXISTING SQUAD')).toBeTruthy());
+      fireEvent.press(screen.getByText('→ JOIN EXISTING SQUAD'));
+
+      await waitFor(() => expect(screen.getByText('SQUAD IDENTIFIER *')).toBeTruthy());
+      expect(screen.getByPlaceholderText('Paste your Team ID here')).toBeTruthy();
+
+      // Enter valid UUID
+      fireEvent.changeText(screen.getByPlaceholderText('Paste your Team ID here'), mockTeamId);
+      const btn = screen.getByTestId('btn-verify-squad-id');
+      fireEvent.press(btn);
+      await new Promise((r) => setTimeout(r, 50));
+
+      // Confirm verified squad card is rendered
+      await waitFor(() => {
+        expect(screen.getByText('VERIFIED SQUAD')).toBeTruthy();
+      });
+      expect(screen.getByText('Cyber Ninjas')).toBeTruthy();
+      expect(screen.getByText(/Cipher Master/)).toBeTruthy();
+      expect(screen.getByText(`Squad ID: ${mockTeamId}`)).toBeTruthy();
+
+      // Confirm join
+      fireEvent.press(screen.getByTestId('btn-confirm-join'));
+      await waitFor(() => expect(onJoinSuccess).toHaveBeenCalled());
+    });
+
+    it('rejects invalid UUID format when verifying squad ID', async () => {
+      render(
+        <TeamGatewayModal
+          eventId="event-1"
+          isOpen={true}
+          onClose={vi.fn()}
+        />,
+        { wrapper }
+      );
+
+      await waitFor(() => expect(screen.getByText('→ JOIN EXISTING SQUAD')).toBeTruthy());
+      fireEvent.press(screen.getByText('→ JOIN EXISTING SQUAD'));
+
+      await waitFor(() => expect(screen.getByPlaceholderText('Paste your Team ID here')).toBeTruthy());
+      fireEvent.changeText(screen.getByPlaceholderText('Paste your Team ID here'), 'not-a-uuid');
+      fireEvent.press(screen.getByTestId('btn-verify-squad-id'));
+
+      await waitFor(() =>
+        expect(screen.getByText('Invalid Squad Identifier format. Must be a valid UUID.')).toBeTruthy()
+      );
+    });
+
+    it('displays error if verified team belongs to another event', async () => {
+      const mockTeamId = '22222222-3333-4444-5555-666666666666';
+      vi.mocked(apiClient).mockImplementation(async (url: string) => {
+        if (url === `/v1/teams/${mockTeamId}?eventId=event-1`) {
+          return {
+            id: mockTeamId,
+            eventId: 'different-event',
+            name: 'Alien Squad',
+            leader_id: 'lead-9',
+            leader_name: 'Other Leader',
+            member_count: 1,
+            maximum_team_size: 4,
+            status: 'REGISTERED',
+            members: [],
           };
         }
         if (url === '/v1/events/event-1/form-fields') {
@@ -250,8 +336,14 @@ describe('Mobile Team Workflow', () => {
       await waitFor(() => expect(screen.getByText('→ JOIN EXISTING SQUAD')).toBeTruthy());
       fireEvent.press(screen.getByText('→ JOIN EXISTING SQUAD'));
 
-      await waitFor(() => expect(screen.getByText('Cyber Ninjas')).toBeTruthy());
-      expect(screen.getByText(/Cipher Master/)).toBeTruthy();
+      await waitFor(() => expect(screen.getByPlaceholderText('Paste your Team ID here')).toBeTruthy());
+      fireEvent.changeText(screen.getByPlaceholderText('Paste your Team ID here'), mockTeamId);
+      fireEvent.press(screen.getByTestId('btn-verify-squad-id'));
+      await new Promise((r) => setTimeout(r, 50));
+
+      await waitFor(() =>
+        expect(screen.getByText('This squad does not belong to this event.')).toBeTruthy()
+      );
     });
   });
 

@@ -6,3 +6,4 @@ export * from './teams.js';
 export * from './event-results.js';
 export * from './students.js';
 export * from './projects.js';
+export * from './attendance.js';

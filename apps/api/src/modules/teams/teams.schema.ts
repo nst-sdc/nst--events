@@ -1,9 +1,15 @@
 import { z } from 'zod';
 
 export const ParamTeamIdSchema = z.object({
-  params: z.object({ id: z.string().uuid() }).passthrough(),
+  params: z.object({
+    id: z.string().uuid({ message: 'Invalid Squad Identifier (must be a valid UUID)' })
+  }).passthrough(),
+  query: z.object({
+    eventId: z.string().uuid({ message: 'Invalid event ID' }).optional()
+  }).passthrough().optional(),
 }).passthrough();
 
+export const GetTeamSchema = ParamTeamIdSchema;
 
 export const TransferLeadershipSchema = z.object({
   params: z.object({ id: z.string().uuid() }).passthrough(),
@@ -30,13 +36,16 @@ export const CreateTeamSchema = z.object({
 }).passthrough();
 
 export const JoinTeamSchema = z.object({
-  params: z.object({ id: z.string().uuid() }).passthrough(),
+  params: z.object({
+    id: z.string().uuid({ message: 'Invalid Squad Identifier (must be a valid UUID)' })
+  }).passthrough(),
   body: z.object({
+    eventId: z.string().uuid({ message: 'Event ID is required and must be a valid UUID' }),
     responses: z.array(
       z.object({
         fieldDefinitionId: z.string().uuid(),
         value: z.string(),
       })
     ).optional(),
-  }).optional(),
+  }),
 }).passthrough();

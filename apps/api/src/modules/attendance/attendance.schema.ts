@@ -61,6 +61,29 @@ export const manualMarkSchema = z.object({
   body: z.object({
     session_id: z.string().uuid(),
     user_id: z.string().uuid(),
+    status: z.enum(['PRESENT', 'ABSENT']).default('PRESENT'),
+    reason: z.string().trim().optional(),
+  }),
+});
+
+export const bulkManualMarkSchema = z.object({
+  body: z.object({
+    session_id: z.string().uuid(),
+    user_ids: z.array(z.string().uuid()).min(1).max(200),
+    reason: z.string().trim().optional(),
+  }),
+});
+
+export const getAttendanceRosterSchema = z.object({
+  params: z.object({
+    id: z.string().uuid(),
+  }),
+  query: z.object({
+    session_id: z.string().uuid(),
+    search: z.string().optional(),
+    filter_status: z.enum(['ALL', 'UNMARKED', 'PRESENT', 'ABSENT', 'EXCUSED']).default('ALL'),
+    cursor: z.string().uuid().optional(),
+    limit: z.coerce.number().min(1).max(100).default(50),
   }),
 });
 

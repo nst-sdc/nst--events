@@ -1,8 +1,8 @@
 'use client';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import React, { useState, useEffect, useMemo } from 'react';
-import { useCreateTeam, useTeamsList, useJoinTeam, Team } from '../../../../../../hooks/useTeams';
+import React, { useState, useMemo } from 'react';
+import { useCreateTeam, useJoinTeam, Team } from '../../../../../../hooks/useTeams';
 import { useEventFormFields } from '../../../../../../hooks/useEventFormFields';
 import { useProfileValues, ProfileValue } from '../../../../../../hooks/useProfileValues';
 import { validateFormResponses, toResponsePayload, isFieldValueEmpty } from '../../../../../../lib/form-utils';
@@ -12,6 +12,7 @@ import { useRouter } from 'next/navigation';
 import { Users, UserPlus, ArrowRight, AlertCircle } from 'lucide-react';
 import { useCurrentUser } from '../../../../../../hooks/useCurrentUser';
 import { isAdministratorAccount } from '../../../../../../lib/auth-helpers';
+import { apiClient } from '../../../../../../lib/api';
 
 interface TeamGatewayModalProps {
   eventId: string;
@@ -35,6 +36,11 @@ export function TeamGatewayModal({
   const [teamNameError, setTeamNameError] = useState<string | null>(null);
   const [selectedTeam, setSelectedTeam] = useState<Team | null>(null);
 
+  // Squad Identifier Join state
+  const [squadIdInput, setSquadIdInput] = useState('');
+  const [squadIdError, setSquadIdError] = useState<string | null>(null);
+  const [isVerifying, setIsVerifying] = useState(false);
+
   // Questionnaire state
   const { data: eventFormFields, isLoading: isLoadingFields, isError: isErrorFields } = useEventFormFields(eventId);
   const { data: profileValues } = useProfileValues();
@@ -46,7 +52,6 @@ export function TeamGatewayModal({
   const { mutate: createTeam, isPending: isCreating } = useCreateTeam(eventId);
   const { mutate: joinTeam, isPending: isJoining } = useJoinTeam(eventId);
   
-  const { data: teamsData, isLoading: isLoadingTeams } = useTeamsList(eventId);
   const { data: currentUser } = useCurrentUser();
   const isAdmin = isAdministratorAccount(currentUser);
 
@@ -68,25 +73,72 @@ export function TeamGatewayModal({
     return { ...preFilledFields, ...formResponses };
   }, [preFilledFields, formResponses]);
 
-  // Debounced local validation for team name uniqueness
-  useEffect(() => {
-    const handler = setTimeout(() => {
-      const normalizedInput = teamName.trim().toLowerCase();
-      if (!normalizedInput || !teamsData?.pages) {
-        setTeamNameError(null);
+  const handleVerifySquadId = async () => {
+    if (isAdmin) {
+      setSquadIdError('Administrator accounts cannot register for events or join squads.');
+      return;
+    }
+    if (isParticipantCapacityFull) {
+      setSquadIdError('Event participant capacity is full.');
+      return;
+    }
+
+    const trimmed = squadIdInput.trim();
+    if (!trimmed) {
+      setSquadIdError('Squad Identifier is required.');
+      return;
+    }
+
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!uuidRegex.test(trimmed)) {
+      setSquadIdError('Invalid Squad Identifier format (must be a valid UUID).');
+      return;
+    }
+
+    setSquadIdError(null);
+    setRegistrationError(null);
+    setIsVerifying(true);
+
+    try {
+      const team = await apiClient<Team>(`/v1/teams/${trimmed}?eventId=${eventId}`);
+      if (!team || !team.id) {
+        setSquadIdError('Squad not found.');
         return;
       }
-      
-      const allLoadedTeams = teamsData.pages.flatMap((page: any) => page.data);
-      if (allLoadedTeams.some((t: Team) => t.name.trim().toLowerCase() === normalizedInput)) {
-        setTeamNameError('This team name is already taken.');
-      } else {
-        setTeamNameError(null);
+      if (team.event_id && team.event_id !== eventId) {
+        setSquadIdError('This squad does not belong to this event.');
+        return;
       }
-    }, 500);
+      if (team.status === 'CANCELLED') {
+        setSquadIdError('This squad is no longer accepting members.');
+        return;
+      }
+      if (team.maximum_team_size && team.member_count >= team.maximum_team_size) {
+        setSquadIdError('This squad is full.');
+        return;
+      }
 
-    return () => clearTimeout(handler);
-  }, [teamName, teamsData]);
+      setSelectedTeam(team);
+      setView('CONFIRM_JOIN');
+    } catch (err: any) {
+      const msg = err?.data?.detail || err?.data?.message || err?.message || 'Squad not found or invalid.';
+      if (msg.includes('belong') || msg.includes('does not belong')) {
+        setSquadIdError('This squad does not belong to this event.');
+      } else if (msg.includes('full') || msg.includes('capacity')) {
+        setSquadIdError('This squad is full.');
+      } else if (msg.includes('cancelled') || msg.includes('CANCELLED')) {
+        setSquadIdError('This squad is no longer accepting members.');
+      } else if (msg.includes('already a member') || msg.includes('already part')) {
+        setSquadIdError('You are already part of another squad for this event.');
+      } else if (msg.includes('not found') || msg.includes('NotFoundError')) {
+        setSquadIdError('Squad not found.');
+      } else {
+        setSquadIdError(msg);
+      }
+    } finally {
+      setIsVerifying(false);
+    }
+  };
 
   const handleFieldResponseChange = (fieldDefId: string, value: string) => {
     setFormResponses((prev) => ({ ...prev, [fieldDefId]: value }));
@@ -114,16 +166,6 @@ export function TeamGatewayModal({
     if (!teamName.trim()) {
       setTeamNameError('Squad name is required.');
       return;
-    }
-    const normalizedInput = teamName.trim().toLowerCase();
-    
-    // Local uniqueness check against loaded teams
-    if (teamsData?.pages) {
-      const allLoadedTeams = teamsData.pages.flatMap((page: any) => page.data);
-      if (allLoadedTeams.some((t: Team) => t.name.trim().toLowerCase() === normalizedInput)) {
-        setTeamNameError('This team name is already taken.');
-        return;
-      }
     }
 
     // Validate registration questionnaire responses if configured
@@ -196,7 +238,7 @@ export function TeamGatewayModal({
 
     const responses = eventFormFields && eventFormFields.length > 0 ? toResponsePayload(effectiveResponses) : undefined;
 
-    joinTeam({ teamId: selectedTeam.id, responses }, {
+    joinTeam({ teamId: selectedTeam.id, eventId, responses }, {
       onSuccess: () => {
         onClose();
         router.push(`/student/events/${eventId}/team`);
@@ -212,6 +254,9 @@ export function TeamGatewayModal({
     setTeamName('');
     setTeamNameError(null);
     setSelectedTeam(null);
+    setSquadIdInput('');
+    setSquadIdError(null);
+    setIsVerifying(false);
     setFormResponses({});
     setFieldErrors({});
     setRegistrationError(null);
@@ -338,7 +383,7 @@ export function TeamGatewayModal({
                     Join Existing Squad
                   </div>
                   <div className="font-mono text-[11px] text-zinc-500 dark:text-[#a0a4b8] uppercase tracking-wider mt-0.5">
-                    {isTeamCapacityFull ? 'Open roster spots available to join' : 'Browse and join an open roster'}
+                    Enter the Squad Identifier shared by your team leader
                   </div>
                 </div>
               </div>
@@ -454,57 +499,74 @@ export function TeamGatewayModal({
         )}
 
         {view === 'JOIN' && (
-          <div className="flex flex-col h-[50vh] max-h-[380px]">
-            <div className="flex-1 overflow-y-auto pr-1 space-y-2.5 mb-6">
-              {isLoadingTeams ? (
-                <div className="flex justify-center items-center h-full">
-                  <div className="w-6 h-6 border-2 border-[#0057FF] border-t-transparent rounded-full animate-spin"></div>
+          <div className="space-y-6">
+            {squadIdError && (
+              <div className="p-4 bg-[#FF3B30]/10 border-2 border-[#FF3B30] shadow-[3px_3px_0px_#FF3B30] flex items-start gap-3">
+                <AlertCircle className="w-5 h-5 text-[#FF3B30] shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-mono text-[11px] font-bold text-[#FF3B30] uppercase tracking-wider mb-1">
+                    VERIFICATION ERROR
+                  </div>
+                  <div className="font-mono text-xs text-zinc-900 dark:text-white leading-relaxed">
+                    {squadIdError}
+                  </div>
                 </div>
-              ) : teamsData?.pages[0]?.data.length === 0 ? (
-                <div className="text-center font-mono text-xs text-zinc-500 dark:text-[#a0a4b8] py-10 uppercase tracking-widest border border-dashed border-zinc-300 dark:border-white/15 p-6">
-                  No open squads found. Be the first to create one!
-                </div>
-              ) : (
-                teamsData?.pages.flatMap((page: any) => page.data).map((team: Team) => {
-                  const isCancelled = team.status === 'CANCELLED';
+              </div>
+            )}
 
-                  return (
-                    <button
-                      key={team.id}
-                      onClick={() => {
-                        setSelectedTeam(team);
-                        setRegistrationError(null);
-                        setFieldErrors({});
-                        setView('CONFIRM_JOIN');
-                      }}
-                      disabled={isCancelled}
-                      className="w-full flex items-center justify-between p-4 bg-white dark:bg-[#0e1017] border-2 border-black/15 dark:border-white/15 hover:border-[#0057FF] transition-all disabled:opacity-40 text-left shadow-[2px_2px_0px_#0A0D14] dark:shadow-[2px_2px_0px_#000] group"
-                    >
-                      <div>
-                        <div className="font-bold text-sm text-zinc-900 dark:text-[#F5F5F2] group-hover:text-[#0057FF] transition-colors" style={{ fontFamily: "'Syne', sans-serif" }}>
-                          {team.name}
-                        </div>
-                        <div className="font-mono text-[11px] text-zinc-500 dark:text-[#a0a4b8] uppercase tracking-wider mt-1">
-                          Leader: {team.leader_name} • {team.member_count} members
-                        </div>
-                      </div>
-                      <ArrowRight className="w-4 h-4 text-zinc-400 dark:text-[#a0a4b8] group-hover:text-black dark:group-hover:text-white group-hover:translate-x-1 transition-all" />
-                    </button>
-                  );
-                })
-              )}
+            <div>
+              <div className="font-mono text-xs text-zinc-600 dark:text-[#a0a4b8] leading-relaxed mb-4">
+                Enter the Squad Identifier shared by your team leader or squad mate to enlist in their roster.
+              </div>
+
+              <label className="block text-xs font-mono font-bold tracking-widest uppercase text-zinc-900 dark:text-[#F5F5F2] mb-2">
+                Squad Identifier *
+              </label>
+              <input
+                type="text"
+                value={squadIdInput}
+                onChange={(e) => {
+                  setSquadIdInput(e.target.value);
+                  setSquadIdError(null);
+                }}
+                placeholder="Paste your Team ID here"
+                className={`w-full p-3.5 border-2 text-sm font-mono bg-white dark:bg-[#0e1017] text-zinc-900 dark:text-[#F5F5F2] focus:outline-none transition-colors ${
+                  squadIdError ? 'border-[#FF3B30] bg-[#FF3B30]/10' : 'border-black/20 dark:border-white/20 focus:border-[#0057FF]'
+                }`}
+                disabled={isVerifying}
+                autoFocus
+              />
+              <div className="font-mono text-[11px] text-zinc-500 dark:text-[#a0a4b8] mt-2">
+                Format: 36-character Squad UUID (e.g. 12345678-abcd-1234-abcd-123456789abc)
+              </div>
             </div>
-            
-            <button 
-              onClick={() => {
-                setRegistrationError(null);
-                setFieldErrors({});
-                setView('GATEWAY');
-              }}
-              className="w-full px-5 py-3 border-2 border-black/20 dark:border-white/20 text-zinc-700 dark:text-[#a0a4b8] hover:text-black dark:hover:text-white hover:border-black dark:hover:border-white font-mono font-bold text-xs tracking-widest uppercase transition-all"
-            >
-              Back
-            </button>
+
+            <div className="flex flex-col sm:flex-row gap-3 pt-2">
+              <button 
+                onClick={() => {
+                  setSquadIdError(null);
+                  setView('GATEWAY');
+                }}
+                disabled={isVerifying}
+                className="w-full sm:w-auto px-5 py-3 border-2 border-black/20 dark:border-white/20 text-zinc-700 dark:text-[#a0a4b8] hover:text-black dark:hover:text-white hover:border-black dark:hover:border-white font-mono font-bold text-xs tracking-widest uppercase transition-all"
+              >
+                Back
+              </button>
+              <button 
+                onClick={handleVerifySquadId}
+                disabled={!squadIdInput.trim() || isVerifying}
+                className="w-full sm:flex-1 px-6 py-3 bg-[#0057FF] text-white font-mono font-bold text-xs tracking-widest hover:bg-[#0042c7] border-2 border-[#0057FF] shadow-[4px_4px_0px_#0A0D14] dark:shadow-[4px_4px_0px_#000] uppercase disabled:opacity-50 transition-all flex items-center justify-center gap-2"
+              >
+                {isVerifying ? (
+                  <>
+                    <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    <span>Verifying Squad ID...</span>
+                  </>
+                ) : (
+                  <span>VERIFY SQUAD ID ↗</span>
+                )}
+              </button>
+            </div>
           </div>
         )}
 
@@ -527,13 +589,28 @@ export function TeamGatewayModal({
               </div>
             )}
 
-            <div className="p-4 bg-zinc-50 dark:bg-[#0e1017] border-2 border-black/15 dark:border-white/15 mb-6 shadow-[3px_3px_0px_#0A0D14] dark:shadow-[3px_3px_0px_#000]">
-              <div className="font-mono text-[10px] text-zinc-500 dark:text-[#a0a4b8] uppercase tracking-widest mb-1">SELECTED SQUAD</div>
+            <div className="p-4 bg-zinc-50 dark:bg-[#0e1017] border-2 border-black/15 dark:border-white/15 mb-6 shadow-[3px_3px_0px_#0A0D14] dark:shadow-[3px_3px_0px_#000] space-y-2">
+              <div className="font-mono text-[10px] text-zinc-500 dark:text-[#a0a4b8] uppercase tracking-widest">
+                VERIFIED SQUAD
+              </div>
               <div className="text-xl font-black text-zinc-900 dark:text-[#F5F5F2] uppercase" style={{ fontFamily: "'Syne', sans-serif" }}>
                 {selectedTeam.name}
               </div>
-              <div className="font-mono text-xs text-[#0057FF] uppercase tracking-wider mt-1">
-                Leader: {selectedTeam.leader_name}
+              <div className="flex flex-col gap-1.5 font-mono text-xs text-zinc-600 dark:text-[#a0a4b8] pt-2 border-t border-black/10 dark:border-white/10">
+                <div>
+                  <span className="text-[10px] uppercase text-zinc-400 dark:text-zinc-500">Squad ID: </span>
+                  <span className="text-zinc-900 dark:text-zinc-200 font-bold select-all break-all">{selectedTeam.id}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase text-zinc-400 dark:text-zinc-500">Leader: </span>
+                  <span className="text-[#0057FF] dark:text-[#00E5FF] font-semibold">{selectedTeam.leader_name}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase text-zinc-400 dark:text-zinc-500">Roster: </span>
+                  <span className="text-zinc-900 dark:text-zinc-200 font-semibold">
+                    {selectedTeam.member_count} {selectedTeam.maximum_team_size ? `/ ${selectedTeam.maximum_team_size}` : ''} Members
+                  </span>
+                </div>
               </div>
             </div>
 

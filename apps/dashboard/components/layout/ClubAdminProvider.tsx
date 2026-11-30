@@ -27,6 +27,37 @@ function QueryBoundary({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+function safeGetStorage(key: string): string | null {
+  try {
+    if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+      return window.localStorage.getItem(key);
+    }
+  } catch {
+    // Ignore storage errors in restricted/testing environments
+  }
+  return null;
+}
+
+function safeSetStorage(key: string, value: string): void {
+  try {
+    if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+      window.localStorage.setItem(key, value);
+    }
+  } catch {
+    // Ignore storage errors in restricted/testing environments
+  }
+}
+
+function safeRemoveStorage(key: string): void {
+  try {
+    if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage errors in restricted/testing environments
+  }
+}
+
 function ClubAdminInner({ children }: { children: ReactNode }) {
   const { data: user, isLoading: isUserLoading } = useCurrentUser();
   
@@ -42,18 +73,16 @@ function ClubAdminInner({ children }: { children: ReactNode }) {
   }, [user]);
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const storedMode = localStorage.getItem('nst_club_admin_mode');
-      const storedClubId = localStorage.getItem('nst_active_club_id');
-      
-      if (storedMode === 'true') {
-        setIsClubAdminMode(true);
-      }
-      if (storedClubId) {
-        setActiveClubId(storedClubId);
-      }
-      setIsStorageLoaded(true);
+    const storedMode = safeGetStorage('nst_club_admin_mode');
+    const storedClubId = safeGetStorage('nst_active_club_id');
+    
+    if (storedMode === 'true') {
+      setIsClubAdminMode(true);
     }
+    if (storedClubId) {
+      setActiveClubId(storedClubId);
+    }
+    setIsStorageLoaded(true);
   }, []);
 
   const isHydrated = isStorageLoaded && !isUserLoading;
@@ -63,24 +92,24 @@ function ClubAdminInner({ children }: { children: ReactNode }) {
     if (isHydrated && managedClubs.length > 0) {
       if (!activeClubId || !managedClubs.some(c => c.id === activeClubId)) {
         setActiveClubId(managedClubs[0].id);
-        localStorage.setItem('nst_active_club_id', managedClubs[0].id);
+        safeSetStorage('nst_active_club_id', managedClubs[0].id);
       }
     }
     // If they have no managed clubs but somehow are in admin mode, turn it off
     if (isHydrated && managedClubs.length === 0 && isClubAdminMode) {
       setIsClubAdminMode(false);
-      localStorage.removeItem('nst_club_admin_mode');
+      safeRemoveStorage('nst_club_admin_mode');
     }
   }, [isHydrated, managedClubs, activeClubId, isClubAdminMode]);
 
   const handleSetMode = useCallback((active: boolean) => {
     setIsClubAdminMode(active);
-    localStorage.setItem('nst_club_admin_mode', active ? 'true' : 'false');
+    safeSetStorage('nst_club_admin_mode', active ? 'true' : 'false');
   }, []);
 
   const handleSetClub = useCallback((clubId: string) => {
     setActiveClubId(clubId);
-    localStorage.setItem('nst_active_club_id', clubId);
+    safeSetStorage('nst_active_club_id', clubId);
   }, []);
 
   const contextValue = useMemo(() => ({

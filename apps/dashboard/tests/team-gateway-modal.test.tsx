@@ -10,6 +10,7 @@ import { TeamGatewayModal } from '../app/(student)/student/events/[id]/component
 import * as useTeamsHook from '../hooks/useTeams';
 import * as useEventFormFieldsHook from '../hooks/useEventFormFields';
 import * as useProfileValuesHook from '../hooks/useProfileValues';
+import { apiClient } from '../lib/api';
 
 afterEach(() => {
   cleanup();
@@ -24,10 +25,13 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/student/events/evt-100',
 }));
 
-// Mock hooks
+// Mock hooks and api
 vi.mock('../hooks/useTeams');
 vi.mock('../hooks/useEventFormFields');
 vi.mock('../hooks/useProfileValues');
+vi.mock('../lib/api', () => ({
+  apiClient: vi.fn(),
+}));
 
 describe('TeamGatewayModal: Registration Questionnaire in Team Registration Flow', () => {
   const eventId = 'evt-team-100';
@@ -350,7 +354,7 @@ describe('TeamGatewayModal: Registration Questionnaire in Team Registration Flow
     expect(JSON.parse(responseMap['fdef-skills'])).toEqual(['Frontend', 'Backend']);
   });
 
-  it('6. Renders questionnaire in CONFIRM_JOIN view and validates before calling joinTeam', async () => {
+  it('6. Verifies Squad ID and renders questionnaire in CONFIRM_JOIN view before calling joinTeam', async () => {
     vi.spyOn(useEventFormFieldsHook, 'useEventFormFields').mockReturnValue({
       data: [mockQuestions[0]], // Just GitHub handle required
       isLoading: false,
@@ -361,16 +365,36 @@ describe('TeamGatewayModal: Registration Questionnaire in Team Registration Flow
       isLoading: false,
     } as any);
 
+    const validSquadId = '11111111-2222-3333-4444-555555555555';
+    vi.mocked(apiClient).mockResolvedValueOnce({
+      id: validSquadId,
+      name: 'Neon Tigers',
+      leader_name: 'Alex Rivera',
+      member_count: 2,
+      event_id: eventId,
+      maximum_team_size: 4,
+      members: [],
+    });
+
     renderModal();
 
     // Click Join Existing Squad
     fireEvent.click(screen.getByText('Join Existing Squad'));
 
-    // Click on the existing team
-    fireEvent.click(screen.getByText('Neon Tigers'));
+    // Input Squad Identifier
+    const input = screen.getByPlaceholderText('Paste your Team ID here');
+    expect(input).toBeInTheDocument();
 
-    // Now in CONFIRM_JOIN view
-    expect(screen.getByText('ENLIST IN SQUAD')).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: `  ${validSquadId}  ` } });
+    fireEvent.click(screen.getByText('VERIFY SQUAD ID ↗'));
+
+    // Await CONFIRM_JOIN view
+    await waitFor(() => {
+      expect(screen.getByText('VERIFIED SQUAD')).toBeInTheDocument();
+      expect(screen.getByText('Neon Tigers')).toBeInTheDocument();
+      expect(screen.getByText(validSquadId)).toBeInTheDocument();
+    });
+
     expect(screen.getByText('YOUR REGISTRATION DETAILS')).toBeInTheDocument();
     expect(screen.getByText('GitHub Username')).toBeInTheDocument();
 
@@ -391,10 +415,45 @@ describe('TeamGatewayModal: Registration Questionnaire in Team Registration Flow
     expect(mockJoinTeamMutate).toHaveBeenCalledTimes(1);
     const joinPayload = mockJoinTeamMutate.mock.calls[0][0];
 
-    expect(joinPayload.teamId).toBe('team-existing-1');
+    expect(joinPayload.teamId).toBe(validSquadId);
+    expect(joinPayload.eventId).toBe(eventId);
     expect(joinPayload.responses).toEqual([
       { fieldDefinitionId: 'fdef-github', value: 'member_dev' },
     ]);
+  });
+
+  it('6b. Rejects invalid Squad Identifier format and missing input with clear inline error', async () => {
+    renderModal();
+
+    fireEvent.click(screen.getByText('Join Existing Squad'));
+
+    const verifyBtn = screen.getByText('VERIFY SQUAD ID ↗');
+    
+    // Attempt with invalid UUID format
+    const input = screen.getByPlaceholderText('Paste your Team ID here');
+    fireEvent.change(input, { target: { value: 'not-a-uuid-123' } });
+    fireEvent.click(verifyBtn);
+
+    expect(screen.getByText('VERIFICATION ERROR')).toBeInTheDocument();
+    expect(screen.getByText(/Invalid Squad Identifier format/i)).toBeInTheDocument();
+    expect(apiClient).not.toHaveBeenCalled();
+  });
+
+  it('6c. Displays error when Squad does not belong to the event or is not found', async () => {
+    vi.mocked(apiClient).mockRejectedValueOnce(new Error('This squad does not belong to this event'));
+
+    renderModal();
+
+    fireEvent.click(screen.getByText('Join Existing Squad'));
+
+    const input = screen.getByPlaceholderText('Paste your Team ID here');
+    fireEvent.change(input, { target: { value: '99999999-8888-7777-6666-555555555555' } });
+    fireEvent.click(screen.getByText('VERIFY SQUAD ID ↗'));
+
+    await waitFor(() => {
+      expect(screen.getByText('VERIFICATION ERROR')).toBeInTheDocument();
+      expect(screen.getByText(/This squad does not belong to this event/i)).toBeInTheDocument();
+    });
   });
 
   it('7. When isParticipantCapacityFull is true, renders notice and disables actions', async () => {
@@ -434,7 +493,7 @@ describe('TeamGatewayModal: Registration Questionnaire in Team Registration Flow
 
     expect(screen.getByText('TEAM CAPACITY REACHED')).toBeInTheDocument();
     expect(screen.getByText(/Waitlist only \(Team capacity reached\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/Open roster spots available to join/i)).toBeInTheDocument();
+    expect(screen.getByText(/Enter the Squad Identifier shared by your team leader/i)).toBeInTheDocument();
 
     const createBtn = screen.getByText('Create a Squad').closest('button');
     const joinBtn = screen.getByText('Join Existing Squad').closest('button');

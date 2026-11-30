@@ -82,11 +82,11 @@ export const ScannerOverlay: React.FC<ScannerOverlayProps> = ({
     },
     headerBtnText: {
       color: theme.colors.onSurfaceVariant,
-      fontSize: 10,
+      fontSize: 12,
     },
     headerBtnTextActive: {
       color: theme.colors.primary,
-      fontSize: 10,
+      fontSize: 12,
     },
     reticleContainer: {
       alignItems: 'center',
@@ -120,7 +120,7 @@ export const ScannerOverlay: React.FC<ScannerOverlayProps> = ({
     },
     instructionText: {
       color: theme.colors.onSurface,
-      fontSize: 11,
+      fontSize: 12,
       letterSpacing: 1.5,
     },
     footerWrapper: {
@@ -144,7 +144,7 @@ export const ScannerOverlay: React.FC<ScannerOverlayProps> = ({
     },
     footerLabel: {
       color: theme.colors.outline,
-      fontSize: 10,
+      fontSize: 12,
       marginBottom: 2,
     },
     footerValue: {

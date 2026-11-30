@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { before } from 'node:test';
 import assert from 'node:assert';
 import crypto from 'crypto';
 import { adminPrisma } from '../helpers/adminDb';
@@ -70,6 +70,10 @@ async function cleanupUser(userId: string) {
   await adminPrisma.notificationPreference.deleteMany({ where: { userId } });
   await adminPrisma.user.delete({ where: { id: userId } });
 }
+
+before(async () => {
+  await adminPrisma.notificationJob.deleteMany();
+});
 
 test('FINDING-NOTIF-01: Multi-device push failure isolation', async (suite) => {
 

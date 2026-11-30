@@ -8,14 +8,186 @@ import { mapDatabaseError } from '../../lib/errors/database-error-mapper';
 
 
 
+export interface TeamMemberDto {
+  user_id: string;
+  full_name: string;
+  registration_status: string;
+}
+
+export interface TeamListItemDto {
+  id: string;
+  name: string;
+  leader_id: string;
+  status: string;
+  below_minimum: boolean;
+  leader_name: string;
+  member_count: number;
+  members: TeamMemberDto[];
+}
+
+export interface TeamDetailDto extends TeamListItemDto {
+  event_id: string;
+  minimum_team_size?: number | null;
+  maximum_team_size?: number | null;
+}
+
+interface TeamCountRow {
+  team_id: string;
+  member_count: number;
+}
+
+interface TeamLeaderNameRow {
+  team_id: string;
+  leader_name: string;
+}
+
+interface AuthorizedRosterRow {
+  team_id: string;
+  user_id: string;
+  full_name: string;
+  registration_status: string;
+}
+
+/**
+ * Fetches batched, RLS-enforced member counts, privacy-safe leader display names,
+ * and strictly authorized roster projections without joining restricted Prisma relations
+ * (eliminates private-leader 404/500 failures and student teammate RLS undercounts).
+ */
+async function hydrateAuthorizedTeamProjections(
+  tx: any,
+  teamIds: string[]
+): Promise<{
+  countsByTeam: Map<string, number>;
+  leaderNamesByTeam: Map<string, string>;
+  rostersByTeam: Map<string, TeamMemberDto[]>;
+}> {
+  const countsByTeam = new Map<string, number>();
+  const leaderNamesByTeam = new Map<string, string>();
+  const rostersByTeam = new Map<string, TeamMemberDto[]>();
+
+  if (teamIds.length === 0) {
+    return { countsByTeam, leaderNamesByTeam, rostersByTeam };
+  }
+
+  const [countRows, leaderRows, rosterRows] = await Promise.all([
+    tx.$queryRaw`SELECT team_id, member_count FROM public.get_team_member_counts(${teamIds}::uuid[])` as Promise<TeamCountRow[]>,
+    tx.$queryRaw`SELECT team_id, leader_name FROM public.get_team_leader_display_names(${teamIds}::uuid[])` as Promise<TeamLeaderNameRow[]>,
+    tx.$queryRaw`SELECT team_id, user_id, full_name, registration_status FROM public.get_authorized_team_rosters(${teamIds}::uuid[])` as Promise<AuthorizedRosterRow[]>,
+  ]);
+
+  for (const row of countRows || []) {
+    countsByTeam.set(row.team_id, Number(row.member_count) || 0);
+  }
+
+  for (const row of leaderRows || []) {
+    leaderNamesByTeam.set(row.team_id, row.leader_name || 'Team Leader');
+  }
+
+  for (const row of rosterRows || []) {
+    const existing = rostersByTeam.get(row.team_id) || [];
+    existing.push({
+      user_id: row.user_id,
+      full_name: row.full_name || 'Unknown',
+      registration_status: row.registration_status,
+    });
+    rostersByTeam.set(row.team_id, existing);
+  }
+
+  return { countsByTeam, leaderNamesByTeam, rostersByTeam };
+}
+
 export const listTeams = async (userId: string, eventId: string, limit: number = 50, cursor?: string) => {
   return withUserContext(userId, async (tx) => {
     const event = await tx.event.findUnique({
       where: { id: eventId },
-      select: { id: true, deletedAt: true },
+      select: { id: true, deletedAt: true, metadata: true, createdBy: true },
     });
     if (!event || event.deletedAt) {
       throw new NotFoundError('Event not found');
+    }
+
+    const caller = await tx.user.findUnique({
+      where: { id: userId },
+      select: { id: true, globalRole: true },
+    });
+
+    const isGlobalAdmin = caller && ['PLATFORM_ADMIN', 'FACULTY_ADMIN'].includes(caller.globalRole);
+    let isEventOrganizer = false;
+
+    if (!isGlobalAdmin) {
+      if (event.createdBy === userId) {
+        isEventOrganizer = true;
+      } else {
+        const organizerMembership = await tx.eventClub.findFirst({
+          where: {
+            eventId,
+            club: {
+              memberships: {
+                some: {
+                  userId,
+                  role: { in: ['CLUB_ADMIN', 'CORE_MEMBER', 'FACULTY_MENTOR'] },
+                  deletedAt: null,
+                },
+              },
+            },
+          },
+        });
+        if (organizerMembership) {
+          isEventOrganizer = true;
+        }
+      }
+    }
+
+    // Students and non-organizers are restricted from enumerating all squads to join
+    if (!isGlobalAdmin && !isEventOrganizer) {
+      const userRegistration = await tx.eventRegistration.findFirst({
+        where: {
+          eventId,
+          userId,
+          deletedAt: null,
+          registrationStatus: { not: 'CANCELLED' },
+          teamId: { not: null },
+        },
+        select: { teamId: true },
+      });
+
+      if (!userRegistration || !userRegistration.teamId) {
+        throw new ForbiddenError('Public squad directory enumeration is disabled. Join using a Squad Identifier.');
+      }
+
+      const userTeam = await tx.team.findUnique({
+        where: { id: userRegistration.teamId, deletedAt: null },
+        select: {
+          id: true,
+          name: true,
+          leaderId: true,
+          status: true,
+        },
+      });
+
+      if (!userTeam) {
+        return { data: [], pagination: { nextCursor: undefined } };
+      }
+
+      const { countsByTeam, leaderNamesByTeam, rostersByTeam } = await hydrateAuthorizedTeamProjections(tx, [userTeam.id]);
+      const metadata = event.metadata as any;
+      const minTeamSize = metadata && typeof metadata.minimum_team_size === 'number' ? metadata.minimum_team_size : null;
+      const memberCount = countsByTeam.get(userTeam.id) ?? 0;
+      const below_minimum = userTeam.status === 'REGISTERED' && minTeamSize !== null ? memberCount < minTeamSize : false;
+
+      return {
+        data: [{
+          id: userTeam.id,
+          name: userTeam.name,
+          leader_id: userTeam.leaderId,
+          status: userTeam.status,
+          below_minimum,
+          leader_name: leaderNamesByTeam.get(userTeam.id) || 'Team Leader',
+          member_count: memberCount,
+          members: rostersByTeam.get(userTeam.id) || [],
+        }],
+        pagination: { nextCursor: undefined },
+      };
     }
 
     const take = limit + 1;
@@ -27,19 +199,13 @@ export const listTeams = async (userId: string, eventId: string, limit: number =
       take,
       skip: cursor ? 1 : 0,
       cursor: cursor ? { id: cursor } : undefined,
-      include: {
-        leader: { select: { fullName: true } },
-        event: { select: { metadata: true } },
-        eventRegistrations: {
-          where: { deletedAt: null },
-          select: {
-            userId: true,
-            registrationStatus: true,
-            user: { select: { fullName: true } }
-          }
-        }
+      select: {
+        id: true,
+        name: true,
+        leaderId: true,
+        status: true,
       },
-      orderBy: { createdAt: 'asc' }
+      orderBy: { createdAt: 'asc' },
     });
 
     let nextCursor: string | undefined = undefined;
@@ -48,12 +214,15 @@ export const listTeams = async (userId: string, eventId: string, limit: number =
       nextCursor = nextItem!.id;
     }
 
-    const data = teams.map((t) => {
-      let below_minimum = false;
-      const metadata = t.event?.metadata as any;
-      if (t.status === 'REGISTERED' && metadata && typeof metadata.minimum_team_size === 'number') {
-        below_minimum = t.eventRegistrations.length < metadata.minimum_team_size;
-      }
+    const teamIds = teams.map((t) => t.id);
+    const { countsByTeam, leaderNamesByTeam, rostersByTeam } = await hydrateAuthorizedTeamProjections(tx, teamIds);
+
+    const metadata = event.metadata as any;
+    const minTeamSize = metadata && typeof metadata.minimum_team_size === 'number' ? metadata.minimum_team_size : null;
+
+    const data: TeamListItemDto[] = teams.map((t) => {
+      const memberCount = countsByTeam.get(t.id) ?? 0;
+      const below_minimum = t.status === 'REGISTERED' && minTeamSize !== null ? memberCount < minTeamSize : false;
 
       return {
         id: t.id,
@@ -61,13 +230,9 @@ export const listTeams = async (userId: string, eventId: string, limit: number =
         leader_id: t.leaderId,
         status: t.status,
         below_minimum,
-        leader_name: t.leader?.fullName || 'Unknown',
-        member_count: t.eventRegistrations.length,
-        members: t.eventRegistrations.map((m) => ({
-          user_id: m.userId,
-          full_name: m.user?.fullName || 'Unknown',
-          registration_status: m.registrationStatus
-        }))
+        leader_name: leaderNamesByTeam.get(t.id) || 'Team Leader',
+        member_count: memberCount,
+        members: rostersByTeam.get(t.id) || [],
       };
     });
 
@@ -75,33 +240,161 @@ export const listTeams = async (userId: string, eventId: string, limit: number =
   });
 };
 
-export const getTeamById = async (userId: string, teamId: string) => {
+export const getTeamById = async (userId: string, teamId: string, eventId?: string): Promise<TeamDetailDto> => {
   return withUserContext(userId, async (tx) => {
     try {
       const team = await tx.team.findUnique({
         where: { id: teamId, deletedAt: null },
-        include: {
-          leader: { select: { fullName: true } },
-          event: { select: { metadata: true } },
-          eventRegistrations: {
-            where: { deletedAt: null },
-            select: {
-              userId: true,
-              registrationStatus: true,
-              user: { select: { fullName: true } }
-            }
-          }
-        }
+        select: {
+          id: true,
+          eventId: true,
+          name: true,
+          leaderId: true,
+          status: true,
+        },
       });
 
-      if (!team || !team.event) {
+      if (!team) {
         throw new NotFoundError('Team not found');
       }
 
-      let below_minimum = false;
-      const metadata = team.event?.metadata as any;
-      if (team.status === 'REGISTERED' && metadata && typeof metadata.minimum_team_size === 'number') {
-        below_minimum = team.eventRegistrations.length < metadata.minimum_team_size;
+      // Check caller role & permissions
+      const caller = await tx.user.findUnique({
+        where: { id: userId },
+        select: { id: true, globalRole: true },
+      });
+
+      const isGlobalAdmin = caller && ['PLATFORM_ADMIN', 'FACULTY_ADMIN'].includes(caller.globalRole);
+      let isEventOrganizer = false;
+      let isTeamMember = team.leaderId === userId;
+
+      if (!isGlobalAdmin) {
+        const eventRecord = await tx.event.findUnique({
+          where: { id: team.eventId },
+          select: { createdBy: true },
+        });
+        if (eventRecord?.createdBy === userId) {
+          isEventOrganizer = true;
+        } else {
+          const organizerMembership = await tx.eventClub.findFirst({
+            where: {
+              eventId: team.eventId,
+              club: {
+                memberships: {
+                  some: {
+                    userId,
+                    role: { in: ['CLUB_ADMIN', 'CORE_MEMBER', 'FACULTY_MENTOR'] },
+                    deletedAt: null,
+                  },
+                },
+              },
+            },
+          });
+          if (organizerMembership) {
+            isEventOrganizer = true;
+          }
+        }
+
+        if (!isTeamMember) {
+          const userRegistration = await tx.eventRegistration.findFirst({
+            where: {
+              eventId: team.eventId,
+              userId,
+              teamId: team.id,
+              deletedAt: null,
+              registrationStatus: { not: 'CANCELLED' },
+            },
+            select: { id: true },
+          });
+          if (userRegistration) {
+            isTeamMember = true;
+          }
+        }
+      }
+
+      // Student-facing lookup enforcement:
+      // Non-admin, non-organizer, non-team-member must supply eventId
+      if (!isGlobalAdmin && !isEventOrganizer && !isTeamMember) {
+        if (!eventId) {
+          throw new BadRequestError('Event ID is required for squad lookup');
+        }
+      }
+
+      if (eventId && team.eventId !== eventId) {
+        throw new BadRequestError('This squad does not belong to this event');
+      }
+
+      const event = await tx.event.findUnique({
+        where: { id: team.eventId },
+        select: {
+          id: true,
+          metadata: true,
+          deletedAt: true,
+          state: true,
+          isLocked: true,
+          endTime: true,
+          registrationStartTime: true,
+          registrationEndTime: true,
+        },
+      });
+
+      if (!event || event.deletedAt) {
+        throw new NotFoundError('Team not found');
+      }
+
+      const { countsByTeam, leaderNamesByTeam, rostersByTeam } = await hydrateAuthorizedTeamProjections(tx, [team.id]);
+
+      const memberCount = countsByTeam.get(team.id) ?? 0;
+      const metadata = event.metadata as any;
+      const minTeamSize = metadata && typeof metadata.minimum_team_size === 'number' ? metadata.minimum_team_size : null;
+      const maxTeamSize = metadata && typeof metadata.maximum_team_size === 'number' ? metadata.maximum_team_size : null;
+      const below_minimum =
+        team.status === 'REGISTERED' && minTeamSize !== null
+          ? memberCount < minTeamSize
+          : false;
+
+      // Event-scoped validation for join verification
+      if (eventId) {
+        if (team.status === 'CANCELLED') {
+          throw new BadRequestError('This squad has been cancelled and is not accepting members');
+        }
+
+        const now = new Date();
+        if (event.state !== 'PUBLISHED') {
+          throw new BadRequestError('Event is not accepting squad registrations');
+        }
+        if (event.isLocked || (event.endTime && new Date(event.endTime.getTime() + 24 * 60 * 60 * 1000) <= now)) {
+          throw new BadRequestError('Event is locked');
+        }
+        if (event.registrationStartTime && now < event.registrationStartTime) {
+          throw new BadRequestError('Registration has not opened yet');
+        }
+        if (event.registrationEndTime && now >= event.registrationEndTime) {
+          throw new BadRequestError('Registration is closed for this event');
+        }
+
+        if (maxTeamSize !== null && memberCount >= maxTeamSize) {
+          throw new BadRequestError('This squad is full');
+        }
+
+        // Prevent lookup confirmation if user already in an active team for this event
+        const existingReg = await tx.eventRegistration.findFirst({
+          where: {
+            eventId: team.eventId,
+            userId,
+            deletedAt: null,
+            registrationStatus: { not: 'CANCELLED' },
+          },
+          select: { id: true, teamId: true },
+        });
+
+        if (existingReg) {
+          if (existingReg.teamId === team.id) {
+            throw new BadRequestError('You are already a member of this squad');
+          } else {
+            throw new BadRequestError('You are already part of another squad for this event');
+          }
+        }
       }
 
       return {
@@ -111,19 +404,14 @@ export const getTeamById = async (userId: string, teamId: string) => {
         leader_id: team.leaderId,
         status: team.status,
         below_minimum,
-        leader_name: team.leader?.fullName || 'Unknown',
-        member_count: team.eventRegistrations.length,
-        members: team.eventRegistrations.map((m) => ({
-          user_id: m.userId,
-          full_name: m.user?.fullName || 'Unknown',
-          registration_status: m.registrationStatus
-        }))
+        leader_name: leaderNamesByTeam.get(team.id) || 'Team Leader',
+        member_count: memberCount,
+        minimum_team_size: minTeamSize,
+        maximum_team_size: maxTeamSize,
+        members: rostersByTeam.get(team.id) || [],
       };
     } catch (err: any) {
-      if (err instanceof NotFoundError) throw err;
-      if (err.message?.includes('Inconsistent query result') || err.message?.includes('Field leader is required')) {
-        throw new NotFoundError('Team not found');
-      }
+      if (err instanceof NotFoundError || err instanceof BadRequestError || err instanceof ForbiddenError) throw err;
       mapDatabaseError(err);
     }
   });
@@ -206,7 +494,8 @@ export const createTeam = async (
 export const joinTeam = async (
   userId: string, 
   teamId: string,
-  responses?: { fieldDefinitionId: string; value: string }[]
+  responses?: { fieldDefinitionId: string; value: string }[],
+  expectedEventId?: string
 ) => {
   return withUserContext(userId, async (tx) => {
     if (tx.user) {
@@ -227,8 +516,12 @@ export const joinTeam = async (
       validateRegistrationEligibility(user);
     }
 
-    const team = await tx.team.findUnique({ where: { id: teamId } });
+    const team = await tx.team.findUnique({ where: { id: teamId, deletedAt: null } });
     if (!team) throw new NotFoundError('Team not found');
+
+    if (expectedEventId && team.eventId !== expectedEventId) {
+      throw new BadRequestError('This squad does not belong to this event');
+    }
 
     await validateRegistrationResponses(tx, team.eventId, responses);
 
@@ -307,7 +600,12 @@ export const leaveTeam = async (userId: string, teamId: string) => {
         }
       }
 
-      const postTeamResult = await tx.$queryRaw<{ status: string }[]>`SELECT status FROM teams WHERE id = ${teamId}::uuid`;
+      // When the leader leaves, leave_team() marks the team CANCELLED and sets deleted_at = now(),
+      // so the tightened teams SELECT RLS policy hides the soft-deleted row from subsequent SELECTs.
+      const wasDissolvedByLeader = team.leaderId === userId;
+      const postTeamResult = wasDissolvedByLeader
+        ? [{ status: 'CANCELLED' }]
+        : await tx.$queryRaw<{ status: string }[]>`SELECT status FROM teams WHERE id = ${teamId}::uuid`;
       const postTeamStatus = postTeamResult[0]?.status;
       const remainingUserIds = preMembers.filter((m: string) => m !== userId);
 

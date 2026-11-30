@@ -42,9 +42,10 @@ export function useJoinTeam(eventId: string) {
     mutationFn: (param: string | JoinTeamPayload) => {
       const teamId = typeof param === 'string' ? param : param.teamId;
       const responses = typeof param === 'string' ? undefined : param.responses;
+      const payloadEventId = typeof param === 'string' ? eventId : (param.eventId || eventId);
       return apiClient(`/v1/teams/${teamId}/join`, {
         method: 'POST',
-        body: responses ? JSON.stringify({ responses }) : undefined,
+        body: JSON.stringify({ eventId: payloadEventId, responses }),
       });
     },
     onSuccess: (data, param) => {

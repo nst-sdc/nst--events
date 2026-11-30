@@ -300,6 +300,7 @@ describe('Team Registration Questionnaire Flow: Configuration, Validation, RLS &
       .post(`/v1/teams/${createdTeamId}/join`)
       .set('Authorization', `Bearer ${memberToken}`)
       .send({
+        eventId: teamEventId,
         responses: []
       });
 
@@ -312,6 +313,7 @@ describe('Team Registration Questionnaire Flow: Configuration, Validation, RLS &
       .post(`/v1/teams/${createdTeamId}/join`)
       .set('Authorization', `Bearer ${memberToken}`)
       .send({
+        eventId: teamEventId,
         responses: [
           { fieldDefinitionId: textDefId, value: 'member_ninja' },
           { fieldDefinitionId: urlDefId, value: 'https://ninja.portfolio.com' },
@@ -371,7 +373,9 @@ describe('Team Registration Questionnaire Flow: Configuration, Validation, RLS &
     const joinRes = await request(app)
       .post(`/v1/teams/${noFormTeamId}/join`)
       .set('Authorization', `Bearer ${memberToken}`)
-      .send({});
+      .send({
+        eventId: emptyTeamEventId,
+      });
 
     assert.strictEqual(joinRes.status, 201);
     assert.ok(joinRes.body.registration_id);

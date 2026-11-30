@@ -89,7 +89,7 @@ export const GlobalToastModal: React.FC = () => {
         },
         telemetryText: {
           fontFamily: theme.typography.monoRegular,
-          fontSize: 10,
+          fontSize: 12,
           color: theme.colors.outline,
           letterSpacing: 0.8,
           textTransform: 'uppercase',
@@ -107,7 +107,7 @@ export const GlobalToastModal: React.FC = () => {
         },
         badgeText: {
           fontFamily: theme.typography.monoBold,
-          fontSize: 11,
+          fontSize: 12,
           letterSpacing: 1,
           textTransform: 'uppercase',
         },
@@ -141,13 +141,13 @@ export const GlobalToastModal: React.FC = () => {
         },
         ledgerLabel: {
           fontFamily: theme.typography.monoRegular,
-          fontSize: 10,
+          fontSize: 12,
           color: theme.colors.outline,
           letterSpacing: 0.5,
         },
         ledgerValue: {
           fontFamily: theme.typography.monoBold,
-          fontSize: 10,
+          fontSize: 12,
           letterSpacing: 0.5,
         },
         actionButton: {

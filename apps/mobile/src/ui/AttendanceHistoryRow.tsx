@@ -61,11 +61,11 @@ export const AttendanceHistoryRow: React.FC<AttendanceHistoryRowProps> = ({ item
       marginBottom: 4,
     },
     sessionMeta: {
-      fontSize: 10,
+      fontSize: 12,
       marginBottom: 4,
     },
     dateText: {
-      fontSize: 10,
+      fontSize: 12,
     },
     bottomRow: {
       flexDirection: 'row',

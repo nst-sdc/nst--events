@@ -4,6 +4,7 @@ import { Tabs } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAppTheme } from '../../../src/store/theme-store';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { haptics } from '../../../src/lib/haptics';
 
 export default function TabsLayout() {
   const theme = useAppTheme();
@@ -31,7 +32,7 @@ export default function TabsLayout() {
     },
     customTabLabel: {
       fontFamily: theme.typography.monoBold,
-      fontSize: 9,
+      fontSize: 12,
       letterSpacing: 0.5,
       marginTop: 4,
       color: theme.colors.onSurfaceVariant,
@@ -60,6 +61,7 @@ export default function TabsLayout() {
                 });
 
                 if (!isFocused && !event.defaultPrevented) {
+                  void haptics.selection();
                   navigation.navigate(route.name as any);
                 }
               };
