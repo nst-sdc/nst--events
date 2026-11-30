@@ -41,3 +41,34 @@ export function parseAdypuEmail(email: string): ParsedAcademicSignal | null {
     admissionYear,
   };
 }
+
+/**
+ * Resolves the target AcademicBatch ID for an @adypu.edu.in email.
+ * 1. Emails matching [prefix][yy][id]@adypu.edu.in (e.g. e25..., e26...) resolve by admissionYear when unambiguous.
+ * 2. Other @adypu.edu.in emails without a cohort prefix fall back to the 2024-2028 BTECH-AIML batch.
+ */
+export async function resolveAdypuBatchId(
+  tx: { academicBatch: { findMany: (args: any) => Promise<{ id: string }[]> } },
+  email: string
+): Promise<string | null> {
+  if (!email || typeof email !== 'string') return null;
+  const normalizedEmail = email.trim().toLowerCase();
+  if (!normalizedEmail.endsWith('@adypu.edu.in')) return null;
+
+  const inference = parseAdypuEmail(normalizedEmail);
+  if (inference) {
+    const candidateBatches = await tx.academicBatch.findMany({
+      where: { admissionYear: inference.admissionYear },
+    });
+    return candidateBatches.length === 1 ? candidateBatches[0].id : null;
+  }
+
+  const fallbackBatches = await tx.academicBatch.findMany({
+    where: {
+      admissionYear: 2024,
+      graduationYear: 2028,
+      program: { code: 'BTECH-AIML' },
+    },
+  });
+  return fallbackBatches.length === 1 ? fallbackBatches[0].id : null;
+}

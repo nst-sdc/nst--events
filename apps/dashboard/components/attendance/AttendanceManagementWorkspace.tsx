@@ -247,10 +247,31 @@ export function AttendanceManagementWorkspace({ eventId }: AttendanceManagementW
     }
   };
 
-  // ── Session Creation Modal ───────────────────────────────────────
+  // ── Session Creation & End Session ───────────────────────────────
   const [isCreateSessionOpen, setIsCreateSessionOpen] = useState(false);
   const [newSessionTitle, setNewSessionTitle] = useState('');
   const createSession = useCreateSession(eventId);
+  const [isEndSessionConfirmOpen, setIsEndSessionConfirmOpen] = useState(false);
+  const updateSession = useUpdateSession(eventId, activeSessionId || '');
+
+  const isSessionEnded = Boolean(
+    activeSession?.closeAt && new Date(activeSession.closeAt).getTime() <= Date.now()
+  );
+  const isSessionNotOpenYet = Boolean(
+    activeSession?.openAt && new Date(activeSession.openAt).getTime() >= Date.now()
+  );
+
+  const handleEndSessionConfirm = async () => {
+    if (!activeSessionId || !activeSession) return;
+    try {
+      await updateSession.mutateAsync({
+        close_at: new Date().toISOString(),
+      });
+      setIsEndSessionConfirmOpen(false);
+    } catch (err: unknown) {
+      alert((err as Error).message || 'Failed to end session');
+    }
+  };
 
   const handleCreateSessionSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -523,12 +544,36 @@ export function AttendanceManagementWorkspace({ eventId }: AttendanceManagementW
           </div>
 
           {activeSession && (
-            <div className="flex items-center gap-4 text-xs font-mono text-zinc-500 dark:text-[#a0a4b8]">
+            <div className="flex items-center gap-4 flex-wrap text-xs font-mono text-zinc-500 dark:text-[#a0a4b8]">
               <span className="flex items-center gap-1">
                 <Clock className="w-3.5 h-3.5" />
                 {dayjs(activeSession.startTime).format('h:mm A')} – {dayjs(activeSession.endTime).format('h:mm A')}
               </span>
               <span>Geofence: {activeSession.geofenceRadius}m</span>
+
+              {isSessionEnded ? (
+                <span className="px-2.5 py-1 bg-zinc-100 dark:bg-white/5 border border-zinc-300 dark:border-white/20 text-zinc-500 dark:text-[#a0a4b8] font-mono text-[11px] font-bold uppercase tracking-wider">
+                  Session Ended
+                </span>
+              ) : (
+                auth.canMarkManually &&
+                !isEffectivelyLocked && (
+                  <button
+                    type="button"
+                    onClick={() => setIsEndSessionConfirmOpen(true)}
+                    disabled={isSessionNotOpenYet || updateSession.isPending}
+                    title={
+                      isSessionNotOpenYet
+                        ? 'Session has not opened yet'
+                        : 'Close QR check-in for this attendance session'
+                    }
+                    className="px-3 py-1.5 border-2 border-red-600 dark:border-red-500/70 text-red-600 dark:text-red-400 hover:bg-red-600 hover:text-white font-mono text-xs uppercase font-bold tracking-wider inline-flex items-center gap-1.5 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>{updateSession.isPending ? 'Ending...' : 'End Session'}</span>
+                  </button>
+                )
+              )}
             </div>
           )}
         </div>
@@ -936,6 +981,27 @@ export function AttendanceManagementWorkspace({ eventId }: AttendanceManagementW
                 />
               </div>
             )}
+          </div>
+        }
+      />
+
+      {/* 1b. End Session Confirmation Dialog */}
+      <ConfirmDialog
+        isOpen={isEndSessionConfirmOpen}
+        onClose={() => setIsEndSessionConfirmOpen(false)}
+        onConfirm={handleEndSessionConfirm}
+        title="End Attendance Session"
+        confirmText={updateSession.isPending ? 'Ending...' : 'End Session'}
+        isDestructive={true}
+        isLoading={updateSession.isPending}
+        message={
+          <div className="space-y-2 font-mono text-xs text-zinc-800 dark:text-zinc-200">
+            <p>
+              Are you sure you want to end session <strong>{activeSession?.title}</strong> now?
+            </p>
+            <p className="text-zinc-500 dark:text-zinc-400">
+              Students will no longer be able to scan QR codes for this session. Manual administrative attendance corrections will still remain available.
+            </p>
           </div>
         }
       />

@@ -152,6 +152,7 @@ describe('AttendanceManagementWorkspace Component Suite', () => {
 
   const mockManualMutateAsync = vi.fn().mockResolvedValue({ id: 'rec-1', status: 'PRESENT' });
   const mockBulkMutateAsync = vi.fn().mockResolvedValue({ processed: 2, success: true });
+  const mockUpdateSessionMutateAsync = vi.fn().mockResolvedValue({ id: 'sess-1' });
 
   beforeEach(() => {
     queryClient = new QueryClient({
@@ -199,6 +200,11 @@ describe('AttendanceManagementWorkspace Component Suite', () => {
 
     vi.spyOn(useAttendanceHook, 'useCreateSession').mockReturnValue({
       mutateAsync: vi.fn(),
+      isPending: false,
+    } as any);
+
+    vi.spyOn(useAttendanceHook, 'useUpdateSession').mockReturnValue({
+      mutateAsync: mockUpdateSessionMutateAsync,
       isPending: false,
     } as any);
 
@@ -283,5 +289,25 @@ describe('AttendanceManagementWorkspace Component Suite', () => {
     renderComponent();
 
     expect(screen.getByText(/Dispute Protected/i)).toBeInTheDocument();
+  });
+
+  it('6. End session: Clicking End Session and confirming calls updateSession with close_at', async () => {
+    renderComponent();
+
+    const endSessionBtn = screen.getByRole('button', { name: /End Session/i });
+    fireEvent.click(endSessionBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText(/End Attendance Session/i)).toBeInTheDocument();
+    });
+
+    const confirmButtons = screen.getAllByRole('button', { name: /End Session/i });
+    fireEvent.click(confirmButtons[confirmButtons.length - 1]);
+
+    await waitFor(() => {
+      expect(mockUpdateSessionMutateAsync).toHaveBeenCalledWith({
+        close_at: expect.any(String),
+      });
+    });
   });
 });

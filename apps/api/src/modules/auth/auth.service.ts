@@ -8,7 +8,7 @@ import { AssignmentSource } from '@nst/database';
 import { generateRefreshToken, hashToken } from '../../lib/hash';
 import { signJwt } from '../../lib/jwt';
 import { googleOAuth } from './google.oauth';
-import { parseAdypuEmail } from './academic-parser';
+import { resolveAdypuBatchId } from './academic-parser';
 import { projectsService } from '../projects/projects.service';
 import { authEventsService } from './auth-events.service';
 
@@ -153,29 +153,16 @@ export async function loginWithIdToken(
       });
 
       if (!existingProfile) {
-        const inference = parseAdypuEmail(mappedUser.email);
-        if (inference) {
-          // The academic signal is the cohort (admission) year encoded in the
-          // institutional email (e.g. e25b070639 -> 2025). Program codes in the
-          // directory do not necessarily equal the single-letter email prefix
-          // (e.g. "BTECH-CSE"), so resolve by admission year and only
-          // auto-assign when the mapping is unambiguous.
-          const candidateBatches = await tx.academicBatch.findMany({
-            where: {
-              admissionYear: inference.admissionYear,
-            },
+        const batchId = await resolveAdypuBatchId(tx, mappedUser.email);
+        if (batchId) {
+          await tx.userAcademicProfile.createMany({
+            data: [{
+              userId: mappedUser.id,
+              batchId,
+              assignmentSource: AssignmentSource.INSTITUTIONAL_EMAIL_INFERENCE,
+            }],
+            skipDuplicates: true,
           });
-
-          if (candidateBatches.length === 1) {
-            await tx.userAcademicProfile.createMany({
-              data: [{
-                userId: mappedUser.id,
-                batchId: candidateBatches[0].id,
-                assignmentSource: AssignmentSource.INSTITUTIONAL_EMAIL_INFERENCE,
-              }],
-              skipDuplicates: true,
-            });
-          }
         }
       }
     } catch (err) {
