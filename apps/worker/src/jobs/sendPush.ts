@@ -26,7 +26,7 @@ export async function executePush(tx: any, job: any) {
     jobsProcessedTotal.labels({ status: 'COMPLETED', notification_type: job.payload?.job_type || 'unknown' }).inc();
     await tx.$executeRaw`
       UPDATE notification_jobs
-      SET status = 'COMPLETED', updated_at = now()
+      SET status = 'COMPLETED', locked_at = NULL, updated_at = now()
       WHERE id = ${job.id}::uuid
     `;
     return;
@@ -95,6 +95,7 @@ export async function executePush(tx: any, job: any) {
       SET status = 'WAITING_FOR_RECEIPTS', 
           ticket_ids = ${ticketsJson}::jsonb, 
           available_at = now() + interval '1 minute' * ${config.EXPO_RECEIPT_DELAY_MINUTES},
+          locked_at = NULL,
           updated_at = now()
       WHERE id = ${job.id}::uuid
     `;

@@ -52,7 +52,7 @@ export async function dispatchJob(tx: any, job: any) {
 async function markJobFailed(tx: any, job: any, reason: string) {
   await tx.$executeRaw`
     UPDATE notification_jobs
-    SET status = 'FAILED', last_error = ${reason}, ticket_ids = NULL, updated_at = now()
+    SET status = 'FAILED', last_error = ${reason}, ticket_ids = NULL, locked_at = NULL, updated_at = now()
     WHERE id = ${job.id}::uuid
   `;
 }

@@ -31,6 +31,7 @@ export async function handleTransientError(tx: any, job: any, errorMsg: string) 
           available_at = now() + interval '1 millisecond' * ${backoffMs},
           last_error = ${errorMsg},
           ticket_ids = NULL,
+          locked_at = NULL,
           updated_at = now()
       WHERE id = ${job.id}::uuid
     `;

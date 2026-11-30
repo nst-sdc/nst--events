@@ -121,6 +121,7 @@ export async function executeReceiptPolling(tx: any, job: any) {
           attempt_count = ${newAttemptCount},
           ticket_ids = ${ticketsJson}::jsonb,
           available_at = now() + interval '1 millisecond' * ${backoffMs},
+          locked_at = NULL,
           updated_at = now()
       WHERE id = ${job.id}::uuid
     `;
@@ -148,7 +149,7 @@ async function completeJob(tx: any, job: any) {
   jobsProcessedTotal.labels({ status: 'COMPLETED', notification_type: job.payload?.job_type || 'unknown' }).inc();
   await tx.$executeRaw`
     UPDATE notification_jobs
-    SET status = 'COMPLETED', ticket_ids = NULL, updated_at = now()
+    SET status = 'COMPLETED', ticket_ids = NULL, locked_at = NULL, updated_at = now()
     WHERE id = ${job.id}::uuid
   `;
 
