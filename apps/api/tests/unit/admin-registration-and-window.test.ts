@@ -127,6 +127,23 @@ describe('Admin Registration Restriction & Registration Window Validation', () =
     });
   });
 
+  it('1g. Club Admin of Club A is allowed to register for an event hosted by Club B', () => {
+    const clubAdminOfA = {
+      email: 'cluba@adypu.edu.in',
+      googleSub: 'sub-club-a',
+      deletedAt: null,
+      globalRole: 'STUDENT',
+      clubMemberships: [{ clubId: 'club-a', role: 'CLUB_ADMIN', deletedAt: null }],
+    };
+    assert.doesNotThrow(() => {
+      validateRegistrationEligibility(clubAdminOfA, ['club-b']);
+    });
+    assert.throws(
+      () => validateRegistrationEligibility(clubAdminOfA, ['club-a']),
+      (err: any) => err instanceof ForbiddenError
+    );
+  });
+
   // -------------------------------------------------------------------------
   // 2. Verified user helper preserves project/general user eligibility
   // -------------------------------------------------------------------------

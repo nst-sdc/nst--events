@@ -166,6 +166,9 @@ process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('uncaughtException', (err) => {
   logger.error({ error: { failure_reason: 'UncaughtException', stack: err.stack } }, '❌ Uncaught exception');
   captureException(err, { tags: { process: 'worker', fatal: 'true' } });
+  const forceExit = setTimeout(() => process.exit(1), 10000);
+  forceExit.unref();
+  shutdown('uncaughtException').finally(() => process.exit(1));
 });
 
 process.on('unhandledRejection', (reason) => {

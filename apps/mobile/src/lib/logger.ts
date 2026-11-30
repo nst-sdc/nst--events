@@ -74,6 +74,7 @@ class MobileLogger {
   }
 
   public error(message: string, error?: unknown, meta?: Record<string, unknown>): void {
+    if (!this.isDev) return;
     const clean = sanitizeMeta(meta);
     const errMessage = error instanceof Error ? error.message : typeof error === 'string' ? error : undefined;
     const payload = {

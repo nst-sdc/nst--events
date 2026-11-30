@@ -460,11 +460,15 @@ export const createTeam = async (
             globalRole: true,
             clubMemberships: {
               where: { deletedAt: null },
-              select: { role: true, deletedAt: true },
+              select: { clubId: true, role: true, deletedAt: true },
             },
           },
         });
-        validateRegistrationEligibility(user);
+        const eventClubs = await tx.eventClub.findMany({
+          where: { eventId },
+          select: { clubId: true },
+        });
+        validateRegistrationEligibility(user, eventClubs.map((ec) => ec.clubId));
       }
 
       await validateRegistrationResponses(tx, eventId, responses);
@@ -498,6 +502,13 @@ export const joinTeam = async (
   expectedEventId?: string
 ) => {
   return withUserContext(userId, async (tx) => {
+    const team = await tx.team.findUnique({ where: { id: teamId, deletedAt: null } });
+    if (!team) throw new NotFoundError('Team not found');
+
+    if (expectedEventId && team.eventId !== expectedEventId) {
+      throw new BadRequestError('This squad does not belong to this event');
+    }
+
     if (tx.user) {
       const user = await tx.user.findUnique({
         where: { id: userId },
@@ -509,18 +520,14 @@ export const joinTeam = async (
           globalRole: true,
           clubMemberships: {
             where: { deletedAt: null },
-            select: { role: true, deletedAt: true },
+            select: { clubId: true, role: true, deletedAt: true },
           },
         },
       });
-      validateRegistrationEligibility(user);
-    }
-
-    const team = await tx.team.findUnique({ where: { id: teamId, deletedAt: null } });
-    if (!team) throw new NotFoundError('Team not found');
-
-    if (expectedEventId && team.eventId !== expectedEventId) {
-      throw new BadRequestError('This squad does not belong to this event');
+      const eventClubs = tx.eventClub
+        ? await tx.eventClub.findMany({ where: { eventId: team.eventId }, select: { clubId: true } })
+        : [];
+      validateRegistrationEligibility(user, eventClubs.map((ec) => ec.clubId));
     }
 
     await validateRegistrationResponses(tx, team.eventId, responses);

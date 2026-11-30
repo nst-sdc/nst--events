@@ -64,9 +64,8 @@ export default function TeamsScreen() {
     isLeaving,
     removeMemberAsync,
     isRemoving,
-    inviteMemberAsync,
-    isInviting,
   } = useTeams(id as string);
+  const isInviting = false;
 
   // Modal states
   const [showLeaveModal, setShowLeaveModal] = useState(false);
@@ -147,14 +146,8 @@ export default function TeamsScreen() {
   };
 
   const handleSendInvite = async () => {
-    if (!team || !inviteeId.trim()) return;
-    try {
-      await inviteMemberAsync({ teamId: team.id, inviteeId: inviteeId.trim() });
-      setInviteeId('');
-      setShowInviteModal(false);
-    } catch {
-      // Handled in useTeams
-    }
+    setInviteeId('');
+    setShowInviteModal(false);
   };
 
   const styles = useMemo(

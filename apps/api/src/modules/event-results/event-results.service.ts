@@ -1177,7 +1177,7 @@ export async function publishRevision(
 
         // In-app notification creation (temporarily set app.user_id to satisfy notifications RLS)
         const [caller] = await tx.$queryRaw<any[]>`SELECT current_setting('app.user_id', true) as uid`;
-        await tx.$executeRawUnsafe(`SET LOCAL app.user_id = '${winner.userId}'`);
+        await tx.$executeRaw`SELECT set_config('app.user_id', ${winner.userId}, true)`;
         const notification = await tx.notification.create({
           data: {
             userId: winner.userId,
@@ -1192,7 +1192,7 @@ export async function publishRevision(
             },
           },
         });
-        await tx.$executeRawUnsafe(`SET LOCAL app.user_id = '${caller.uid || ''}'`);
+        await tx.$executeRaw`SELECT set_config('app.user_id', ${caller?.uid || ''}, true)`;
 
         // Trigger real-time SSE notification
         await tx.$executeRaw`

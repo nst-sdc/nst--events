@@ -13,6 +13,7 @@ import { useAcademicBatches } from '../../../../../hooks/useAcademicBatches';
 import { useEventDetail } from '../../../../../hooks/useEventDetail';
 import { useUpdateEvent, UpdateEventInput } from '../../../../../hooks/useUpdateEvent';
 import { useEventLifecycle } from '../../../../../hooks/useEventLifecycle';
+import { useSlugValidation, slugifyEventTitle } from '../../../../../hooks/useSlugValidation';
 import { FormStudio } from '../../../../../components/forms/FormStudio';
 import { ApiError, API_BASE_URL } from '../../../../../lib/api';
 import { EVENT_TYPES } from '@nst/shared';
@@ -37,49 +38,8 @@ export default function EditEventPage({ params }: { params: Promise<{ id: string
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isDirty, setIsDirty] = useState(false);
 
-  const [slugValidation, setSlugValidation] = useState<{
-    status: 'idle' | 'validating' | 'available' | 'unavailable';
-    reason?: string;
-    suggestedSlug?: string;
-    normalizedSlug?: string;
-  }>({ status: 'idle' });
-
-  const slugify = (input: string) => {
-    return input
-      .toLowerCase()
-      .trim()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 80);
-  };
-
-  const validateSlugLive = async (slugCandidate: string) => {
-    if (!slugCandidate || slugCandidate.length < 3) {
-      setSlugValidation({ status: 'idle' });
-      return;
-    }
-    setSlugValidation({ status: 'validating' });
-    try {
-      const res = await fetch(`${API_BASE_URL}/v1/events/validate-slug?slug=${encodeURIComponent(slugCandidate)}&event_id=${eventId}`);
-      if (res.ok) {
-        const data = await res.json();
-        if (data.available) {
-          setSlugValidation({ status: 'available', normalizedSlug: data.normalized_slug });
-        } else {
-          setSlugValidation({
-            status: 'unavailable',
-            reason: data.reason,
-            suggestedSlug: data.suggested_slug,
-            normalizedSlug: data.normalized_slug,
-          });
-        }
-      }
-    } catch {
-      setSlugValidation({ status: 'idle' });
-    }
-  };
+  const { slugValidation, setSlugValidation, validateSlugLive } = useSlugValidation(eventId);
+  const slugify = slugifyEventTitle;
 
   useEffect(() => {
     if (event && !isLoadingUser && !isLoadingBatches && !isLoadingEvent) {

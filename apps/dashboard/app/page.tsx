@@ -116,7 +116,7 @@ export default async function HomePage() {
     <div className="min-h-screen bg-[#F8F9FA] text-[#0A0D14] dark:bg-[#050505] dark:text-[#F5F5F2] font-sans selection:bg-[#0057FF] selection:text-white relative overflow-x-hidden">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(homeJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(homeJsonLd).replace(/</g, '\\u003c') }}
       />
       {/* Background Radial Pattern Overlay */}
       <div

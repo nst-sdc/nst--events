@@ -26,7 +26,7 @@ export interface UserForEligibilityCheck {
   googleSub?: string | null;
   deletedAt?: Date | null;
   globalRole?: string | null;
-  clubMemberships?: Array<{ role: string; deletedAt?: Date | null }>;
+  clubMemberships?: Array<{ clubId?: string | null; role: string; deletedAt?: Date | null }>;
 }
 
 export { isInstitutionalEmail };
@@ -46,12 +46,21 @@ export function validateVerifiedUser(user?: UserForEligibilityCheck | null): voi
   }
 }
 
-export function validateRegistrationEligibility(user?: UserForEligibilityCheck | null): void {
+export function validateRegistrationEligibility(
+  user?: UserForEligibilityCheck | null,
+  eventClubIds?: string[]
+): void {
   validateVerifiedUser(user);
+  const hasConflictingClubAdmin = eventClubIds
+    ? user?.clubMemberships?.some(
+        (m) => m.role === 'CLUB_ADMIN' && !m.deletedAt && (!m.clubId || eventClubIds.includes(m.clubId))
+      )
+    : user?.clubMemberships?.some((m) => m.role === 'CLUB_ADMIN' && !m.deletedAt);
+
   if (
     user?.globalRole === 'PLATFORM_ADMIN' ||
     user?.globalRole === 'FACULTY_ADMIN' ||
-    user?.clubMemberships?.some((m) => m.role === 'CLUB_ADMIN' && !m.deletedAt)
+    hasConflictingClubAdmin
   ) {
     throw new ForbiddenError('Administrator accounts cannot register for events');
   }
@@ -1656,12 +1665,19 @@ export const getPublicEventBySlug = async (slugParam: string, callerId?: string)
       : calculateRegistrationStatus(dbNow, event.registrationStartTime, event.registrationEndTime);
     const primaryClub = event.eventClubs.find((c) => c.isPrimary) || event.eventClubs[0];
 
+    const publicMetadata: Record<string, unknown> = {};
+    if (metadata.banner_url !== undefined) publicMetadata.banner_url = metadata.banner_url;
+    if (metadata.tags !== undefined) publicMetadata.tags = metadata.tags;
+    if (metadata.highlights !== undefined) publicMetadata.highlights = metadata.highlights;
+    if (metadata.faqs !== undefined) publicMetadata.faqs = metadata.faqs;
+
     return {
       id: event.id,
       slug: event.slug,
       title: event.title,
       description: event.description,
       banner_url: metadata.banner_url || null,
+      metadata: publicMetadata,
       start_time: event.startTime,
       end_time: event.endTime,
       registration_start_time: event.registrationStartTime,

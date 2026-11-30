@@ -141,11 +141,15 @@ export const registerEvent = async (
             globalRole: true,
             clubMemberships: {
               where: { deletedAt: null },
-              select: { role: true, deletedAt: true },
+              select: { clubId: true, role: true, deletedAt: true },
             },
           },
         });
-        validateRegistrationEligibility(user);
+        const eventClubs = await tx.eventClub.findMany({
+          where: { eventId },
+          select: { clubId: true },
+        });
+        validateRegistrationEligibility(user, eventClubs.map((ec) => ec.clubId));
       }
 
       await validateRegistrationResponses(tx, eventId, responses);

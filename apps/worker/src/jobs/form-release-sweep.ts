@@ -38,38 +38,31 @@ export async function processFormReleaseSweep() {
 
         for (let i = 0; i < registrations.length; i += BATCH_SIZE) {
           const batch = registrations.slice(i, i + BATCH_SIZE);
-          try {
-            await prisma.$transaction(async (tx) => {
-              for (const reg of batch) {
-                try {
-                  await enqueueNotification({
-                    tx: tx as any,
-                    userId: reg.userId,
-                    type: 'SYSTEM_ALERT', // Or a custom one, but SYSTEM_ALERT fits best if not extending enum
-                    title: 'New Form Available',
-                    body: `The form "${form.title}" is now available for you to fill out.`,
-                    metadata: {
-                      schema_version: 1,
-                      routing: {
-                        target: 'EventForm',
-                        fallback: 'Home',
-                        params: { eventId: form.event_id, formId: form.id },
-                      },
-                      entity_ids: { event_id: form.event_id },
-                    },
-                    preferenceGate: 'push_enabled', // or generic bypass if we want to force
-                    idempotencyString: `${form.id}_${reg.userId}_FORM_RELEASE`,
-                  });
-                  successCount++;
-                } catch (e: any) {
-                  failCount++;
-                  logger.error({ error: { failure_reason: 'FormReleaseEnqueueError', stack: e.stack, userId: reg.userId, formId: form.id } }, '❌ Failed to enqueue form release notification for user');
-                }
-              }
-            }, { timeout: 20000 });
-          } catch (batchErr: any) {
-            failCount += batch.length;
-            logger.error({ error: { failure_reason: 'FormReleaseBatchError', stack: batchErr.stack, formId: form.id } }, '❌ Failed to process form release notification batch');
+          for (const reg of batch) {
+            try {
+              await enqueueNotification({
+                tx: prisma as any,
+                userId: reg.userId,
+                type: 'SYSTEM_ALERT', // Or a custom one, but SYSTEM_ALERT fits best if not extending enum
+                title: 'New Form Available',
+                body: `The form "${form.title}" is now available for you to fill out.`,
+                metadata: {
+                  schema_version: 1,
+                  routing: {
+                    target: 'EventForm',
+                    fallback: 'Home',
+                    params: { eventId: form.event_id, formId: form.id },
+                  },
+                  entity_ids: { event_id: form.event_id },
+                },
+                preferenceGate: 'push_enabled', // or generic bypass if we want to force
+                idempotencyString: `${form.id}_${reg.userId}_FORM_RELEASE`,
+              });
+              successCount++;
+            } catch (e: any) {
+              failCount++;
+              logger.error({ error: { failure_reason: 'FormReleaseEnqueueError', stack: e.stack, userId: reg.userId, formId: form.id } }, '❌ Failed to enqueue form release notification for user');
+            }
           }
         }
 

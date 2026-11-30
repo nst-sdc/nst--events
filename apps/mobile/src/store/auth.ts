@@ -31,12 +31,17 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   isInitialized: false,
   pendingDeepLink: null,
   setPendingDeepLink: (pendingDeepLink) => {
-    if (pendingDeepLink) {
-      safeSecureStore.setItemAsync('pending_deep_link', pendingDeepLink).catch(() => {});
+    const isSafeRoute =
+      typeof pendingDeepLink === 'string' &&
+      /^\/\(app\)\/[a-zA-Z0-9/_-]+$/.test(pendingDeepLink) &&
+      !pendingDeepLink.includes('..');
+    const safeDeepLink = isSafeRoute ? pendingDeepLink : null;
+    if (safeDeepLink) {
+      safeSecureStore.setItemAsync('pending_deep_link', safeDeepLink).catch(() => {});
     } else {
       safeSecureStore.deleteItemAsync('pending_deep_link').catch(() => {});
     }
-    set({ pendingDeepLink });
+    set({ pendingDeepLink: safeDeepLink });
   },
 
   initSession: async () => {

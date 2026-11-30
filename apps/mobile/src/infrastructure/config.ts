@@ -2,10 +2,13 @@ import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
 const getApiBaseUrl = () => {
+  const isProd = typeof __DEV__ !== 'undefined' && !__DEV__;
   if (process.env.EXPO_PUBLIC_API_URL) {
-    return process.env.EXPO_PUBLIC_API_URL;
+    if (!isProd || process.env.EXPO_PUBLIC_API_URL.startsWith('https://')) {
+      return process.env.EXPO_PUBLIC_API_URL;
+    }
   }
-  if (typeof __DEV__ !== 'undefined' && !__DEV__) {
+  if (isProd) {
     return process.env.EXPO_PUBLIC_PROD_API_URL || 'https://events.nstsdc.org';
   }
 

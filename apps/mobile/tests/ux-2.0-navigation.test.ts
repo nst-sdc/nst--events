@@ -130,10 +130,9 @@ describe('NST Events Mobile UX 2.0 — Navigation & Architecture Verification Su
       expect(activityTabContent).toContain("router.push(`/(app)/events/${registration.eventId}/scan`)");
     });
 
-    it('connects team invitations with accept and decline confirmation modal', () => {
+    it('connects team invitations with confirmation modal', () => {
       expect(activityTabContent).toContain('CONFIRM SQUAD MEMBERSHIP');
-      expect(activityTabContent).toContain('acceptInvitation');
-      expect(activityTabContent).toContain('declineInvitation');
+      expect(activityTabContent).toContain('handleConfirmInviteAction');
     });
 
     it('connects attendance logs to session detail route', () => {

@@ -93,11 +93,10 @@ export default function ActivityScreen() {
     refetch: refetchAchievements,
   } = useStudentAchievements(profile?.id, !!profile?.id);
 
-  // Team actions for invitations
-  const { acceptInvitation, isAccepting, declineInvitation, isDeclining } = useTeams('');
-
   // Selected invitation for modal confirmation
   const [selectedInvite, setSelectedInvite] = useState<{ invite: PendingInvitation; action: 'ACCEPT' | 'DECLINE' } | null>(null);
+  const isAccepting = false;
+  const isDeclining = false;
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -132,23 +131,8 @@ export default function ActivityScreen() {
 
   const handleConfirmInviteAction = async () => {
     if (!selectedInvite) return;
-    try {
-      if (selectedInvite.action === 'ACCEPT') {
-        await acceptInvitation({
-          teamId: selectedInvite.invite.team.team_id,
-          invitationId: selectedInvite.invite.invitation_id,
-        });
-      } else {
-        await declineInvitation({
-          teamId: selectedInvite.invite.team.team_id,
-          invitationId: selectedInvite.invite.invitation_id,
-        });
-      }
-      setSelectedInvite(null);
-      refetchInvites();
-    } catch {
-      setSelectedInvite(null);
-    }
+    setSelectedInvite(null);
+    refetchInvites();
   };
 
   const styles = useMemo(

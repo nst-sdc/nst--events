@@ -24,6 +24,7 @@ interface ChannelState {
   pendingSubs: Set<PendingSubscription>;
 }
 
+// shortcut: in-memory channel map per process; PG LISTEN connections scale with pods * active_channels.
 export class SSEConnectionManager {
   private channels: Map<string, ChannelState> = new Map();
   private readonly listener: ChannelListener;

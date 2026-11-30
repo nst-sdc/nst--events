@@ -169,74 +169,6 @@ export const useTeams = (eventId: string) => {
     },
   });
 
-  const inviteMember = useMutation({
-    mutationFn: async ({ teamId, inviteeId }: { teamId: string; inviteeId: string }) => {
-      if (!isOnline) throw { status: 0, message: 'Offline' };
-      return apiClient(`/v1/teams/${teamId}/invitations`, {
-        method: 'POST',
-        body: JSON.stringify({ invitee_id: inviteeId }),
-      });
-    },
-    onSuccess: (_, { teamId }) => {
-      queryClient.invalidateQueries({ queryKey: ['teams', eventId] });
-      queryClient.invalidateQueries({ queryKey: ['team', teamId] });
-      queryClient.invalidateQueries({ queryKey: ['sent-invitations'] });
-      toast.show('Invitation sent successfully.', 'success', 'Success');
-    },
-    onError: (error: any) => {
-      handleError(error, toast, isOnline);
-    },
-  });
-
-  const acceptInvitation = useMutation({
-    mutationFn: async ({ teamId, invitationId }: { teamId: string; invitationId: string }) => {
-      if (!isOnline) throw { status: 0, message: 'Offline' };
-      return apiClient(`/v1/teams/${teamId}/invitations/${invitationId}/accept`, { method: 'POST' });
-    },
-    onSuccess: (_, { teamId }) => {
-      queryClient.invalidateQueries({ queryKey: ['events', eventId] });
-      queryClient.invalidateQueries({ queryKey: ['events', eventId, 'registration'] });
-      queryClient.invalidateQueries({ queryKey: ['teams', eventId] });
-      queryClient.invalidateQueries({ queryKey: ['team', teamId] });
-      queryClient.invalidateQueries({ queryKey: ['invitations'] });
-      queryClient.invalidateQueries({ queryKey: ['users', 'me', 'registrations'] });
-      toast.show('Invitation accepted.', 'success', 'Success');
-    },
-    onError: (error: any) => {
-      handleError(error, toast, isOnline);
-    },
-  });
-
-  const declineInvitation = useMutation({
-    mutationFn: async ({ teamId, invitationId }: { teamId: string; invitationId: string }) => {
-      if (!isOnline) throw { status: 0, message: 'Offline' };
-      return apiClient(`/v1/teams/${teamId}/invitations/${invitationId}/decline`, { method: 'POST' });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['invitations'] });
-      toast.show('Invitation declined.', 'info', 'Declined');
-    },
-    onError: (error: any) => {
-      handleError(error, toast, isOnline);
-    },
-  });
-
-  const cancelInvitation = useMutation({
-    mutationFn: async ({ teamId, invitationId }: { teamId: string; invitationId: string }) => {
-      if (!isOnline) throw { status: 0, message: 'Offline' };
-      return apiClient(`/v1/teams/${teamId}/invitations/${invitationId}`, { method: 'DELETE' });
-    },
-    onSuccess: (_, { teamId }) => {
-      queryClient.invalidateQueries({ queryKey: ['teams', eventId] });
-      queryClient.invalidateQueries({ queryKey: ['team', teamId] });
-      queryClient.invalidateQueries({ queryKey: ['sent-invitations'] });
-      toast.show('Invitation cancelled.', 'info', 'Cancelled');
-    },
-    onError: (error: any) => {
-      handleError(error, toast, isOnline);
-    },
-  });
-
   const removeMember = useMutation({
     mutationFn: async ({ teamId, userId }: { teamId: string; userId: string }) => {
       if (!isOnline) throw { status: 0, message: 'Offline' };
@@ -282,18 +214,6 @@ export const useTeams = (eventId: string) => {
     leaveTeam: leaveTeam.mutate,
     leaveTeamAsync: leaveTeam.mutateAsync,
     isLeaving: leaveTeam.isPending,
-    inviteMember: inviteMember.mutate,
-    inviteMemberAsync: inviteMember.mutateAsync,
-    isInviting: inviteMember.isPending,
-    acceptInvitation: acceptInvitation.mutate,
-    acceptInvitationAsync: acceptInvitation.mutateAsync,
-    isAccepting: acceptInvitation.isPending,
-    declineInvitation: declineInvitation.mutate,
-    declineInvitationAsync: declineInvitation.mutateAsync,
-    isDeclining: declineInvitation.isPending,
-    cancelInvitation: cancelInvitation.mutate,
-    cancelInvitationAsync: cancelInvitation.mutateAsync,
-    isCancelling: cancelInvitation.isPending,
     removeMember: removeMember.mutate,
     removeMemberAsync: removeMember.mutateAsync,
     isRemoving: removeMember.isPending,

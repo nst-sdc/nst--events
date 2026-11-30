@@ -250,7 +250,7 @@ export default async function PublicProjectDetailPage({ params }: PageProps) {
           {/* Inject Structured Data */}
           <script
             type="application/ld+json"
-            dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+            dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, '\\u003c') }}
           />
 
           {/* Main Case Study Layout */}

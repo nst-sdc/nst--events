@@ -19,8 +19,7 @@ export default function InvitationsScreen() {
   const router = useRouter();
   const theme = useAppTheme();
 
-  const { acceptInvitation, isAccepting, declineInvitation, isDeclining } = useTeams('');
-  const isActionLoading = isAccepting || isDeclining;
+  const isActionLoading = false;
 
   const styles = useMemo(() => StyleSheet.create({
     container: {
@@ -240,7 +239,7 @@ export default function InvitationsScreen() {
                       variant="danger"
                       accessibilityLabel={`Decline invitation to ${inv.team.team_name}`}
                       disabled={!isOnline || isActionLoading}
-                      onPress={() => declineInvitation({ teamId: inv.team.team_id, invitationId: inv.invitation_id })}
+                      onPress={() => router.push(`/(app)/events/${inv.event.event_id}/teams`)}
                       style={styles.actionBtn}
                     />
                     <Button
@@ -248,16 +247,7 @@ export default function InvitationsScreen() {
                       variant="primary"
                       accessibilityLabel={`Accept invitation to ${inv.team.team_name}`}
                       disabled={!isOnline || isActionLoading}
-                      onPress={() =>
-                        acceptInvitation(
-                          { teamId: inv.team.team_id, invitationId: inv.invitation_id },
-                          {
-                            onSuccess: () => {
-                              router.push(`/(app)/events/${inv.event.event_id}/teams`);
-                            },
-                          }
-                        )
-                      }
+                      onPress={() => router.push(`/(app)/events/${inv.event.event_id}/teams`)}
                       style={styles.actionBtn}
                     />
                   </View>

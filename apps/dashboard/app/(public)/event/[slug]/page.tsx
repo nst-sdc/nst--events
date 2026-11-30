@@ -209,7 +209,7 @@ export default async function PublicEventPage({ params }: PageProps) {
     <div className="min-h-screen bg-[#F8F9FA] dark:bg-[#050505] text-zinc-950 dark:text-[#F5F5F2] font-sans relative selection:bg-[#C8FF00] selection:text-black">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(eventJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(eventJsonLd).replace(/</g, '\\u003c') }}
       />
       {/* Background Grid Pattern */}
       <div

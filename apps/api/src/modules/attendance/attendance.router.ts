@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import rateLimit from 'express-rate-limit';
 import { authenticate } from '../../middleware/authenticate';
 import { canManageEvent, requireRole } from '../../middleware/authorize';
+import { attendanceRateLimiter } from '../../middleware/rate-limit';
 import { validate } from '../../middleware/validate';
 import { NotFoundError } from '../../lib/errors';
 import { 
@@ -15,30 +15,6 @@ import { attendanceService } from './attendance.service';
 import { prisma, withUserContext } from '@nst/database';
 
 export const attendanceRouter: Router = Router();
-
-// Rate limiter: 10 requests per minute
-const generateQrRateLimit = rateLimit({
-  windowMs: 60 * 1000,
-  max: 10,
-  message: 'Too many QR generation requests. Please try again later.',
-  keyGenerator: (req: any) => req.user?.id || 'unknown',
-});
-
-// Rate limiter: 5 requests per minute
-const markAttendanceRateLimit = rateLimit({
-  windowMs: 60 * 1000,
-  max: 5,
-  message: 'Too many attendance marking requests. Please try again later.',
-  keyGenerator: (req: any) => req.user?.id || 'unknown',
-});
-
-// Rate limiter: 10 requests per minute
-const syncOfflineRateLimit = rateLimit({
-  windowMs: 60 * 1000,
-  max: 10,
-  message: 'Too many offline sync requests. Please try again later.',
-  keyGenerator: (req: any) => req.user?.id || 'unknown',
-});
 
 /**
  * Helper to fetch event_id from session_id for authorization.
@@ -66,7 +42,7 @@ attendanceRouter.post(
   authenticate,
   validate(generateQrSchema),
   canManageEvent(getEventIdFromSession),
-  generateQrRateLimit,
+  attendanceRateLimiter,
   async (req, res, next) => {
     try {
       const { session_id } = req.body;
@@ -83,7 +59,7 @@ attendanceRouter.post(
   '/attendance/mark',
   authenticate,
   validate(markAttendanceSchema),
-  markAttendanceRateLimit,
+  attendanceRateLimiter,
   async (req, res, next) => {
     try {
       const userId = req.user!.id; // from authenticate middleware
@@ -107,7 +83,7 @@ attendanceRouter.post(
     }
     next();
   },
-  syncOfflineRateLimit,
+  attendanceRateLimiter,
   async (req, res, next) => {
     try {
       const userId = req.user!.id; // from authenticate middleware

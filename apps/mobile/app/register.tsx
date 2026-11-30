@@ -40,7 +40,11 @@ export default function DeepLinkRegisterScreen() {
         }
       }
 
-      if (!resolvedId) {
+      const isValidUuid =
+        typeof resolvedId === 'string' &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(resolvedId);
+
+      if (!isValidUuid) {
         router.replace('/(app)');
         return;
       }
