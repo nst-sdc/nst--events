@@ -23,6 +23,9 @@ spec:
         - podSelector:
             matchLabels:
               app: nst-postgres-backup
+        - podSelector:
+            matchLabels:
+              app: nst-pgbouncer
       ports:
         - protocol: TCP
           port: 5432

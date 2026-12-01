@@ -71,3 +71,6 @@ db-check*.ts
 # Kubernetes local secrets overlays
 infrastructure/kubernetes/*.local.yaml
 infrastructure/kubernetes/secrets.yaml.local
+
+# Load-test generated credentials and artifacts
+tests/load/.generated/

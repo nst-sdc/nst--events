@@ -107,7 +107,8 @@ export function useAttendanceRoster(
   eventId: string,
   sessionId?: string,
   search?: string,
-  filterStatus?: AttendanceRosterFilter
+  filterStatus?: AttendanceRosterFilter,
+  options?: { refetchInterval?: number | false }
 ) {
   return useInfiniteQuery<AttendanceRosterResponse>({
     queryKey: ['attendance-roster', eventId, sessionId, search || '', filterStatus || 'ALL'],
@@ -129,6 +130,8 @@ export function useAttendanceRoster(
     getNextPageParam: (lastPage) => lastPage.pagination.next_cursor || undefined,
     initialPageParam: undefined,
     enabled: !!sessionId,
+    refetchInterval: options?.refetchInterval ?? false,
+    refetchIntervalInBackground: false,
   });
 }
 

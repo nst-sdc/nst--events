@@ -1,0 +1,108 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nst-pgbouncer
+  namespace: nst-events
+  labels:
+    app: nst-pgbouncer
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: nst-pgbouncer
+  template:
+    metadata:
+      labels:
+        app: nst-pgbouncer
+    spec:
+      priorityClassName: nst-events-critical-priority
+      automountServiceAccountToken: false
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchExpressions:
+                    - key: app
+                      operator: In
+                      values:
+                        - nst-pgbouncer
+                topologyKey: kubernetes.io/hostname
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: NotIn
+                    values:
+                      - nst-n1
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: pgbouncer
+          image: edoburu/pgbouncer:v1.23.1-p3
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - containerPort: 5432
+          env:
+            - name: DB_HOST
+              value: nst-postgres-service
+            - name: DB_PORT
+              value: "5432"
+            - name: DB_NAME
+              value: nst_events
+            - name: POOL_MODE
+              value: transaction
+            - name: MAX_CLIENT_CONN
+              value: "1000"
+            - name: DEFAULT_POOL_SIZE
+              value: "40"
+            - name: RESERVE_POOL_SIZE
+              value: "10"
+            - name: SERVER_RESET_QUERY
+              value: DISCARD ALL
+            - name: AUTH_TYPE
+              value: scram-sha-256
+          envFrom:
+            - secretRef:
+                name: nst-pgbouncer-secrets
+          readinessProbe:
+            tcpSocket:
+              port: 5432
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: 5432
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nst-pgbouncer-service
+  namespace: nst-events
+spec:
+  type: ClusterIP
+  selector:
+    app: nst-pgbouncer
+  ports:
+    - port: 5432
+      targetPort: 5432
+

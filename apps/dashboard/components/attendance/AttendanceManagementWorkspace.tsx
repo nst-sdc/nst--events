@@ -91,6 +91,16 @@ export function AttendanceManagementWorkspace({ eventId }: AttendanceManagementW
 
   const activeSession = useMemo(() => sessions.find(s => s.id === activeSessionId), [sessions, activeSessionId]);
 
+  const isSessionEnded = Boolean(
+    activeSession?.closeAt && new Date(activeSession.closeAt).getTime() <= Date.now()
+  );
+  const isSessionNotOpenYet = Boolean(
+    activeSession?.openAt && new Date(activeSession.openAt).getTime() >= Date.now()
+  );
+  const isSessionLive = Boolean(
+    activeSessionId && !isEffectivelyLocked && !isSessionEnded && !isSessionNotOpenYet
+  );
+
   // ── Search & Filter State ───────────────────────────────────────
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -111,7 +121,9 @@ export function AttendanceManagementWorkspace({ eventId }: AttendanceManagementW
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
-  } = useAttendanceRoster(eventId, activeSessionId, debouncedSearch, activeFilter);
+  } = useAttendanceRoster(eventId, activeSessionId, debouncedSearch, activeFilter, {
+    refetchInterval: isSessionLive ? 5000 : false,
+  });
 
   const participants = useMemo(() => {
     return rosterData?.pages.flatMap(p => p.data) || [];
@@ -253,13 +265,6 @@ export function AttendanceManagementWorkspace({ eventId }: AttendanceManagementW
   const createSession = useCreateSession(eventId);
   const [isEndSessionConfirmOpen, setIsEndSessionConfirmOpen] = useState(false);
   const updateSession = useUpdateSession(eventId, activeSessionId || '');
-
-  const isSessionEnded = Boolean(
-    activeSession?.closeAt && new Date(activeSession.closeAt).getTime() <= Date.now()
-  );
-  const isSessionNotOpenYet = Boolean(
-    activeSession?.openAt && new Date(activeSession.openAt).getTime() >= Date.now()
-  );
 
   const handleEndSessionConfirm = async () => {
     if (!activeSessionId || !activeSession) return;
