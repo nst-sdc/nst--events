@@ -17,9 +17,10 @@ const { Title, Text, Paragraph } = Typography;
 const { TextArea } = Input;
 
 function getEventStatus(event: EventDetail): 'OPEN' | 'CLOSED' {
+  const lockState = resolveEventLockState(event);
   if (
     event.state === 'PUBLISHED' &&
-    !event.isLocked &&
+    lockState === 'UNLOCKED' &&
     (event.maxCapacity === null || event.registrationCount < event.maxCapacity)
   ) {
     return 'OPEN';

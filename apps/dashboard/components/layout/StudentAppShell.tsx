@@ -19,7 +19,7 @@ import { useRealtimeNotifications } from '../../hooks/useRealtimeNotifications';
 const studentNavItems = [
   { label: 'Home', href: '/student/home', icon: Home },
   { label: 'Events', href: '/student/campus/discover', icon: Calendar, exactMatch: false },
-  { label: 'Campus', href: '/student/campus', icon: Compass, exactMatch: false },
+  { label: 'Clubs', href: '/student/campus/clubs', icon: Compass, exactMatch: false },
   { label: 'My Events', href: '/student/events', icon: Calendar },
   { label: 'Projects', href: '/projects', icon: Compass, exactMatch: false },
   { label: 'Students', href: '/students', icon: Users, exactMatch: false },

@@ -1,5 +1,8 @@
 'use client';
 
-import MyProfilePage from '@/app/(public)/my/profile/page';
+import React from 'react';
+import { StudentProfileView } from '../../../../components/student/StudentProfileView';
 
-export default MyProfilePage;
+export default function StudentProfilePage() {
+  return <StudentProfileView loginReturnTo="/student/profile" />;
+}

@@ -89,9 +89,9 @@ export default function TeamHubPage({ params }: { params: Promise<{ id: string }
   if (!event) return null;
 
   // Locks and Status
-  const dbNow = new Date();
-  const isPermanentLock = new Date(event.endTime).getTime() + 24 * 60 * 60 * 1000 <= dbNow.getTime();
-  const isLocked = event.lock_state !== 'UNLOCKED' || isPermanentLock || new Date(event.endTime) <= dbNow;
+  const lockState = event.lock_state ?? (event.isLocked ? 'MANUALLY_LOCKED' : 'UNLOCKED');
+  const isPermanentLock = lockState === 'PERMANENTLY_LOCKED';
+  const isLocked = lockState !== 'UNLOCKED';
 
   const isLeader = team?.leader_id === currentUser?.id;
   const minTeamSize = typeof event.metadata?.minimum_team_size === 'number' ? event.metadata.minimum_team_size : 1;

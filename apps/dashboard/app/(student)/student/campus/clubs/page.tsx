@@ -6,7 +6,6 @@ import { useClubs } from '../../../../../hooks/useClubs';
 import { useDebounce } from '../../../../../hooks/useDebounce';
 
 const clubsStyles = `
-  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:ital,wght@0,400;0,700;1,400&family=Outfit:wght@400;700;900&family=Syne:wght@700;800;900&display=swap');
 
   :root {
     --bg-black: #050505;

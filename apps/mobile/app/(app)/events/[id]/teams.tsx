@@ -76,19 +76,10 @@ export default function TeamsScreen() {
 
   const isLoading = isEventLoading || isRegLoading || (!!teamId && isTeamLoading);
 
-  // Locks and Status
-  const dbNow = new Date();
-  const lockDeadline = (event as any)?.lock_deadline
-    ? new Date((event as any).lock_deadline)
-    : event?.endTime
-    ? new Date(new Date(event.endTime).getTime() + 24 * 60 * 60 * 1000)
-    : null;
-  const isPermanentLock = lockDeadline ? dbNow > lockDeadline : false;
-  const isLocked =
-    !!event?.isLocked ||
-    !!(event as any)?.is_locked ||
-    isPermanentLock ||
-    (event?.endTime ? new Date(event.endTime) <= dbNow : false);
+  // Locks and Status — lock_state is the authoritative source of truth from backend
+  const lockState = event?.lock_state ?? (event?.isLocked || (event as any)?.is_locked ? 'MANUALLY_LOCKED' : 'UNLOCKED');
+  const isPermanentLock = lockState === 'PERMANENTLY_LOCKED';
+  const isLocked = lockState !== 'UNLOCKED';
 
   const isLeader = team ? team.leader_id === effectiveUserId : false;
   const minTeamSize =

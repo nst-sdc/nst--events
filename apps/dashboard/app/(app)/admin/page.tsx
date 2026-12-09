@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useCurrentUser } from '../../../hooks/useCurrentUser';
 import { useAuditLogs } from '../../../hooks/useAuditLogs';
 import { Card, Button, Skeleton, Alert, Typography, Row, Col, Table, theme } from 'antd';
+import { AdminPageHeader } from '../../../components/admin/AdminPageHeader';
 
 const { Title, Text } = Typography;
 
@@ -90,9 +91,11 @@ export default function AdminHubPage() {
 
   return (
     <div style={{ maxWidth: 1200, margin: '0 auto' }}>
-      <div style={{ marginBottom: 24 }}>
-        <Title level={2} style={{ margin: 0 }}>Platform Administration</Title>
-      </div>
+      <AdminPageHeader
+        breadcrumbs={[{ title: 'Administration' }]}
+        title="Platform Administration"
+        description="Manage platform analytics, security controls, and audit logs."
+      />
       
       <Row gutter={[24, 24]}>
         {/* Analytics */}

@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { View, StyleSheet, RefreshControl } from 'react-native';
 import { ActivityIndicator } from '../../src/ui/core/ActivityIndicator';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { usePendingInvitations } from '../../src/hooks/use-invitations';
+import { usePendingInvitations, useRespondToInvitation } from '../../src/hooks/use-invitations';
 import { useTeams } from '../../src/hooks/use-teams';
 import { useNetworkStatus } from '../../src/infrastructure/network';
 import { useAppTheme } from '../../src/store/theme-store';
@@ -19,7 +19,8 @@ export default function InvitationsScreen() {
   const router = useRouter();
   const theme = useAppTheme();
 
-  const isActionLoading = false;
+  const respondToInvitation = useRespondToInvitation();
+  const isActionLoading = respondToInvitation.isPending;
 
   const styles = useMemo(() => StyleSheet.create({
     container: {
@@ -239,7 +240,13 @@ export default function InvitationsScreen() {
                       variant="danger"
                       accessibilityLabel={`Decline invitation to ${inv.team.team_name}`}
                       disabled={!isOnline || isActionLoading}
-                      onPress={() => router.push(`/(app)/events/${inv.event.event_id}/teams`)}
+                      onPress={() =>
+                        respondToInvitation.mutate({
+                          teamId: inv.team.team_id,
+                          invitationId: inv.invitation_id,
+                          action: 'DECLINE',
+                        })
+                      }
                       style={styles.actionBtn}
                     />
                     <Button
@@ -247,7 +254,13 @@ export default function InvitationsScreen() {
                       variant="primary"
                       accessibilityLabel={`Accept invitation to ${inv.team.team_name}`}
                       disabled={!isOnline || isActionLoading}
-                      onPress={() => router.push(`/(app)/events/${inv.event.event_id}/teams`)}
+                      onPress={() =>
+                        respondToInvitation.mutate({
+                          teamId: inv.team.team_id,
+                          invitationId: inv.invitation_id,
+                          action: 'ACCEPT',
+                        })
+                      }
                       style={styles.actionBtn}
                     />
                   </View>

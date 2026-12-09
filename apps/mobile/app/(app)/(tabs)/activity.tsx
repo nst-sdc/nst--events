@@ -14,7 +14,7 @@ import { useUserProfile } from '../../../src/hooks/use-user-profile';
 import { useMyRegistrations, MyRegistrationItem } from '../../../src/hooks/use-registration';
 import { useEvents } from '../../../src/hooks/use-events';
 import { useAttendanceHistory, AttendanceRecordItem } from '../../../src/hooks/use-attendance-history';
-import { usePendingInvitations, PendingInvitation } from '../../../src/hooks/use-invitations';
+import { usePendingInvitations, useRespondToInvitation, PendingInvitation } from '../../../src/hooks/use-invitations';
 import { useMyDisputes, AttendanceDisputeItem } from '../../../src/hooks/use-disputes';
 import { useStudentAchievements, StudentAchievementItem } from '../../../src/hooks/use-event-results';
 import { useTeams } from '../../../src/hooks/use-teams';
@@ -95,8 +95,9 @@ export default function ActivityScreen() {
 
   // Selected invitation for modal confirmation
   const [selectedInvite, setSelectedInvite] = useState<{ invite: PendingInvitation; action: 'ACCEPT' | 'DECLINE' } | null>(null);
-  const isAccepting = false;
-  const isDeclining = false;
+  const respondToInvitation = useRespondToInvitation();
+  const isAccepting = respondToInvitation.isPending && respondToInvitation.variables?.action === 'ACCEPT';
+  const isDeclining = respondToInvitation.isPending && respondToInvitation.variables?.action === 'DECLINE';
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -131,8 +132,16 @@ export default function ActivityScreen() {
 
   const handleConfirmInviteAction = async () => {
     if (!selectedInvite) return;
-    setSelectedInvite(null);
-    refetchInvites();
+    try {
+      await respondToInvitation.mutateAsync({
+        teamId: selectedInvite.invite.team.team_id,
+        invitationId: selectedInvite.invite.invitation_id,
+        action: selectedInvite.action,
+      });
+      setSelectedInvite(null);
+    } catch {
+      // Error toast handled by useRespondToInvitation
+    }
   };
 
   const styles = useMemo(

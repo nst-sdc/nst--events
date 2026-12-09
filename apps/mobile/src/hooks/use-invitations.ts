@@ -1,5 +1,7 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../infrastructure/api';
+import { useToast } from './use-toast';
+import { useNetworkStatus } from '../infrastructure/network';
 
 export interface PendingInvitation {
   invitation_id: string;
@@ -52,6 +54,50 @@ export function usePendingInvitations() {
         return false;
       }
       return false;
+    },
+  });
+}
+
+export function useRespondToInvitation() {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const { isOnline } = useNetworkStatus();
+
+  return useMutation({
+    mutationFn: async ({
+      teamId,
+      invitationId,
+      action,
+    }: {
+      teamId: string;
+      invitationId: string;
+      action: 'ACCEPT' | 'DECLINE';
+    }) => {
+      if (!isOnline) throw { status: 0, message: 'Offline' };
+      const endpoint =
+        action === 'ACCEPT'
+          ? `/v1/teams/${teamId}/invitations/${invitationId}/accept`
+          : `/v1/teams/${teamId}/invitations/${invitationId}/decline`;
+      return apiClient(endpoint, { method: 'POST' });
+    },
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['invitations'] });
+      queryClient.invalidateQueries({ queryKey: ['users', 'me', 'registrations'] });
+      queryClient.invalidateQueries({ queryKey: ['my-registrations'] });
+      queryClient.invalidateQueries({ queryKey: ['teams'] });
+      queryClient.invalidateQueries({ queryKey: ['team', variables.teamId] });
+      toast.show(
+        variables.action === 'ACCEPT' ? 'Squad invitation accepted.' : 'Squad invitation declined.',
+        variables.action === 'ACCEPT' ? 'success' : 'info',
+        variables.action === 'ACCEPT' ? 'Joined Squad' : 'Invitation Declined'
+      );
+    },
+    onError: (err: any) => {
+      const msg =
+        err?.status === 0 || err?.message === 'Offline'
+          ? 'You are offline. Reconnect to respond to invitations.'
+          : err?.message || 'Failed to process invitation.';
+      toast.show(msg, 'error', 'Action Failed');
     },
   });
 }

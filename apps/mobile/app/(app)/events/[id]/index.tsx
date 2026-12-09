@@ -379,13 +379,8 @@ export default function EventScreen() {
       );
     }
 
-    const lockDeadline = (event as any)?.lock_deadline
-      ? new Date((event as any).lock_deadline)
-      : event?.endTime
-        ? new Date(new Date(event.endTime).getTime() + 24 * 60 * 60 * 1000)
-        : null;
-    const isPastLockDeadline = lockDeadline ? new Date() > lockDeadline : false;
-    const isLocked = !!event?.isLocked || !!(event as any)?.is_locked || isPastLockDeadline;
+    const lockState = event?.lock_state ?? (event?.isLocked || (event as any)?.is_locked ? 'MANUALLY_LOCKED' : 'UNLOCKED');
+    const isLocked = lockState !== 'UNLOCKED';
     const registrationType = event?.registrationType || (event as any)?.registration_type;
     
     // Check locked state BEFORE session/registration logic to satisfy audit rule
@@ -393,7 +388,7 @@ export default function EventScreen() {
       return (
         <View style={styles.restrictedTray}>
           <MonoLabel style={styles.restrictedText}>
-            {event?.isLocked ? 'EVENT LOCKED' : isLocked ? 'EVENT LOCKED' : 'REGISTRATION CLOSED'}
+            {isLocked ? 'EVENT LOCKED' : 'REGISTRATION CLOSED'}
           </MonoLabel>
         </View>
       );

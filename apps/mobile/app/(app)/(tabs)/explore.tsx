@@ -77,7 +77,8 @@ function ExploreEventRow({
   const isSessionActive = !!activeSession;
   const isRegistered = regStatus === 'REGISTERED';
   const isWaitlisted = regStatus === 'WAITLISTED';
-  const canScan = isSessionActive && isRegistered && !isPrimaryClubAdmin && !hasAttendanceForActiveSession && !event.isLocked;
+  const isLocked = (event.lock_state ?? (event.isLocked ? 'MANUALLY_LOCKED' : 'UNLOCKED')) !== 'UNLOCKED';
+  const canScan = isSessionActive && isRegistered && !isPrimaryClubAdmin && !hasAttendanceForActiveSession && !isLocked;
 
   const dateStr = new Date(event.startTime).toLocaleDateString([], { month: 'short', day: 'numeric' });
   const timeStr = new Date(event.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });

@@ -3,10 +3,18 @@ import { apiClient } from '../infrastructure/api';
 
 import type {
   EventListItem,
+  EventLockState,
   AttendanceSessionItem,
 } from '@nst/shared';
 
-export type { AttendanceSessionItem };
+export type { AttendanceSessionItem, EventLockState };
+
+export function resolveEventLockState(
+  event?: { lock_state?: EventLockState; isLocked?: boolean; is_locked?: boolean } | null
+): EventLockState {
+  if (event?.lock_state) return event.lock_state;
+  return event?.isLocked || event?.is_locked ? 'MANUALLY_LOCKED' : 'UNLOCKED';
+}
 
 export interface EventResponse extends Omit<Partial<EventListItem>, 'attendanceType' | 'eventType' | 'visibility' | 'registrationType' | 'audience'> {
   id: string;

@@ -27,7 +27,6 @@ const timeFormatter = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute
 const dateTimeFormatter = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' });
 
 const eventDetailStyles = `
-  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:ital,wght@0,400;0,700;1,400&family=Outfit:wght@400;700;900&family=Syne:wght@700;800;900&display=swap');
 
   :root {
     --bg-black: #050505;
@@ -481,8 +480,9 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
 
   const primaryClub = event.eventClubs?.find((c) => c.isPrimary)?.club;
   const dbNow = new Date();
-  const isPermanentLock = new Date(event.endTime).getTime() + 24 * 60 * 60 * 1000 <= dbNow.getTime();
-  const isLocked = event.lock_state !== 'UNLOCKED' || isPermanentLock;
+  const lockState = event.lock_state ?? (event.isLocked ? 'MANUALLY_LOCKED' : 'UNLOCKED');
+  const isPermanentLock = lockState === 'PERMANENTLY_LOCKED';
+  const isLocked = lockState !== 'UNLOCKED';
   const isEnded = new Date(event.endTime) <= dbNow;
 
   const registrationCount = (event as any).registrationCount ?? (event as any).registration_count;
@@ -799,20 +799,20 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
         title={isCapacityFull ? "JOIN WAITLIST QUEUE" : "CONFIRM EVENT PASS"}
       >
         <div style={{ padding: '24px', paddingTop: 0, fontFamily: 'var(--font-body)' }}>
-          <h3 style={{ fontFamily: 'var(--font-display)', fontSize: '24px', fontWeight: 900, textTransform: 'uppercase', color: '#fff', marginBottom: '20px' }}>
+          <h3 style={{ fontFamily: 'var(--font-display)', fontSize: '24px', fontWeight: 900, textTransform: 'uppercase', color: 'var(--text-primary)', marginBottom: '20px' }}>
             {event.title}
           </h3>
           
-          <div style={{ borderTop: '2px solid #fff', borderBottom: '2px solid #fff', padding: '16px 0', marginBottom: '24px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div style={{ borderTop: '2px solid var(--border-strong)', borderBottom: '2px solid var(--border-strong)', padding: '16px 0', marginBottom: '24px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div>
               <div className="ed-micro">DATE SPECIFICATION</div>
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: '14px', fontWeight: 700, color: '#fff', marginTop: '2px' }}>
+              <div style={{ fontFamily: 'var(--font-mono)', fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px' }}>
                 {formatModalDate(event.startTime)}
               </div>
             </div>
             <div>
               <div className="ed-micro">SESSION WINDOW</div>
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: '14px', fontWeight: 700, color: '#fff', marginTop: '2px' }}>
+              <div style={{ fontFamily: 'var(--font-mono)', fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px' }}>
                 {formatModalTime(event.startTime)} — {formatModalTime(event.endTime)}
               </div>
             </div>
@@ -920,8 +920,8 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
         title="DISMISS REGISTRATION"
       >
         <div style={{ padding: '24px', paddingTop: 0, fontFamily: 'var(--font-body)' }}>
-          <p style={{ fontFamily: 'var(--font-body)', fontSize: '14px', color: '#a0a4b8', marginBottom: '24px', lineHeight: 1.6 }}>
-            Are you sure you want to release your confirmed pass for <strong style={{ color: '#fff' }}>{event.title}</strong>? 
+          <p style={{ fontFamily: 'var(--font-body)', fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '24px', lineHeight: 1.6 }}>
+            Are you sure you want to release your confirmed pass for <strong style={{ color: 'var(--text-primary)' }}>{event.title}</strong>? 
             {event.maxCapacity !== null && " Your allocated seat will immediately be passed to the next waitlisted student."}
           </p>
 
@@ -932,8 +932,8 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
               style={{
                 flex: 1,
                 background: 'transparent',
-                border: '2px solid #fff',
-                color: '#fff',
+                border: '2px solid var(--border-strong)',
+                color: 'var(--text-primary)',
                 fontFamily: 'var(--font-mono)',
                 fontSize: '12px',
                 fontWeight: 700,
@@ -1076,7 +1076,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                             {formattedTime}
                           </span>
                           <div>
-                            <h4 style={{ fontFamily: 'var(--font-display)', fontSize: '16px', fontWeight: 800, textTransform: 'uppercase', color: '#fff', marginBottom: '4px' }}>
+                            <h4 style={{ fontFamily: 'var(--font-display)', fontSize: '16px', fontWeight: 800, textTransform: 'uppercase', color: 'var(--text-primary)', marginBottom: '4px' }}>
                               {item.title}
                             </h4>
                             {item.description && (
@@ -1263,7 +1263,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                     <div className="ed-micro ed-micro-blue" style={{ marginBottom: '6px' }}>
                       SECURITY CLEARANCE // ORGANIZER
                     </div>
-                    <h4 style={{ fontFamily: 'var(--font-display)', fontSize: '16px', fontWeight: 800, color: '#fff', marginBottom: '8px' }}>
+                    <h4 style={{ fontFamily: 'var(--font-display)', fontSize: '16px', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '8px' }}>
                       You organize this event
                     </h4>
                     <p style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: '#a0a4b8', lineHeight: 1.5, marginBottom: '18px' }}>
@@ -1365,7 +1365,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                     <Calendar size={18} style={{ color: 'var(--electric-blue)', flexShrink: 0, marginTop: '2px' }} />
                     <div>
                       <div className="ed-micro">SESSION DATE</div>
-                      <div style={{ fontFamily: 'var(--font-mono)', fontSize: '14px', fontWeight: 700, color: '#fff', marginTop: '2px' }}>
+                      <div style={{ fontFamily: 'var(--font-mono)', fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px' }}>
                         {dateFormatter.format(new Date(event.startTime))}
                       </div>
                     </div>
@@ -1376,7 +1376,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                     <Clock size={18} style={{ color: 'var(--electric-blue)', flexShrink: 0, marginTop: '2px' }} />
                     <div>
                       <div className="ed-micro">TIME WINDOW</div>
-                      <div style={{ fontFamily: 'var(--font-mono)', fontSize: '14px', fontWeight: 700, color: '#fff', marginTop: '2px' }}>
+                      <div style={{ fontFamily: 'var(--font-mono)', fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px' }}>
                         {timeFormatter.format(new Date(event.startTime))} — {timeFormatter.format(new Date(event.endTime))}
                       </div>
                     </div>
@@ -1387,14 +1387,14 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                     <Clock size={18} style={{ color: 'var(--electric-blue)', flexShrink: 0, marginTop: '2px' }} />
                     <div>
                       <div className="ed-micro">REGISTRATION WINDOW</div>
-                      <div style={{ fontFamily: 'var(--font-mono)', fontSize: '14px', fontWeight: 700, color: '#fff', marginTop: '2px' }}>
+                      <div style={{ fontFamily: 'var(--font-mono)', fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px' }}>
                         {event.registrationStartTime ? dateTimeFormatter.format(new Date(event.registrationStartTime)) : 'OPEN NOW'}
                         {' '}&rarr;{' '}
                         {event.registrationEndTime ? dateTimeFormatter.format(new Date(event.registrationEndTime)) : 'NO DEADLINE'}
                       </div>
                       <div
                         className="ed-micro"
-                        style={{ marginTop: '4px', color: event.registrationStatus === 'CLOSED' ? 'var(--warm-red)' : event.registrationStatus === 'OPEN' ? 'var(--acid-green)' : 'var(--warm-amber)' }}
+                        style={{ marginTop: '4px', color: event.registrationStatus === 'CLOSED' ? 'var(--warm-red)' : event.registrationStatus === 'OPEN' ? '#16a34a' : 'var(--warm-amber)' }}
                       >
                         {event.registrationStatus === 'CLOSED' ? 'REGISTRATION CLOSED' : event.registrationStatus === 'UPCOMING' ? 'OPENS SOON' : 'OPEN'}
                       </div>
@@ -1407,7 +1407,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                       <MapPin size={18} style={{ color: 'var(--electric-blue)', flexShrink: 0, marginTop: '2px' }} />
                       <div>
                         <div className="ed-micro">CAMPUS LOCATION</div>
-                        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '14px', fontWeight: 700, color: '#fff', marginTop: '2px' }}>
+                        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px' }}>
                           {event.locationName}
                         </div>
                       </div>
@@ -1420,12 +1420,12 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                       <Users size={18} style={{ color: 'var(--electric-blue)', flexShrink: 0, marginTop: '2px' }} />
                       <div>
                         <div className="ed-micro">PARTICIPATION FORMAT</div>
-                        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '14px', fontWeight: 700, color: '#fff', marginTop: '2px' }}>
+                        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px' }}>
                           {event.registrationType === 'TEAM' ? (
                             <>
                               TEAM COMPETITION 
                               {event.metadata?.minimum_team_size && (
-                                <span style={{ color: '#a0a4b8', fontSize: '12px', marginLeft: '6px' }}>
+                                <span style={{ color: 'var(--text-secondary)', fontSize: '12px', marginLeft: '6px' }}>
                                   ({event.metadata.minimum_team_size} - {event.metadata.maximum_team_size || '∞'} members)
                                 </span>
                               )}
@@ -1444,9 +1444,9 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                       <Info size={18} style={{ color: 'var(--electric-blue)', flexShrink: 0, marginTop: '2px' }} />
                       <div>
                         <div className="ed-micro">CAPACITY METRIC</div>
-                        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '14px', fontWeight: 700, color: '#fff', marginTop: '2px' }}>
+                        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px' }}>
                           {registrationCount} / {event.maxCapacity}{' '}
-                          <span style={{ fontSize: '11px', color: '#a0a4b8', fontWeight: 400 }}>
+                          <span style={{ fontSize: '11px', color: 'var(--text-secondary)', fontWeight: 400 }}>
                             {event.registrationType === 'TEAM' ? 'TEAMS' : 'SEATS'}
                           </span>
                         </div>

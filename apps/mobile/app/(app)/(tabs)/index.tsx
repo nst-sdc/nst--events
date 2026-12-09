@@ -78,7 +78,8 @@ function EventRow({
   );
 
   const isSessionActive = !!activeSession;
-  const canScan = isSessionActive && isRegistered && !isPrimaryClubAdmin && !hasAttendanceForActiveSession && !event.isLocked;
+  const isLocked = (event.lock_state ?? (event.isLocked ? 'MANUALLY_LOCKED' : 'UNLOCKED')) !== 'UNLOCKED';
+  const canScan = isSessionActive && isRegistered && !isPrimaryClubAdmin && !hasAttendanceForActiveSession && !isLocked;
 
   const dateStr = new Date(event.startTime).toLocaleDateString([], { month: 'short', day: 'numeric' });
   const timeStr = new Date(event.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -524,7 +525,7 @@ export default function HomeAttendanceScreen() {
         <TouchableOpacity
           style={[styles.quickActionBtn, styles.quickActionPrimary]}
           onPress={() => {
-            const liveEvent = ongoingEvents.find((e) => !e.isLocked);
+            const liveEvent = ongoingEvents.find((e) => (e.lock_state ?? (e.isLocked ? 'MANUALLY_LOCKED' : 'UNLOCKED')) === 'UNLOCKED');
             if (liveEvent) {
               router.push(`/(app)/events/${liveEvent.id}/scan`);
             } else if (upcomingEvents[0]) {

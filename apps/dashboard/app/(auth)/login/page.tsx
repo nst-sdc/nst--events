@@ -102,7 +102,6 @@ function GoogleIcon({ className = 'w-4 h-4' }: { className?: string }) {
 }
 
 const responsiveStyles = `
-  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:ital,wght@0,400;0,700;1,400&family=Outfit:wght@400;700;900&family=Syne:wght@700;800;900&display=swap');
 
   .lp-login-btn {
     background-color: #0057FF !important;
@@ -175,6 +174,7 @@ const responsiveStyles = `
 function getLoginRedirectDestination(searchParams: URLSearchParams): string | null {
   const candidate =
     searchParams.get('return_to') ||
+    searchParams.get('returnTo') ||
     searchParams.get('redirectTo') ||
     searchParams.get('redirect');
   return validateSafeRedirectPath(candidate);
