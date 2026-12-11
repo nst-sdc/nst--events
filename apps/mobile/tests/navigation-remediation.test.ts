@@ -148,9 +148,10 @@ describe('NST-Events Mobile Navigation Remediation & Regression Suite', () => {
       expect(profileContent).not.toContain("router.push('/students' as any)");
     });
 
-    it('invitations.tsx uses canonical /(app)/events route for squad hub navigation', () => {
+    it('invitations.tsx responds to invitations directly without non-canonical event routes', () => {
       const invitationsContent = fs.readFileSync(path.join(appDir, 'invitations.tsx'), 'utf-8');
-      expect(invitationsContent).toContain("router.push(`/(app)/events/${inv.event.event_id}/teams`)");
+      expect(invitationsContent).toContain('useRespondToInvitation');
+      expect(invitationsContent).not.toMatch(/router\.push\(`\/events\//);
     });
   });
 

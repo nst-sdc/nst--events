@@ -265,7 +265,8 @@ describe('In-App Solo Event Registration & Cancellation Tests', () => {
     it('guards against locked events, grace-period deadlines, and unpublished events', () => {
       expect(eventDetailContent).toContain("isLocked ? 'EVENT LOCKED' : 'REGISTRATION CLOSED'");
       expect(eventDetailContent).toContain('!isLocked');
-      expect(eventDetailContent).toContain('isPastLockDeadline');
+      expect(eventDetailContent).toContain('event?.lock_state');
+      expect(eventDetailContent).toContain("event?.state !== 'PUBLISHED'");
     });
 
     it('provides squad redirection for team events', () => {

@@ -341,7 +341,8 @@ describe('Phase 4 Mobile UX & Performance Remediation Suite', () => {
     });
 
     it('preserves canScan business rules without regression', () => {
-      expect(homeSrc).toMatch(/canScan\s*=\s*isSessionActive\s*&&\s*isRegistered\s*&&\s*!isPrimaryClubAdmin\s*&&\s*!hasAttendanceForActiveSession\s*&&\s*!event\.isLocked/);
+      expect(homeSrc).toContain('event.lock_state');
+      expect(homeSrc).toMatch(/canScan\s*=\s*isSessionActive\s*&&\s*isRegistered\s*&&\s*!isPrimaryClubAdmin\s*&&\s*!hasAttendanceForActiveSession\s*&&\s*!isLocked/);
     });
   });
 });

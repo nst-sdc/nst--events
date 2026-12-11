@@ -91,14 +91,16 @@ describe('Phase 4 — Home & Event Attendance Audit & Implementation Tests', () 
   });
 
   describe('3. Locked Event Attendance Suppression', () => {
-    it('requires !event.isLocked in Home EventRow canScan check', () => {
-      expect(homeContent).toContain('!event.isLocked');
-      expect(homeContent).toMatch(/canScan\s*=\s*isSessionActive\s*&&\s*isRegistered\s*&&\s*!isPrimaryClubAdmin\s*&&\s*!hasAttendanceForActiveSession\s*&&\s*!event\.isLocked/);
+    it('requires !isLocked in Home EventRow canScan check', () => {
+      expect(homeContent).toContain('event.lock_state');
+      expect(homeContent).toContain('event.isLocked');
+      expect(homeContent).toMatch(/canScan\s*=\s*isSessionActive\s*&&\s*isRegistered\s*&&\s*!isPrimaryClubAdmin\s*&&\s*!hasAttendanceForActiveSession\s*&&\s*!isLocked/);
     });
 
     it('blocks locked event from showing action tray scan button in Event Detail', () => {
+      expect(eventDetailContent).toContain('event?.lock_state');
       expect(eventDetailContent).toContain('event?.isLocked');
-      expect(eventDetailContent).toContain("event?.isLocked ? 'EVENT LOCKED'");
+      expect(eventDetailContent).toContain("isLocked ? 'EVENT LOCKED'");
     });
   });
 

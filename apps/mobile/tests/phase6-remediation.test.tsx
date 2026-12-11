@@ -186,6 +186,12 @@ vi.mock('../src/hooks/use-attendance-history', () => ({
 
 vi.mock('../src/hooks/use-invitations', () => ({
   usePendingInvitations: () => ({ data: [], isLoading: false, refetch: vi.fn() }),
+  useRespondToInvitation: () => ({
+    mutateAsync: vi.fn(),
+    mutate: vi.fn(),
+    isPending: false,
+    variables: undefined,
+  }),
 }));
 
 vi.mock('../src/hooks/use-disputes', () => ({
