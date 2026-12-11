@@ -154,6 +154,8 @@ EOF
 
     echo "Leaving failed deployment inspectable for investigation. Pod details:"
     kubectl get pods -l app="${DEPLOYMENT}" -n "${NAMESPACE}" -o wide || true
+    echo "Recent events in ${NAMESPACE}:"
+    kubectl get events -n "${NAMESPACE}" --sort-by='.metadata.creationTimestamp' | tail -n 15 || true
     exit 1
   fi
 else
