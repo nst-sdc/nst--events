@@ -1,7 +1,7 @@
 BEGIN;
 SELECT plan(27);
-INSERT INTO users(id,google_sub,email,full_name)
-VALUES ('64000000-0000-4000-8000-000000000001','m64','m64@example.invalid','Synthetic');
+INSERT INTO users(id,google_sub,email,full_name,global_role)
+VALUES ('64000000-0000-4000-8000-000000000001','m64','m64@example.invalid','Synthetic','PLATFORM_ADMIN');
 INSERT INTO fests(id,slug,name,starts_at,ends_at,venue,status)
 VALUES ('64000000-0000-4000-8000-000000000002','m64','Scope',now(),now()+interval '5 days','Test','PUBLISHED');
 INSERT INTO events(id,fest_id,slug,title,start_time,end_time,state,visibility,event_type,fest_visibility,registration_state,created_by)
@@ -36,9 +36,11 @@ SET LOCAL ROLE nst_app;
 INSERT INTO consumed_sse_tickets(jti,user_id,expires_at)
 SELECT gen_random_uuid(),'64000000-0000-4000-8000-000000000001',now()+n*interval '1 hour' FROM (VALUES(-1),(1)) v(n)
 ON CONFLICT(jti) DO NOTHING;
+SET LOCAL app.user_id='64000000-0000-4000-8000-000000000001';
 SELECT lives_ok($$INSERT INTO academic_programs(id,name,code) VALUES ('64000000-0000-4000-8000-000000000051','Synthetic','M64')$$,'admin program insert');
 SELECT lives_ok($$INSERT INTO academic_batches(id,program_id,admission_year,graduation_year)
 VALUES ('64000000-0000-4000-8000-000000000052','64000000-0000-4000-8000-000000000051',2025,2029)$$,'admin batch insert');
+RESET app.user_id;
 SELECT throws_ok('INSERT INTO event_audience_batches DEFAULT VALUES','42501',NULL,'app cannot create audience rules');
 SET LOCAL ROLE nst_worker;
 SELECT throws_ok(format('SELECT 1 FROM %I LIMIT 0',tbl),'42501',NULL,'worker denied '||tbl)

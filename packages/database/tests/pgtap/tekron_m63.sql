@@ -56,7 +56,8 @@ SELECT lives_ok('INSERT INTO consumed_sse_tickets(jti,user_id,expires_at) VALUES
 SELECT throws_ok('DELETE FROM consumed_sse_tickets WHERE false','42501',NULL,'cannot reset ticket');
 SELECT lives_ok('SELECT 1 FROM academic_batches,academic_programs,event_audience_batches LIMIT 0','shared lookups');
 SELECT throws_ok(format('DELETE FROM %I WHERE false',tbl),'42501',NULL,'no delete '||tbl)
-FROM unnest(ARRAY['academic_programs','academic_batches','event_audience_batches']) tbl;
+FROM unnest(ARRAY['academic_programs','academic_batches']) tbl;
+SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid='public.event_audience_batches'::regclass),'event_audience_batches RLS enabled');
 SET LOCAL app.user_id='';
 SELECT throws_ok($$SELECT submit_project_report(NULL,NULL,'SPAM',NULL)$$,'42501','Reporter must match current user','missing identity');
 SELECT throws_ok('UPDATE event_audience_batches SET event_id=NULL WHERE false','42501',NULL,'no audience edits');

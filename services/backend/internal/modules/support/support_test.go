@@ -13,8 +13,8 @@ func TestSupportRejectsInvalidInputsAndUnauthenticatedStaff(t *testing.T) {
 	t.Parallel()
 	h := NewHandler(nil)
 	r := chi.NewRouter()
-	denyAuth := func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	denyAuth := func(_ http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 		})
 	}
