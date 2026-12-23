@@ -64,7 +64,7 @@ func (h *Handler) updateEventTimings(w http.ResponseWriter, r *http.Request) {
 	reqID := strings.TrimSpace(r.Header.Get("X-Request-Id"))
 	var result map[string]any
 
-	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, q *sqlc.Queries) error {
+	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
 		var festID uuid.UUID
 		var deptID *uuid.UUID
 		var eventTitle string
@@ -200,7 +200,7 @@ func (h *Handler) listStaffAuditLogs(w http.ResponseWriter, r *http.Request) {
 		CreatedAt  time.Time       `json:"createdAt"`
 	}
 	out := make([]auditRow, 0, 50)
-	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, q *sqlc.Queries) error {
+	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
 		subj, sErr := festauthz.LoadSubject(ctx, tx, uid)
 		if sErr != nil {
 			return sErr
@@ -255,7 +255,7 @@ func (h *Handler) listStaffRefunds(w http.ResponseWriter, r *http.Request) {
 		CreatedAt       time.Time `json:"createdAt"`
 	}
 	out := make([]refundRow, 0, 50)
-	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, q *sqlc.Queries) error {
+	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
 		subj, sErr := festauthz.LoadSubject(ctx, tx, uid)
 		if sErr != nil {
 			return sErr

@@ -68,7 +68,7 @@ func (g *RazorpayGateway) CreateOrder(ctx context.Context, req OrderRequest) (Or
 	if err != nil {
 		return OrderResponse{}, fmt.Errorf("razorpay create order: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
@@ -190,7 +190,7 @@ func (g *RazorpayGateway) FetchPayment(ctx context.Context, gatewayPaymentID str
 	if err != nil {
 		return GatewayPaymentStatus{}, fmt.Errorf("razorpay fetch payment: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return GatewayPaymentStatus{}, fmt.Errorf("razorpay fetch payment status %d", resp.StatusCode)
 	}
@@ -250,7 +250,7 @@ func (g *RazorpayGateway) Refund(ctx context.Context, gatewayPaymentID string, a
 	if err != nil {
 		return "", fmt.Errorf("razorpay refund: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", fmt.Errorf("razorpay refund status %d", resp.StatusCode)
 	}

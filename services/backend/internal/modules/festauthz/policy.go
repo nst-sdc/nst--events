@@ -17,6 +17,7 @@ import (
 // Role represents a canonical Tekron organiser role.
 type Role string
 
+// Fest staff role identifiers.
 const (
 	RoleSRC2YR    Role = "SRC_2YR"
 	RoleSRC1YR    Role = "SRC_1YR"
@@ -65,6 +66,7 @@ func RoleRank(r Role) int {
 // Capability identifies an explicit organiser action.
 type Capability string
 
+// Fest staff capability identifiers.
 const (
 	CapFestOps                 Capability = "fest.ops"
 	CapDeptOps                 Capability = "dept.ops"
@@ -180,9 +182,9 @@ func LoadSubject(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (Subject, err
 }
 
 // Allow evaluates the authoritative Milestone 7 matrix with default-deny semantics.
-func Allow(s Subject, cap Capability, t Target) bool {
+func Allow(s Subject, capability Capability, t Target) bool {
 	// Hard-forbidden capabilities for ALL organiser roles (including SRC_2YR).
-	switch cap {
+	switch capability {
 	case CapCreateEvent, CapDeleteEvent, CapEditEventContent,
 		CapInitiateRefund, CapApproveRefund, CapManageRazorpay:
 		return false
@@ -192,7 +194,7 @@ func Allow(s Subject, cap Capability, t Target) bool {
 		if t.FestID != uuid.Nil && m.FestID != t.FestID {
 			continue
 		}
-		if allowMembership(m, cap, t) {
+		if allowMembership(m, capability, t) {
 			return true
 		}
 	}
@@ -206,7 +208,7 @@ func Allow(s Subject, cap Capability, t Target) bool {
 			if t.FestID != uuid.Nil && a.FestID != t.FestID {
 				continue
 			}
-			switch cap {
+			switch capability {
 			case CapCheckIn:
 				if a.CanCheckIn {
 					return true
@@ -227,10 +229,10 @@ func Allow(s Subject, cap Capability, t Target) bool {
 	return false
 }
 
-func allowMembership(m Membership, cap Capability, t Target) bool {
+func allowMembership(m Membership, capability Capability, t Target) bool {
 	sameDept := m.DepartmentID != nil && t.DepartmentID != nil && *m.DepartmentID == *t.DepartmentID
 
-	switch cap {
+	switch capability {
 	// Explicit global-access exceptions: SRC_2YR, SRC_1YR, HEAD, SUBHEAD.
 	case CapViewAuditLogs, CapManageSupportTickets, CapViewRefundHistory:
 		return slices.Contains([]Role{RoleSRC2YR, RoleSRC1YR, RoleHEAD, RoleSUBHEAD}, m.Role)

@@ -19,7 +19,7 @@ func TestAuditWriteRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close(ctx)
+	defer func() { _ = db.Close(ctx) }()
 	// Temporary tables keep the injected constraint local to this connection.
 	if _, err = db.Exec(ctx, `CREATE TEMP TABLE audit_logs (actor_id uuid,action text CHECK(false),entity_type text,entity_id uuid,previous_state jsonb,new_state jsonb,ip_address text);
       CREATE TEMP TABLE event_fixture(title text)`); err != nil {

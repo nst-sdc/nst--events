@@ -45,7 +45,7 @@ func AssertLeastPrivilegeRole(ctx context.Context, pool *pgxpool.Pool, component
 	return priv, ValidateLeastPrivilegeRole(priv, component)
 }
 
-// AssertAppPoolLeastPrivilege checks the underlying pgxpool of an AppPool.
+// AssertLeastPrivilegeRole checks the underlying pgxpool of an AppPool.
 func (p *AppPool) AssertLeastPrivilegeRole(ctx context.Context, component string) (RolePrivileges, error) {
 	if p == nil || p.pool == nil {
 		return RolePrivileges{}, fmt.Errorf("database: AppPool is not initialized")

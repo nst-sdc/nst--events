@@ -129,8 +129,8 @@ func TestTekronM2ConcurrentCancelConfirmAndWaitlistBatches(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			req := httptest.NewRequest(http.MethodDelete, "/v1/tekron/registrations/"+rid.String(), nil)
-			req = req.WithContext(middleware.WithAuthenticatedUserID(req.Context(), uid))
+			req := httptest.NewRequestWithContext(ctx, http.MethodDelete, "/v1/tekron/registrations/"+rid.String(), nil)
+			req = req.WithContext(middleware.WithAuthenticatedUserID(ctx, uid))
 			rec := httptest.NewRecorder()
 			r.ServeHTTP(rec, req)
 			cancelCode = rec.Code
@@ -138,10 +138,10 @@ func TestTekronM2ConcurrentCancelConfirmAndWaitlistBatches(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			req := httptest.NewRequest(http.MethodPost, "/v1/payments/"+pid.String()+"/confirm",
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/payments/"+pid.String()+"/confirm",
 				bytes.NewBufferString(`{"gatewayPaymentId":"`+gwPayID+`","signature":"`+sig+`"}`))
 			req.Header.Set("Content-Type", "application/json")
-			req = req.WithContext(middleware.WithAuthenticatedUserID(req.Context(), uid))
+			req = req.WithContext(middleware.WithAuthenticatedUserID(ctx, uid))
 			rec := httptest.NewRecorder()
 			r.ServeHTTP(rec, req)
 			confirmCode = rec.Code

@@ -17,6 +17,7 @@ import (
 	"github.com/nst-sdc/nst--events/services/backend/internal/http/httputil"
 )
 
+// CurrentTermsVersion is the active terms-of-service version required for registration.
 const CurrentTermsVersion = 1
 
 var nonDigitRe = regexp.MustCompile(`[^\d+]`)

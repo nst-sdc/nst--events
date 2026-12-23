@@ -21,6 +21,7 @@ import (
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/festauthz"
 )
 
+// Shift status constants.
 const (
 	StatusScheduled = "SCHEDULED"
 	StatusCancelled = "CANCELLED"
@@ -297,7 +298,7 @@ func (h *Handler) getOverview(w http.ResponseWriter, r *http.Request) {
 		ExcusedCount    int    `json:"excusedCount"`
 	}
 
-	err := database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error {
+	err := database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error { //nolint:contextcheck
 		festID, err := resolveFestID(r.Context(), tx, festSlug)
 		if err != nil {
 			return err
@@ -379,7 +380,7 @@ func (h *Handler) listShifts(w http.ResponseWriter, r *http.Request) {
 	toRaw := strings.TrimSpace(q.Get("to"))
 
 	var shifts []shiftDTO
-	err := database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error {
+	err := database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error { //nolint:contextcheck
 		festID, err := resolveFestID(r.Context(), tx, festSlug)
 		if err != nil {
 			return err
@@ -595,7 +596,7 @@ func (h *Handler) createShift(w http.ResponseWriter, r *http.Request) {
 	errConflict := errors.New("SHIFT_OVERLAP")
 	errBadEvent := errors.New("INVALID_EVENT")
 
-	err = database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error {
+	err = database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error { //nolint:contextcheck
 		festID, err := resolveFestID(r.Context(), tx, req.FestSlug)
 		if err != nil {
 			return err
@@ -614,15 +615,16 @@ func (h *Handler) createShift(w http.ResponseWriter, r *http.Request) {
 			return errForbidden
 		}
 		var deptID uuid.UUID
-		if strings.TrimSpace(req.DepartmentID) != "" {
+		switch {
+		case strings.TrimSpace(req.DepartmentID) != "":
 			parsed, perr := uuid.Parse(strings.TrimSpace(req.DepartmentID))
 			if perr != nil {
 				return errors.New("INVALID_DEPT")
 			}
 			deptID = parsed
-		} else if targetDeptID != nil {
+		case targetDeptID != nil:
 			deptID = *targetDeptID
-		} else {
+		default:
 			return errors.New("INVALID_DEPT")
 		}
 
@@ -734,7 +736,7 @@ func (h *Handler) getShift(w http.ResponseWriter, r *http.Request) {
 	}
 	var dto shiftDTO
 	var attendanceHistory []shiftAttendanceDTO
-	err = database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error {
+	err = database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error { //nolint:contextcheck
 		var fid, did, aid, cid uuid.UUID
 		var eid *uuid.UUID
 		if err := tx.QueryRow(r.Context(), `
@@ -844,7 +846,7 @@ func (h *Handler) updateShift(w http.ResponseWriter, r *http.Request) {
 	errOverlap := errors.New("SHIFT_OVERLAP")
 	errBadTime := errors.New("INVALID_TIME")
 	var newVer int
-	err = database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error {
+	err = database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error { //nolint:contextcheck
 		var festID, deptID, assignedID uuid.UUID
 		var curTitle, curDesc, curInstr, curStatus string
 		var curVenue *string
@@ -1019,7 +1021,7 @@ func (h *Handler) reassignShift(w http.ResponseWriter, r *http.Request) {
 
 	errOverlap := errors.New("SHIFT_OVERLAP")
 	var newVer int
-	err = database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error {
+	err = database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error { //nolint:contextcheck
 		var festID, deptID, prevAssignee uuid.UUID
 		var eventID *uuid.UUID
 		var startsAt, endsAt time.Time
@@ -1151,7 +1153,7 @@ func (h *Handler) recordAttendance(w http.ResponseWriter, r *http.Request) {
 	errBadStatus := errors.New("INVALID_STATUS")
 	var dto shiftAttendanceDTO
 
-	err = database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error {
+	err = database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error { //nolint:contextcheck
 		var festID, deptID, assignedID uuid.UUID
 		var startsAt, endsAt time.Time
 		var eventID *uuid.UUID
@@ -1267,15 +1269,16 @@ func (h *Handler) recordAttendance(w http.ResponseWriter, r *http.Request) {
 				inTime = *reqIn
 			}
 			nextIn = &inTime
-			if req.Status != nil && strings.TrimSpace(*req.Status) != "" {
+			switch {
+			case req.Status != nil && strings.TrimSpace(*req.Status) != "":
 				st := strings.ToUpper(strings.TrimSpace(*req.Status))
 				if !validAttendanceStatus(st) {
 					return errBadStatus
 				}
 				nextStatus = st
-			} else if inTime.After(startsAt.Add(15 * time.Minute)) {
+			case inTime.After(startsAt.Add(15 * time.Minute)):
 				nextStatus = AttLate
-			} else {
+			default:
 				nextStatus = AttPresent
 			}
 			auditAction = "ATTENDANCE_CHECKIN"
@@ -1448,7 +1451,7 @@ func (h *Handler) listAudit(w http.ResponseWriter, r *http.Request) {
 		CreatedAt     time.Time       `json:"createdAt"`
 	}
 	var items []auditItem
-	err = database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error {
+	err = database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error { //nolint:contextcheck
 		rows, err := tx.Query(r.Context(), `
 			SELECT a.id, a.shift_id, a.attendance_id, a.actor_id, COALESCE(u.full_name, u.email, ''),
 			       a.actor_role, a.action, a.previous_value, a.new_value, a.note, a.created_at
@@ -1495,7 +1498,7 @@ func (h *Handler) listMyAttendance(w http.ResponseWriter, r *http.Request) {
 	}
 	festSlug := r.URL.Query().Get("festSlug")
 	var items []shiftAttendanceDTO
-	err := database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error {
+	err := database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error { //nolint:contextcheck
 		festID, err := resolveFestID(r.Context(), tx, festSlug)
 		if err != nil {
 			return err

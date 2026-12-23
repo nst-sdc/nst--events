@@ -174,10 +174,10 @@ func TestTekronM1CriticalBugFixes(t *testing.T) {
 		}
 	})
 	do := func(method, path, body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, req.WithContext(middleware.WithAuthenticatedUserID(req.Context(), src1)))
+		r.ServeHTTP(rec, req.WithContext(middleware.WithAuthenticatedUserID(ctx, src1)))
 		return rec
 	}
 	route := "/v1/events/" + eventID.String()
@@ -189,7 +189,7 @@ func TestTekronM1CriticalBugFixes(t *testing.T) {
 	if rec := do("GET", ticketPath, ""); rec.Code == 200 {
 		t.Fatal("staff received participant QR")
 	}
-	ticketRequest := httptest.NewRequest(http.MethodGet, ticketPath, nil)
+	ticketRequest := httptest.NewRequestWithContext(ctx, http.MethodGet, ticketPath, nil)
 	ticket := httptest.NewRecorder()
 	r.ServeHTTP(ticket, ticketRequest.WithContext(middleware.WithAuthenticatedUserID(ticketRequest.Context(), participant)))
 	var pass struct {
@@ -237,15 +237,15 @@ func TestTekronM1CriticalBugFixes(t *testing.T) {
 		id   uuid.UUID
 		name string
 	}{{src1, "SRC_1YR"}, {src2, "SRC_2YR"}} {
-		req := httptest.NewRequest(http.MethodGet, "/v1/events/"+eventID.String()+"/check-in-stats", nil)
-		req = req.WithContext(middleware.WithAuthenticatedUserID(req.Context(), actor.id))
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/events/"+eventID.String()+"/check-in-stats", nil)
+		req = req.WithContext(middleware.WithAuthenticatedUserID(ctx, actor.id))
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("B3: %s expected 200 on check-in-stats, got %d %s", actor.name, rec.Code, rec.Body.String())
 		}
 
-		pReq := httptest.NewRequest(http.MethodPost, "/v1/staff/points/adjust",
+		pReq := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/staff/points/adjust",
 			strings.NewReader(`{"eventId":"`+eventID.String()+`","userId":"`+participant.String()+`","points":5,"reason":"M1 test"}`))
 		pReq.Header.Set("Content-Type", "application/json")
 		pReq = pReq.WithContext(middleware.WithAuthenticatedUserID(pReq.Context(), actor.id))

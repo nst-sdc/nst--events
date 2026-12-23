@@ -21,6 +21,7 @@ import (
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/festauthz"
 )
 
+// Incident status constants.
 const (
 	StatusOpen         = "OPEN"
 	StatusAcknowledged = "ACKNOWLEDGED"
@@ -238,7 +239,7 @@ func (h *Handler) getOverview(w http.ResponseWriter, r *http.Request) {
 		MyReports     int    `json:"myReports"`
 	}
 
-	err := database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error {
+	err := database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error { //nolint:contextcheck
 		festID, err := resolveFestID(r.Context(), tx, festSlug)
 		if err != nil {
 			return err
@@ -303,7 +304,7 @@ func (h *Handler) listIncidents(w http.ResponseWriter, r *http.Request) {
 	eventF := strings.TrimSpace(q.Get("eventId"))
 
 	var items []incidentDTO
-	err := database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error {
+	err := database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error { //nolint:contextcheck
 		festID, err := resolveFestID(r.Context(), tx, festSlug)
 		if err != nil {
 			return err
@@ -474,7 +475,7 @@ func (h *Handler) createIncident(w http.ResponseWriter, r *http.Request) {
 		Version         int     `json:"version"`
 	}
 
-	err = database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error {
+	err = database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error { //nolint:contextcheck
 		festID, err := resolveFestID(r.Context(), tx, req.FestSlug)
 		if err != nil {
 			return err
@@ -501,11 +502,12 @@ func (h *Handler) createIncident(w http.ResponseWriter, r *http.Request) {
 		var escRole *string
 		var escAt *time.Time
 		now := time.Now().UTC()
-		if sev == SevHigh {
+		switch sev {
+		case SevHigh:
 			rStr := "SUPERVISOR"
 			escRole = &rStr
 			escAt = &now
-		} else if sev == SevCritical {
+		case SevCritical:
 			rStr := "SRC"
 			escRole = &rStr
 			escAt = &now
@@ -587,7 +589,7 @@ func (h *Handler) getIncident(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var item incidentDTO
-	err = database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error {
+	err = database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error { //nolint:contextcheck
 		row := tx.QueryRow(r.Context(), `
 			SELECT i.id, i.fest_id, i.department_id, COALESCE(d.name,''),
 			       i.event_id, e.title,
@@ -643,7 +645,7 @@ func (h *Handler) updateIncident(w http.ResponseWriter, r *http.Request) {
 	}
 	var newVer int
 	var criticalSent, notifyWarnings int
-	err = database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error {
+	err = database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error { //nolint:contextcheck
 		var festID, deptID uuid.UUID
 		var eventID *uuid.UUID
 		var key *string
@@ -818,7 +820,7 @@ func (h *Handler) assignIncident(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var newVer int
-	err = database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error {
+	err = database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error { //nolint:contextcheck
 		var festID, deptID uuid.UUID
 		var eventID, prevAssigned *uuid.UUID
 		if err := tx.QueryRow(r.Context(), `
@@ -896,7 +898,7 @@ func (h *Handler) listActivity(w http.ResponseWriter, r *http.Request) {
 		CreatedAt     time.Time       `json:"createdAt"`
 	}
 	var items []actItem
-	err = database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error {
+	err = database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error { //nolint:contextcheck
 		rows, err := tx.Query(r.Context(), `
 			SELECT a.id, a.incident_id, a.actor_id, COALESCE(u.full_name, u.email,''),
 			       a.actor_role, a.action, a.previous_value, a.new_value, a.note, a.created_at

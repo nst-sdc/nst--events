@@ -127,7 +127,7 @@ type tekronReq struct {
 }
 
 func doTekron(h http.Handler, r tekronReq) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(r.method, "/v1/tekron-hub"+r.path, strings.NewReader(r.body))
+	req := httptest.NewRequestWithContext(context.Background(), r.method, "/v1/tekron-hub"+r.path, strings.NewReader(r.body))
 	req.Header.Set("X-App-Version", "1.0.0")
 	if !r.noPlatform {
 		req.Header.Set("X-Client-Platform", "web")

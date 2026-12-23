@@ -20,6 +20,7 @@ import (
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/festauthz"
 )
 
+// Task status constants.
 const (
 	StatusOpen       = "OPEN"
 	StatusInProgress = "IN_PROGRESS"

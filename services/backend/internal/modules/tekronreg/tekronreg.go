@@ -151,7 +151,7 @@ func (h *Handler) registerSolo(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	var resp map[string]any
-	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, q *sqlc.Queries) error {
+	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
 		if pErr := h.requireProfileAndTerms(ctx, tx, uid); pErr != nil {
 			return pErr
 		}
@@ -584,7 +584,7 @@ func (h *Handler) cancelRegistration(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var refundQueued bool
-	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, q *sqlc.Queries) error {
+	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
 		// Canonical per-registration lock prevents AB-BA deadlocks with confirmPayment/handleWebhook.
 		if _, lErr := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('reg:' || $1::text, 0))`, regID); lErr != nil {
 			return lErr

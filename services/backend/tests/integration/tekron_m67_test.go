@@ -55,7 +55,7 @@ func TestTekronM67ConcurrentRefresh(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() {
-				clean, stop := context.WithTimeout(context.Background(), 10*time.Second)
+				clean, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 				defer stop()
 				for _, q := range []string{
 					"DELETE FROM notification_jobs WHERE payload->>'user_id'=$1::uuid::text",
@@ -101,7 +101,7 @@ func TestTekronM67ConcurrentRefresh(t *testing.T) {
 			defer wg.Wait()
 			defer stopOperations()
 			defer func() {
-				clean, stop := context.WithTimeout(context.Background(), 5*time.Second)
+				clean, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 				defer stop()
 				if err := tx.Rollback(clean); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
 					t.Error(err)
@@ -186,12 +186,13 @@ func TestTekronM67ConcurrentRefresh(t *testing.T) {
 				denied(b.err)
 			}
 			wantLive, wantVersion, wantTotal := 0, 2, 2
-			if order == "two-rotations" {
+			switch order {
+			case "two-rotations":
 				wantLive, wantVersion = 1, 1
 				if id, err := service.Authenticate(ctx, a.tokens.AccessToken); err != nil || id != member {
 					t.Fatalf("winning JWT: %v", err)
 				}
-			} else if order == "membership-first" {
+			case "membership-first":
 				wantTotal = 1
 			}
 			var live, version, total int

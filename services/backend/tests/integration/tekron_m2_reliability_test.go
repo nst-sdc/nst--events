@@ -127,9 +127,9 @@ func TestTekronM2RegistrationTeamWaitlistAndWorkerReliability(t *testing.T) {
 		tekronreg.NewHandler(appPool, config.Config{PaymentsMode: "test"}).MountRoutes(sub, passAuth)
 	})
 	do := func(actor uuid.UUID, method, path, body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+		req := httptest.NewRequestWithContext(ctx, method, path, bytes.NewBufferString(body))
 		req.Header.Set("Content-Type", "application/json")
-		req = req.WithContext(middleware.WithAuthenticatedUserID(req.Context(), actor))
+		req = req.WithContext(middleware.WithAuthenticatedUserID(ctx, actor))
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)
 		return rec

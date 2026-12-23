@@ -57,8 +57,8 @@ func TestM64TransactionIdentity(t *testing.T) {
 			if !errors.Is(err, end) {
 				t.Fatalf("%s transaction: %v", key, err)
 			}
-			var clear bool
-			if err := conn.QueryRow(ctx, "SELECT public.current_user_id() IS NULL").Scan(&clear); err != nil || !clear {
+			var isCleared bool
+			if err := conn.QueryRow(ctx, "SELECT public.current_user_id() IS NULL").Scan(&isCleared); err != nil || !isCleared {
 				t.Fatalf("%s leaked identity or failed lookup: %v", key, err)
 			}
 		}

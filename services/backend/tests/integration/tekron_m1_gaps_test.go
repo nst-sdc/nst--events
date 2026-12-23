@@ -197,10 +197,10 @@ func TestTekronM1PaymentMismatchLateRefundWebhookAndOAuth(t *testing.T) {
 	}
 	key := uuid.NewString()
 	for i := 0; i < 2; i++ {
-		req := httptest.NewRequest(http.MethodPost, "/v1/registrations/"+regMismatch.String()+"/payments", nil)
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/registrations/"+regMismatch.String()+"/payments", nil)
 		req.Header.Set("Idempotency-Key", key)
 		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, req.WithContext(middleware.WithAuthenticatedUserID(req.Context(), uMismatch)))
+		r.ServeHTTP(rec, req.WithContext(middleware.WithAuthenticatedUserID(ctx, uMismatch)))
 		if rec.Code < 400 || (i == 1 && rec.Code != 409) {
 			t.Errorf("unexpected uncertain order response %d", rec.Code)
 		}
@@ -233,10 +233,10 @@ func TestTekronM1PaymentMismatchLateRefundWebhookAndOAuth(t *testing.T) {
 
 	// 1. MISMATCH persists in DB after 409 response.
 	sigMM := signFake(secret, "ord_mm|pay_mm_1")
-	req := httptest.NewRequest(http.MethodPost, "/v1/payments/"+payMismatch.String()+"/confirm",
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/payments/"+payMismatch.String()+"/confirm",
 		bytes.NewBufferString(`{"gatewayPaymentId":"pay_mm_1","signature":"`+sigMM+`"}`))
 	req.Header.Set("Content-Type", "application/json")
-	req = req.WithContext(middleware.WithAuthenticatedUserID(req.Context(), uMismatch))
+	req = req.WithContext(middleware.WithAuthenticatedUserID(ctx, uMismatch))
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	if rec.Code != http.StatusConflict {
@@ -248,7 +248,7 @@ func TestTekronM1PaymentMismatchLateRefundWebhookAndOAuth(t *testing.T) {
 	}
 
 	sendWebhook := func(body string) *httptest.ResponseRecorder {
-		wReq := httptest.NewRequest(http.MethodPost, "/v1/webhooks/payments", bytes.NewBufferString(body))
+		wReq := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/webhooks/payments", bytes.NewBufferString(body))
 		wReq.Header.Set("Content-Type", "application/json")
 		wReq.Header.Set("X-Gateway-Signature", signFake(secret, body))
 		wRec := httptest.NewRecorder()

@@ -525,13 +525,14 @@ func (w *Worker) handleEmailJob(ctx context.Context, m mailer.Mailer, job jobRow
 
 	idemKey := strings.TrimSpace(payload.IdempotencyKey)
 	if idemKey == "" {
-		if isIncidentAlert {
+		switch {
+		case isIncidentAlert:
 			idemKey = fmt.Sprintf("%s:%s:%s", payload.Category, *payload.IncidentID, *payload.RecipientID)
-		} else if payload.StaffUserID != nil && payload.EventID != nil {
+		case payload.StaffUserID != nil && payload.EventID != nil:
 			idemKey = fmt.Sprintf("%s:staff:%s:%s", payload.Category, *payload.EventID, *payload.StaffUserID)
-		} else if payload.PaymentID != nil {
+		case payload.PaymentID != nil:
 			idemKey = fmt.Sprintf("%s:%s:%s", payload.Category, *payload.RegistrationID, *payload.PaymentID)
-		} else {
+		default:
 			idemKey = fmt.Sprintf("%s:%s", payload.Category, *payload.RegistrationID)
 		}
 	}
@@ -550,6 +551,7 @@ func (w *Worker) handleEmailJob(ctx context.Context, m mailer.Mailer, job jobRow
 		venue           pgtype.Text
 		dashboardURL    = w.cfg.WebAppURL + "/tekron/me"
 	)
+	//nolint:gocritic // explicit branch keeps incident vs registration vs staff queries readable
 	if isIncidentAlert {
 		dashboardURL = w.cfg.WebAppURL + "/tekron/staff/incidents"
 		if err := w.withClaim(ctx, job, func(tx pgx.Tx, _ *sqlc.Queries) error {

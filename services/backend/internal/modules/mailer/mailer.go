@@ -1,3 +1,4 @@
+// Package mailer implements transactional email delivery (fake and AWS SES backends).
 package mailer
 
 import (
@@ -15,6 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sesv2/types"
 )
 
+// Email template categories.
 const (
 	CategoryReminder            = "EVENT_REMINDER"
 	CategoryStarting            = "EVENT_STARTING"
@@ -279,6 +281,7 @@ type FakeMailer struct {
 	FailNext error
 }
 
+// Send appends the email to FakeMailer's in-memory inbox.
 func (f *FakeMailer) Send(_ context.Context, msg EmailMessage) (string, error) {
 	if !IsValidCategory(msg.Category) {
 		return "", fmt.Errorf("invalid email category: %s", msg.Category)
@@ -380,11 +383,14 @@ func NewSESMailerContext(ctx context.Context, region, fromEmail, accessKey, secr
 }
 
 // UncertainDelivery indicates that the provider may have accepted the message.
+//
+//nolint:errname // public API type retained for compatibility
 type UncertainDelivery struct{ Err error }
 
 func (e *UncertainDelivery) Error() string { return e.Err.Error() }
 func (e *UncertainDelivery) Unwrap() error { return e.Err }
 
+// Send delivers the message via AWS SES.
 func (m *SESMailer) Send(ctx context.Context, msg EmailMessage) (string, error) {
 	if !IsValidCategory(msg.Category) {
 		return "", fmt.Errorf("invalid email category: %s", msg.Category)

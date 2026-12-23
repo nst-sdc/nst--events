@@ -96,9 +96,9 @@ func TestTekron14StaffIncidentsEscalationNotificationsAndRLS(t *testing.T) {
 	})
 
 	do := func(actor uuid.UUID, method, path, body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+		req := httptest.NewRequestWithContext(ctx, method, path, bytes.NewBufferString(body))
 		req.Header.Set("Content-Type", "application/json")
-		req = req.WithContext(middleware.WithAuthenticatedUserID(req.Context(), actor))
+		req = req.WithContext(middleware.WithAuthenticatedUserID(ctx, actor))
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)
 		return rec
@@ -129,7 +129,7 @@ func TestTekron14StaffIncidentsEscalationNotificationsAndRLS(t *testing.T) {
 		if len(ticket.Receipt) != 32 {
 			t.Fatal("missing receipt")
 		}
-		lookup := httptest.NewRequest(http.MethodGet, "/v1/support/tickets/"+ticket.Receipt, nil)
+		lookup := httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/support/tickets/"+ticket.Receipt, nil)
 		result := httptest.NewRecorder()
 		r.ServeHTTP(result, lookup)
 		if result.Code != 200 || !bytes.Contains(result.Body.Bytes(), []byte(ticket.ID)) {

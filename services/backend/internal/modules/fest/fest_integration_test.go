@@ -142,8 +142,8 @@ func TestEventStaffAuthorizationAndRLSIntegration(t *testing.T) {
 
 	callAssign := func(actor, eventID, target uuid.UUID, canCheckin bool) int {
 		body, _ := json.Marshal(map[string]any{"userId": target.String(), "canCheckin": canCheckin})
-		req := httptest.NewRequest(http.MethodPost, "/staff/events/"+eventID.String()+"/staff", strings.NewReader(string(body)))
-		req = req.WithContext(middleware.WithAuthenticatedUserID(req.Context(), actor))
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/staff/events/"+eventID.String()+"/staff", strings.NewReader(string(body)))
+		req = req.WithContext(middleware.WithAuthenticatedUserID(ctx, actor))
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)
 		if rec.Code >= 500 {
@@ -152,15 +152,15 @@ func TestEventStaffAuthorizationAndRLSIntegration(t *testing.T) {
 		return rec.Code
 	}
 	callRevoke := func(actor, eventID, target uuid.UUID) int {
-		req := httptest.NewRequest(http.MethodDelete, "/staff/events/"+eventID.String()+"/staff/"+target.String(), nil)
-		req = req.WithContext(middleware.WithAuthenticatedUserID(req.Context(), actor))
+		req := httptest.NewRequestWithContext(ctx, http.MethodDelete, "/staff/events/"+eventID.String()+"/staff/"+target.String(), nil)
+		req = req.WithContext(middleware.WithAuthenticatedUserID(ctx, actor))
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)
 		return rec.Code
 	}
 	listEvents := func(actor uuid.UUID) []uuid.UUID {
-		req := httptest.NewRequest(http.MethodGet, "/staff/events?festId="+festID.String(), nil)
-		req = req.WithContext(middleware.WithAuthenticatedUserID(req.Context(), actor))
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/staff/events?festId="+festID.String(), nil)
+		req = req.WithContext(middleware.WithAuthenticatedUserID(ctx, actor))
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
@@ -275,8 +275,8 @@ func TestEventStaffAuthorizationAndRLSIntegration(t *testing.T) {
 			Active       bool    `json:"active"`
 		} `json:"members"`
 	}) {
-		req := httptest.NewRequest(http.MethodGet, "/staff/roster?festId="+festID.String(), nil)
-		req = req.WithContext(middleware.WithAuthenticatedUserID(req.Context(), actor))
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/staff/roster?festId="+festID.String(), nil)
+		req = req.WithContext(middleware.WithAuthenticatedUserID(ctx, actor))
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)
 		var parsed struct {
@@ -326,7 +326,7 @@ func TestEventStaffAuthorizationAndRLSIntegration(t *testing.T) {
 		t.Fatalf("PARTICIPANT roster = %d, want 403", code)
 	}
 	// HEAD cannot write to POST /staff/roster -> 403
-	writeReq := httptest.NewRequest(http.MethodPost, "/staff/roster", strings.NewReader(`{"festId":"`+festID.String()+`","email":"new@test.local","festRole":"VOLUNTEER"}`))
+	writeReq := httptest.NewRequestWithContext(ctx, http.MethodPost, "/staff/roster", strings.NewReader(`{"festId":"`+festID.String()+`","email":"new@test.local","festRole":"VOLUNTEER"}`))
 	writeReq = writeReq.WithContext(middleware.WithAuthenticatedUserID(writeReq.Context(), headAID))
 	writeRec := httptest.NewRecorder()
 	r.ServeHTTP(writeRec, writeReq)

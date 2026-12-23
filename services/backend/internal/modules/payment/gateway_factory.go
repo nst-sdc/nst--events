@@ -23,24 +23,30 @@ func (g DisabledGateway) err() error {
 	return ErrPaymentsDisabled
 }
 
+// Name returns the disabled gateway identifier.
 func (g DisabledGateway) Name() string { return "disabled" }
 
+// CreateOrder rejects order creation when payments are disabled.
 func (g DisabledGateway) CreateOrder(context.Context, OrderRequest) (OrderResponse, error) {
 	return OrderResponse{}, g.err()
 }
 
+// VerifyCheckoutSignature rejects checkout verification when payments are disabled.
 func (g DisabledGateway) VerifyCheckoutSignature(string, string, string) error {
 	return g.err()
 }
 
+// ParseWebhook rejects webhook parsing when payments are disabled.
 func (g DisabledGateway) ParseWebhook([]byte, string) (WebhookEvent, error) {
 	return WebhookEvent{}, g.err()
 }
 
+// FetchPayment rejects payment lookups when payments are disabled.
 func (g DisabledGateway) FetchPayment(context.Context, string) (GatewayPaymentStatus, error) {
 	return GatewayPaymentStatus{}, g.err()
 }
 
+// Refund rejects refund requests when payments are disabled.
 func (g DisabledGateway) Refund(context.Context, string, int64, string) (string, error) {
 	return "", g.err()
 }

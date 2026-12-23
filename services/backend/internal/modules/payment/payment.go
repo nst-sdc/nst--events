@@ -65,6 +65,8 @@ type GatewayPaymentStatus struct {
 }
 
 // PaymentGateway abstracts Razorpay or the local FakeGateway.
+//
+//nolint:revive // public interface name retained for compatibility
 type PaymentGateway interface {
 	Name() string
 	CreateOrder(ctx context.Context, req OrderRequest) (OrderResponse, error)
@@ -285,7 +287,7 @@ func (h *Handler) createOrder(w http.ResponseWriter, r *http.Request) {
 	var replayed bool
 	receipt := uuid.New()
 
-	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, q *sqlc.Queries) error {
+	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
 		if _, lErr := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('reg:' || $1::text, 0))`, regID); lErr != nil {
 			return lErr
 		}
@@ -676,11 +678,12 @@ func (h *Handler) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		var storedRefund, storedPayment string
 
 		var qErr error
-		if ev.GatewayOrderID != "" {
+		switch {
+		case ev.GatewayOrderID != "":
 			qErr = tx.QueryRow(ctx, `SELECT registration_id FROM payments WHERE gateway_order_id = $1`, ev.GatewayOrderID).Scan(&regID)
-		} else if ev.GatewayPaymentID != "" {
+		case ev.GatewayPaymentID != "":
 			qErr = tx.QueryRow(ctx, `SELECT registration_id FROM payments WHERE gateway_payment_id = $1`, ev.GatewayPaymentID).Scan(&regID)
-		} else {
+		default:
 			return nil
 		}
 		if errors.Is(qErr, pgx.ErrNoRows) {

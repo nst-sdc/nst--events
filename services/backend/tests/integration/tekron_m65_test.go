@@ -84,7 +84,7 @@ func TestM65EnqueueIdentity(t *testing.T) {
 			p.UserID = uuid.New()
 			var dbErr *pgconn.PgError
 			if err := notifications.Enqueue(ctx, tx, p); !errors.As(err, &dbErr) || dbErr.Code != "23503" {
-				return fmt.Errorf("expected foreign key error, got %v", err)
+				return fmt.Errorf("expected foreign key error, got %w", err)
 			}
 			if err := check(); err != nil {
 				return err
@@ -93,7 +93,7 @@ func TestM65EnqueueIdentity(t *testing.T) {
 			p.IdempotencyString = uuid.NewString()
 			fail := errors.New("restore failed")
 			if err := notifications.Enqueue(ctx, failRestoreTx{tx, caller, fail}, p); !errors.Is(err, fail) {
-				return fmt.Errorf("missing restore failure: %v", err)
+				return fmt.Errorf("missing restore failure: %w", err)
 			}
 			if err := check(); err != nil {
 				return err
@@ -193,8 +193,8 @@ func TestM65WorkerOwnership(t *testing.T) {
 	if !errors.Is(err, rollback) {
 		t.Fatal(err)
 	}
-	var clear bool
-	if err := owner.QueryRow(ctx, "SELECT coalesce(current_setting('app.worker_token',true),'')='' AND public.worker_target('waitlist.promote','eventId') IS NULL").Scan(&clear); err != nil || !clear {
+	var isCleared bool
+	if err := owner.QueryRow(ctx, "SELECT coalesce(current_setting('app.worker_token',true),'')='' AND public.worker_target('waitlist.promote','eventId') IS NULL").Scan(&isCleared); err != nil || !isCleared {
 		t.Fatalf("lease leaked after rollback: %v", err)
 	}
 	_, err = other.Exec(ctx, bind, pgx.QueryExecModeExec, job, 1, uuid.New())

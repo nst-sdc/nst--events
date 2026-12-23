@@ -202,7 +202,7 @@ func TestPaymentLifecycleIdempotencyWebhookAndLatePayment(t *testing.T) {
 	offHandler := NewHandler(appPool, config.Config{PaymentsMode: "off"}, nil)
 	offRouter := chi.NewRouter()
 	offRouter.Route("/v1", func(sub chi.Router) { offHandler.MountRoutes(sub, passAuth) })
-	req := httptest.NewRequest(http.MethodPost, "/v1/registrations/"+regID.String()+"/payments", nil)
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/registrations/"+regID.String()+"/payments", nil)
 	req.Header.Set("Idempotency-Key", "k-off-1")
 	req = withAuthUser(req, userID, "PARTICIPANT")
 	rec := httptest.NewRecorder()
@@ -220,7 +220,7 @@ func TestPaymentLifecycleIdempotencyWebhookAndLatePayment(t *testing.T) {
 	r.Route("/v1", func(sub chi.Router) { h.MountRoutes(sub, passAuth) })
 
 	// Missing Idempotency-Key -> 400.
-	reqNoKey := httptest.NewRequest(http.MethodPost, "/v1/registrations/"+regID.String()+"/payments", nil)
+	reqNoKey := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/registrations/"+regID.String()+"/payments", nil)
 	reqNoKey = withAuthUser(reqNoKey, userID, "PARTICIPANT")
 	recNoKey := httptest.NewRecorder()
 	r.ServeHTTP(recNoKey, reqNoKey)
@@ -231,7 +231,7 @@ func TestPaymentLifecycleIdempotencyWebhookAndLatePayment(t *testing.T) {
 	// Create order + idempotent replay.
 	var createdPaymentID, createdOrderID string
 	for i := 0; i < 2; i++ {
-		reqCreate := httptest.NewRequest(http.MethodPost, "/v1/registrations/"+regID.String()+"/payments", nil)
+		reqCreate := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/registrations/"+regID.String()+"/payments", nil)
 		reqCreate.Header.Set("Idempotency-Key", "idem-create-1")
 		reqCreate = withAuthUser(reqCreate, userID, "PARTICIPANT")
 		recCreate := httptest.NewRecorder()
@@ -259,7 +259,7 @@ func TestPaymentLifecycleIdempotencyWebhookAndLatePayment(t *testing.T) {
 	// Confirm payment -> registration becomes REGISTERED.
 	confirmSig := signTestHMAC("whsec_local_test", []byte(createdOrderID+"|fake_pay_ok"))
 	confirmBody := []byte(`{"gatewayPaymentId":"fake_pay_ok","signature":"` + confirmSig + `"}`)
-	reqConfirm := httptest.NewRequest(http.MethodPost, "/v1/payments/"+createdPaymentID+"/confirm", bytes.NewReader(confirmBody))
+	reqConfirm := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/payments/"+createdPaymentID+"/confirm", bytes.NewReader(confirmBody))
 	reqConfirm = withAuthUser(reqConfirm, userID, "PARTICIPANT")
 	recConfirm := httptest.NewRecorder()
 	r.ServeHTTP(recConfirm, reqConfirm)
@@ -277,7 +277,7 @@ func TestPaymentLifecycleIdempotencyWebhookAndLatePayment(t *testing.T) {
 
 	// Webhook: bad signature rejected, monotonic regression rejected, duplicate deduplicated.
 	failWH := []byte(`{"event_id":"evt_test_fail_1","event_type":"payment.failed","gateway_order_id":"` + createdOrderID + `","gateway_payment_id":"fake_pay_ok","amount_paise":50000,"currency":"INR"}`)
-	reqBadWH := httptest.NewRequest(http.MethodPost, "/v1/webhooks/payments", bytes.NewReader(failWH))
+	reqBadWH := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/webhooks/payments", bytes.NewReader(failWH))
 	reqBadWH.Header.Set("X-Razorpay-Signature", "deadbeef")
 	recBadWH := httptest.NewRecorder()
 	r.ServeHTTP(recBadWH, reqBadWH)
@@ -285,7 +285,7 @@ func TestPaymentLifecycleIdempotencyWebhookAndLatePayment(t *testing.T) {
 		t.Fatalf("expected 401 on invalid webhook signature, got %d", recBadWH.Code)
 	}
 
-	reqFailWH := httptest.NewRequest(http.MethodPost, "/v1/webhooks/payments", bytes.NewReader(failWH))
+	reqFailWH := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/webhooks/payments", bytes.NewReader(failWH))
 	reqFailWH.Header.Set("X-Razorpay-Signature", signTestHMAC("whsec_local_test", failWH))
 	recFailWH := httptest.NewRecorder()
 	r.ServeHTTP(recFailWH, reqFailWH)
@@ -299,7 +299,7 @@ func TestPaymentLifecycleIdempotencyWebhookAndLatePayment(t *testing.T) {
 	}
 
 	// Duplicate webhook must return duplicate: true.
-	reqDupWH := httptest.NewRequest(http.MethodPost, "/v1/webhooks/payments", bytes.NewReader(failWH))
+	reqDupWH := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/webhooks/payments", bytes.NewReader(failWH))
 	reqDupWH.Header.Set("X-Razorpay-Signature", signTestHMAC("whsec_local_test", failWH))
 	recDupWH := httptest.NewRecorder()
 	r.ServeHTTP(recDupWH, reqDupWH)
@@ -323,7 +323,7 @@ func TestPaymentLifecycleIdempotencyWebhookAndLatePayment(t *testing.T) {
 		t.Fatalf("insert late payment: %v", err)
 	}
 	lateWH := []byte(`{"event_id":"evt_test_late_1","event_type":"payment.captured","gateway_order_id":"` + lateOrderID + `","gateway_payment_id":"pay_late_1","amount_paise":50000,"currency":"INR"}`)
-	reqLateWH := httptest.NewRequest(http.MethodPost, "/v1/webhooks/payments", bytes.NewReader(lateWH))
+	reqLateWH := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/webhooks/payments", bytes.NewReader(lateWH))
 	reqLateWH.Header.Set("X-Razorpay-Signature", signTestHMAC("whsec_local_test", lateWH))
 	recLateWH := httptest.NewRecorder()
 	r.ServeHTTP(recLateWH, reqLateWH)
@@ -337,7 +337,7 @@ func TestPaymentLifecycleIdempotencyWebhookAndLatePayment(t *testing.T) {
 	}
 
 	// 4. Staff refund & listing: organizer roles are read-only.
-	reqNonSRC := httptest.NewRequest(http.MethodPost, "/v1/staff/payments/"+createdPaymentID+"/refund", bytes.NewReader([]byte(`{"reason":"test"}`)))
+	reqNonSRC := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/staff/payments/"+createdPaymentID+"/refund", bytes.NewReader([]byte(`{"reason":"test"}`)))
 	reqNonSRC = withAuthUser(reqNonSRC, userID, "PARTICIPANT")
 	recNonSRC := httptest.NewRecorder()
 	r.ServeHTTP(recNonSRC, reqNonSRC)
@@ -345,7 +345,7 @@ func TestPaymentLifecycleIdempotencyWebhookAndLatePayment(t *testing.T) {
 		t.Fatalf("expected 403 for non-SRC refund, got %d", recNonSRC.Code)
 	}
 
-	reqSRC := httptest.NewRequest(http.MethodPost, "/v1/staff/payments/"+createdPaymentID+"/refund", bytes.NewReader([]byte(`{"reason":"SRC approved"}`)))
+	reqSRC := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/staff/payments/"+createdPaymentID+"/refund", bytes.NewReader([]byte(`{"reason":"SRC approved"}`)))
 	reqSRC = withAuthUser(reqSRC, srcUserID, "PARTICIPANT")
 	recSRC := httptest.NewRecorder()
 	r.ServeHTTP(recSRC, reqSRC)
@@ -353,7 +353,7 @@ func TestPaymentLifecycleIdempotencyWebhookAndLatePayment(t *testing.T) {
 		t.Fatalf("expected 403 for SRC refund, got %d (%s)", recSRC.Code, recSRC.Body.String())
 	}
 
-	reqList := httptest.NewRequest(http.MethodGet, "/v1/staff/payments?eventId="+eventID.String(), nil)
+	reqList := httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/staff/payments?eventId="+eventID.String(), nil)
 	reqList = withAuthUser(reqList, srcUserID, "PARTICIPANT")
 	recList := httptest.NewRecorder()
 	r.ServeHTTP(recList, reqList)

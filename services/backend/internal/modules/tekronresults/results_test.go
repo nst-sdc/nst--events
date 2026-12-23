@@ -16,7 +16,7 @@ func TestSaveDraftRejectsInvalidKind(t *testing.T) {
 		return next
 	})
 
-	req := httptest.NewRequest(http.MethodPut, "/staff/events/00000000-0000-0000-0000-000000000001/results/UNKNOWN", strings.NewReader(`{"entries":[]}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/staff/events/00000000-0000-4000-8000-000000000001/results/UNKNOWN", strings.NewReader(`{"entries":[]}`))
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 

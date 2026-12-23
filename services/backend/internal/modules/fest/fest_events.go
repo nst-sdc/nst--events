@@ -19,8 +19,10 @@ import (
 	"github.com/nst-sdc/nst--events/services/backend/internal/http/middleware"
 )
 
+//nolint:unused // unmounted Tekron event helper kept for follow-up cleanup
 var slugRe = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 
+//nolint:unused // unmounted Tekron event helper kept for follow-up cleanup
 type eventUpsertPayload struct {
 	FestID                   string         `json:"festId"`
 	DepartmentID             *string        `json:"departmentId"`
@@ -52,6 +54,7 @@ type eventUpsertPayload struct {
 	Version                  int32          `json:"version"`
 }
 
+//nolint:unused // unmounted Tekron event helper kept for follow-up cleanup
 func validateEventPayload(p *eventUpsertPayload) error {
 	p.Title = strings.TrimSpace(p.Title)
 	p.Slug = strings.ToLower(strings.TrimSpace(p.Slug))
@@ -129,6 +132,7 @@ func writeAuditLog(ctx context.Context, tx pgx.Tx, actorID, entityID uuid.UUID, 
 	return err
 }
 
+//nolint:unused // unmounted Tekron event helper kept for follow-up cleanup
 func (h *Handler) createStaffEvent(w http.ResponseWriter, r *http.Request) {
 	actorID, err := httputil.RequireUserID(r)
 	if err != nil {
@@ -397,6 +401,7 @@ func (h *Handler) getStaffEvent(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, payload)
 }
 
+//nolint:unused // unmounted Tekron event helper kept for follow-up cleanup
 func (h *Handler) updateStaffEvent(w http.ResponseWriter, r *http.Request) {
 	actorID, err := httputil.RequireUserID(r)
 	if err != nil {

@@ -252,7 +252,7 @@ func TestTekronM66ClubRevocation(t *testing.T) {
 		var lockErr *pgconn.PgError
 		_, err := admin.Exec(ctx, "SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE NOWAIT", id)
 		if !errors.As(err, &lockErr) || lockErr.Code != "55P03" {
-			return fmt.Errorf("expected user lock, got %v", err)
+			return fmt.Errorf("expected user lock, got %w", err)
 		}
 		return nil
 	})

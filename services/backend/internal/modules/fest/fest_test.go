@@ -51,14 +51,14 @@ func TestEventStaffEndpointsRequireAuth(t *testing.T) {
 	r := chi.NewRouter()
 	h.MountStaffRoutes(r, func(next http.Handler) http.Handler { return next })
 
-	req := httptest.NewRequest(http.MethodPost, "/staff/events/00000000-0000-0000-0000-000000000001/staff", strings.NewReader(`{"userId":"00000000-0000-0000-0000-000000000002","canCheckin":true}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/staff/events/00000000-0000-0000-0000-000000000001/staff", strings.NewReader(`{"userId":"00000000-0000-0000-0000-000000000002","canCheckin":true}`))
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("POST assign staff without user context = %d, want 401", rec.Code)
 	}
 
-	delReq := httptest.NewRequest(http.MethodDelete, "/staff/events/00000000-0000-0000-0000-000000000001/staff/00000000-0000-0000-0000-000000000002", nil)
+	delReq := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/staff/events/00000000-0000-0000-0000-000000000001/staff/00000000-0000-0000-0000-000000000002", nil)
 	delRec := httptest.NewRecorder()
 	r.ServeHTTP(delRec, delReq)
 	if delRec.Code != http.StatusUnauthorized {

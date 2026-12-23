@@ -1106,22 +1106,27 @@ func (h *Handler) revokeEventStaff(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"revoked": true, "eventId": eventID, "userId": targetUserID})
 }
 
+//nolint:unused // unmounted Tekron event helper kept for follow-up cleanup
 func (h *Handler) publishEvent(w http.ResponseWriter, r *http.Request) {
 	h.transitionEventVisibility(w, r, "PUBLISHED")
 }
 
+//nolint:unused // unmounted Tekron event helper kept for follow-up cleanup
 func (h *Handler) unpublishEvent(w http.ResponseWriter, r *http.Request) {
 	h.transitionEventVisibility(w, r, "HIDDEN")
 }
 
+//nolint:unused // unmounted Tekron event helper kept for follow-up cleanup
 func (h *Handler) endEvent(w http.ResponseWriter, r *http.Request) {
 	h.transitionEventVisibility(w, r, "ENDED")
 }
 
+//nolint:unused // unmounted Tekron event helper kept for follow-up cleanup
 func (h *Handler) cancelEvent(w http.ResponseWriter, r *http.Request) {
 	h.transitionEventVisibility(w, r, "CANCELLED")
 }
 
+//nolint:unused // unmounted Tekron event helper kept for follow-up cleanup
 func (h *Handler) transitionEventVisibility(w http.ResponseWriter, r *http.Request, target string) {
 	uid, err := httputil.RequireUserID(r)
 	if err != nil {
