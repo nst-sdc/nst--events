@@ -12365,6 +12365,46 @@ CREATE POLICY event_awards_select_policy ON public.event_awards FOR SELECT USING
   WHERE (err.id = event_awards.revision_id)))));
 
 --
+-- Name: event_audience_batches; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.event_audience_batches ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: event_audience_batches Allow DELETE on event_audience_batches; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "Allow DELETE on event_audience_batches" ON public.event_audience_batches FOR DELETE USING ((EXISTS ( SELECT 1
+   FROM public.events e
+  WHERE ((e.id = event_audience_batches.event_id) AND (((e.state = 'DRAFT'::public."EventState") AND (EXISTS ( SELECT 1
+           FROM public.event_clubs ec
+          WHERE ((ec.event_id = e.id) AND (ec.is_primary = true) AND public.has_club_role(ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'CORE_MEMBER'::text]))))) OR (EXISTS ( SELECT 1
+           FROM public.event_clubs ec
+          WHERE ((ec.event_id = e.id) AND (ec.is_primary = true) AND public.has_club_role(ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'FACULTY_MENTOR'::text])))) OR (EXISTS ( SELECT 1
+           FROM public.users u
+          WHERE ((u.id = public.current_user_id()) AND (u.global_role = ANY (ARRAY['PLATFORM_ADMIN'::public."GlobalRole", 'FACULTY_ADMIN'::public."GlobalRole"]))))))))));
+
+--
+-- Name: event_audience_batches Allow INSERT on event_audience_batches; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "Allow INSERT on event_audience_batches" ON public.event_audience_batches FOR INSERT WITH CHECK ((EXISTS ( SELECT 1
+   FROM public.events e
+  WHERE ((e.id = event_audience_batches.event_id) AND (((e.state = 'DRAFT'::public."EventState") AND (EXISTS ( SELECT 1
+           FROM public.event_clubs ec
+          WHERE ((ec.event_id = e.id) AND (ec.is_primary = true) AND public.has_club_role(ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'CORE_MEMBER'::text]))))) OR (EXISTS ( SELECT 1
+           FROM public.event_clubs ec
+          WHERE ((ec.event_id = e.id) AND (ec.is_primary = true) AND public.has_club_role(ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'FACULTY_MENTOR'::text])))) OR (EXISTS ( SELECT 1
+           FROM public.users u
+          WHERE ((u.id = public.current_user_id()) AND (u.global_role = ANY (ARRAY['PLATFORM_ADMIN'::public."GlobalRole", 'FACULTY_ADMIN'::public."GlobalRole"]))))))))));
+
+--
+-- Name: event_audience_batches Allow SELECT on event_audience_batches; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "Allow SELECT on event_audience_batches" ON public.event_audience_batches FOR SELECT USING (true);
+
+--
 -- Name: event_clubs; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
