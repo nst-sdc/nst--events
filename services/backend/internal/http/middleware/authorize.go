@@ -45,6 +45,67 @@ func (a *Authorizer) RequireRole(roles ...string) func(http.Handler) http.Handle
 	}
 }
 
+// RejectParticipant blocks external PARTICIPANT users from accessing internal campus routes.
+func (a *Authorizer) RejectParticipant() func(http.Handler) http.Handler {
+	return a.RequireRole("STUDENT", "FACULTY_MENTOR", "FACULTY_ADMIN", "PLATFORM_ADMIN")
+}
+
+// CanManageFestEvent reports whether userID is PLATFORM_ADMIN, fest SRC, or HEAD/SUBHEAD of the event's department.
+func CanManageFestEvent(ctx context.Context, tx pgx.Tx, userID, eventID uuid.UUID) (bool, error) {
+	var allowed bool
+	err := tx.QueryRow(ctx, `
+		SELECT (
+			EXISTS (SELECT 1 FROM users WHERE id = $1 AND global_role = 'PLATFORM_ADMIN' AND deleted_at IS NULL)
+			OR EXISTS (
+				SELECT 1 FROM events e
+				JOIN fest_members fm ON fm.fest_id = e.fest_id
+				WHERE e.id = $2 AND fm.user_id = $1 AND fm.active = true
+				  AND (fm.fest_role IN ('SRC', 'SRC_1YR', 'SRC_2YR') OR (fm.fest_role IN ('HEAD', 'SUBHEAD') AND fm.department_id = e.department_id))
+			)
+		)
+	`, userID, eventID).Scan(&allowed)
+	return allowed, err
+}
+
+// CanAssignEventStaff reports whether userID is PLATFORM_ADMIN, fest SRC (SRC_2YR/SRC_1YR/SRC), or HEAD/SUBHEAD of the event's department.
+func CanAssignEventStaff(ctx context.Context, tx pgx.Tx, userID, eventID uuid.UUID) (bool, error) {
+	var allowed bool
+	err := tx.QueryRow(ctx, `
+		SELECT (
+			EXISTS (SELECT 1 FROM users WHERE id = $1 AND global_role = 'PLATFORM_ADMIN' AND deleted_at IS NULL)
+			OR EXISTS (
+				SELECT 1 FROM events e
+				JOIN fest_members fm ON fm.fest_id = e.fest_id
+				WHERE e.id = $2 AND fm.user_id = $1 AND fm.active = true
+				  AND (fm.fest_role IN ('SRC', 'SRC_1YR', 'SRC_2YR') OR (fm.fest_role = 'HEAD' AND fm.department_id = e.department_id) OR (fm.fest_role = 'SUBHEAD' AND fm.can_manage_volunteers = true AND fm.department_id = e.department_id))
+			)
+		)
+	`, userID, eventID).Scan(&allowed)
+	return allowed, err
+}
+
+// IsFestSRC reports whether userID is PLATFORM_ADMIN or an active SRC (SRC_2YR/SRC_1YR/SRC) for festID (or any fest when festID == uuid.Nil).
+func IsFestSRC(ctx context.Context, tx pgx.Tx, userID, festID uuid.UUID) (bool, error) {
+	var allowed bool
+	var err error
+	if festID == uuid.Nil {
+		err = tx.QueryRow(ctx, `
+			SELECT (
+				EXISTS (SELECT 1 FROM users WHERE id = $1 AND global_role = 'PLATFORM_ADMIN' AND deleted_at IS NULL)
+				OR EXISTS (SELECT 1 FROM fest_members WHERE user_id = $1 AND fest_role IN ('SRC', 'SRC_1YR', 'SRC_2YR') AND active = true)
+			)
+		`, userID).Scan(&allowed)
+		return allowed, err
+	}
+	err = tx.QueryRow(ctx, `
+		SELECT (
+			EXISTS (SELECT 1 FROM users WHERE id = $1 AND global_role = 'PLATFORM_ADMIN' AND deleted_at IS NULL)
+			OR EXISTS (SELECT 1 FROM fest_members WHERE fest_id = $2 AND user_id = $1 AND fest_role IN ('SRC', 'SRC_1YR', 'SRC_2YR') AND active = true)
+		)
+	`, userID, festID).Scan(&allowed)
+	return allowed, err
+}
+
 // CanManageClubDetails allows PLATFORM_ADMIN, FACULTY_ADMIN globally, or CLUB_ADMIN for the club.
 func (a *Authorizer) CanManageClubDetails(getClubID IDExtractor) func(http.Handler) http.Handler {
 	return a.clubGuard(getClubID, []string{"PLATFORM_ADMIN", "FACULTY_ADMIN"}, []string{"CLUB_ADMIN"}, "Insufficient club role")

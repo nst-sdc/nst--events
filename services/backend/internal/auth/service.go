@@ -128,6 +128,9 @@ func (s *Service) IsAllowedEmail(email string) bool {
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 		return false
 	}
+	if s.cfg.OpenGoogleSignIn {
+		return true
+	}
 	if s.cfg.EnableStoreReviewerLogin && IsReviewerEmail(norm) {
 		return true
 	}
@@ -209,7 +212,7 @@ func (s *Service) LoginWithIDToken(
 
 	parts := strings.Split(normalizedEmail, "@")
 	domain := parts[1]
-	if domain == "adypu.edu.in" {
+	if domain == "adypu.edu.in" && !s.cfg.OpenGoogleSignIn {
 		status, err := s.lookupAuthorizedStudent(ctx, normalizedEmail)
 		if err != nil {
 			return TokenResponse{}, err
@@ -249,6 +252,14 @@ func (s *Service) LoginWithIDToken(
 					s.logger.Warn("academic_profile_assign_failed", slog.String("error", cErr.Error()))
 				}
 			}
+		}
+
+		// Best-effort fest_members email linking on sign-in.
+		if linkErr := q.LinkFestMembersByEmail(ctx, sqlc.LinkFestMembersByEmailParams{
+			UserID: pgtype.UUID{Bytes: upserted.ID, Valid: true},
+			Lower:  upserted.Email,
+		}); linkErr != nil && s.logger != nil {
+			s.logger.Warn("fest_member_link_failed", slog.String("error", linkErr.Error()))
 		}
 
 		// Best-effort student profile auto-provisioning.
@@ -379,7 +390,7 @@ func (s *Service) RefreshTokens(
 		}
 
 		normEmail := strings.TrimSpace(strings.ToLower(user.Email))
-		if parts := strings.Split(normEmail, "@"); len(parts) == 2 && parts[1] == "adypu.edu.in" {
+		if parts := strings.Split(normEmail, "@"); len(parts) == 2 && parts[1] == "adypu.edu.in" && !s.cfg.OpenGoogleSignIn {
 			status, stErr := lookupAuthorizedStudentTx(ctx, tx, normEmail)
 			if stErr != nil {
 				return stErr

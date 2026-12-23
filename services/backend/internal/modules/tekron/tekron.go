@@ -1,4 +1,4 @@
-// Package tekron implements the Tekron 3.0 inter-college fest hub under /v1/tekron.
+// Package tekron implements the Tekron 3.0 Unstop fest hub under /v1/tekron-hub.
 //
 // Students are identified by an email address verified through a single-use sign-in link and hold a
 // tekron_session cookie. They are never campus users, so institutional sign-in rules do not apply here.
@@ -37,7 +37,7 @@ const (
 
 var phonePattern = regexp.MustCompile(`^\+?[0-9]{7,15}$`)
 
-// Handler serves /v1/tekron endpoints.
+// Handler serves /v1/tekron-hub endpoints.
 type Handler struct {
 	pool    *database.AppPool
 	cfg     config.Config
@@ -154,7 +154,7 @@ func (h *Handler) sessionCookie(value string, maxAge int) *http.Cookie {
 	return &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    value,
-		Path:     "/v1/tekron",
+		Path:     "/v1/tekron-hub",
 		HttpOnly: true,
 		Secure:   !h.cfg.AllowInsecureCookiesLocal,
 		SameSite: http.SameSiteStrictMode,
@@ -239,7 +239,7 @@ func (h *Handler) requestLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The token travels in the URL fragment so it never reaches server or proxy logs.
-	link := h.cfg.WebAppURL + "/tekron/login#token=" + token
+	link := h.cfg.WebAppURL + "/tekron-hub/login#token=" + token
 	if sErr := h.mailer.sendSignInLink(ctx, email, link); sErr != nil {
 		httputil.HandleError(w, &httputil.DomainError{
 			Status: http.StatusServiceUnavailable,

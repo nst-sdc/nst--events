@@ -54,6 +54,11 @@ func run(logger *slog.Logger) error {
 	if err := pool.Ping(ctx); err != nil {
 		return fmt.Errorf("ping worker database: %w", err)
 	}
+	if cfg.NodeEnv == "production" {
+		if _, err := database.AssertLeastPrivilegeRole(ctx, pool, "worker"); err != nil {
+			return err
+		}
+	}
 
 	w := worker.New(cfg, pool, logger)
 	srv := &http.Server{

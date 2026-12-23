@@ -52,7 +52,11 @@ async function main(): Promise<void> {
 
   const userCount = Number(process.env.LOADTEST_USER_COUNT || 100);
   const jwtSecret = process.env.JWT_SECRET!;
-  const jwtTtlSeconds = Number(process.env.LOADTEST_JWT_TTL_SECONDS || 7200);
+  // Keep synthetic sessions within the same lifetime as the Go API.
+  const jwtTtlSeconds = Number(process.env.LOADTEST_JWT_TTL_SECONDS || 900);
+  if (!Number.isInteger(jwtTtlSeconds) || jwtTtlSeconds < 1 || jwtTtlSeconds > 900) {
+    throw new Error('LOADTEST_JWT_TTL_SECONDS must be an integer between 1 and 900.');
+  }
   const venueLat = Number(process.env.TEST_VENUE_LAT || 18.6298);
   const venueLng = Number(process.env.TEST_VENUE_LNG || 73.7997);
 
@@ -268,7 +272,12 @@ async function main(): Promise<void> {
     });
 
     const accessToken = signHs256Jwt(
-      { sub: user.id, secVer: user.securityVersion },
+      {
+        sub: user.id,
+        secVer: user.securityVersion,
+        iss: process.env.JWT_ISSUER || 'nst-events-api',
+        aud: process.env.JWT_AUDIENCE || 'nst-events-clients',
+      },
       jwtSecret,
       jwtTtlSeconds
     );

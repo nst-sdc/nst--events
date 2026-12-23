@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { NstLogoMark } from './NstLogo';
 import { DevClubCreditsModal } from './DevClubCreditsModal';
 import {
@@ -12,6 +13,16 @@ import { ExternalLink } from 'lucide-react';
 
 export function StudentFooter() {
   const [creditsOpen, setCreditsOpen] = useState(false);
+  const pathname = usePathname();
+
+  const handleHomeClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (pathname === '/student/home') {
+      e.preventDefault();
+    }
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+    }
+  };
 
   return (
     <>
@@ -28,7 +39,7 @@ export function StudentFooter() {
                   <span className="text-white">NST </span>
                   <span className="text-[#7AA2FF]">EVENTS</span>
                 </div>
-                <div className="font-mono text-[9px] font-semibold tracking-[0.14em] uppercase text-[#94A3B8] mt-1">
+                <div className="font-mono text-[9px] font-semibold tracking-[0.14em] uppercase text-[#94A3B8] mt-1 whitespace-nowrap">
                   NST STUDENT DEVELOPER CLUB
                 </div>
               </div>
@@ -44,6 +55,7 @@ export function StudentFooter() {
           <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-xs font-medium">
             <Link
               href="/student/home"
+              onClick={handleHomeClick}
               className="text-[#CBD5E1] hover:text-white transition-colors"
             >
               Home

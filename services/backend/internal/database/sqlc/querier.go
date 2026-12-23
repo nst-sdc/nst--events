@@ -12,6 +12,8 @@ import (
 )
 
 type Querier interface {
+	// The AFTER trigger invalidates the affected member's sessions before the
+	// membership statement completes. Any trigger error aborts the mutation.
 	AddClubMembership(ctx context.Context, arg AddClubMembershipParams) (AddClubMembershipRow, error)
 	ArchiveNotificationJob(ctx context.Context, arg ArchiveNotificationJobParams) error
 	CheckAttendanceEligibilityRPC(ctx context.Context, arg CheckAttendanceEligibilityRPCParams) error
@@ -26,36 +28,53 @@ type Querier interface {
 	CountDistinctAttendedEvents(ctx context.Context, userID uuid.UUID) (int64, error)
 	CountVisibleClubs(ctx context.Context) (int64, error)
 	CreateAuthEvent(ctx context.Context, arg CreateAuthEventParams) error
+	CreateCheckIn(ctx context.Context, arg CreateCheckInParams) (CreateCheckInRow, error)
 	// Phase E Slice 2: Clubs & Memberships
 	CreateClub(ctx context.Context, arg CreateClubParams) (CreateClubRow, error)
+	CreateFestDepartment(ctx context.Context, arg CreateFestDepartmentParams) (Department, error)
 	CreateFieldDefinition(ctx context.Context, arg CreateFieldDefinitionParams) (CreateFieldDefinitionRow, error)
 	CreateMobileAuthCode(ctx context.Context, arg CreateMobileAuthCodeParams) error
+	CreatePaymentOrder(ctx context.Context, arg CreatePaymentOrderParams) (CreatePaymentOrderRow, error)
 	CreateRefreshToken(ctx context.Context, arg CreateRefreshTokenParams) error
+	CreateSupportTicket(ctx context.Context, arg CreateSupportTicketParams) (CreateSupportTicketRow, error)
 	CreateTeamAuditLog(ctx context.Context, arg CreateTeamAuditLogParams) error
 	CreateUserAcademicProfileIgnoreConflict(ctx context.Context, arg CreateUserAcademicProfileIgnoreConflictParams) error
 	CurrentUserID(ctx context.Context) (string, error)
+	DeactivateFestMember(ctx context.Context, arg DeactivateFestMemberParams) error
 	DeadLetterNotificationJob(ctx context.Context, arg DeadLetterNotificationJobParams) error
 	DeletePushTokenByValue(ctx context.Context, expoToken string) error
+	EnqueueJob(ctx context.Context, arg EnqueueJobParams) error
 	FailNotificationJobPermanent(ctx context.Context, arg FailNotificationJobPermanentParams) error
 	GetActiveClubMembership(ctx context.Context, arg GetActiveClubMembershipParams) (GetActiveClubMembershipRow, error)
 	GetActiveTeamMemberIDs(ctx context.Context, teamID pgtype.UUID) ([]uuid.UUID, error)
 	GetAdminPolicyBySlug(ctx context.Context, slug string) (GetAdminPolicyBySlugRow, error)
 	GetAnyOrganizerClubMembership(ctx context.Context, arg GetAnyOrganizerClubMembershipParams) (uuid.UUID, error)
+	// Tekron 3.0 sqlc queries
+	GetAppConfigByKey(ctx context.Context, key string) (AppConfig, error)
 	GetAttendanceDisputeContext(ctx context.Context, id uuid.UUID) (GetAttendanceDisputeContextRow, error)
+	GetCertificateByID(ctx context.Context, id uuid.UUID) (GetCertificateByIDRow, error)
+	GetCheckInStats(ctx context.Context, eventID uuid.UUID) (GetCheckInStatsRow, error)
 	GetClubAnalyticsCounts(ctx context.Context, clubID uuid.UUID) (GetClubAnalyticsCountsRow, error)
 	GetClubByID(ctx context.Context, id uuid.UUID) (GetClubByIDRow, error)
 	GetEventForTeams(ctx context.Context, id uuid.UUID) (GetEventForTeamsRow, error)
+	GetEventLiveStatus(ctx context.Context, id uuid.UUID) (GetEventLiveStatusRow, error)
+	GetFestBySlug(ctx context.Context, slug string) (Fest, error)
+	GetFestEventBySlug(ctx context.Context, arg GetFestEventBySlugParams) (GetFestEventBySlugRow, error)
 	GetLastPolicyAuditActor(ctx context.Context) (GetLastPolicyAuditActorRow, error)
 	GetNotificationCursorForSSE(ctx context.Context, arg GetNotificationCursorForSSEParams) (GetNotificationCursorForSSERow, error)
 	GetNotificationPreferences(ctx context.Context, userID uuid.UUID) (GetNotificationPreferencesRow, error)
 	GetNotificationQueueDepth(ctx context.Context) ([]GetNotificationQueueDepthRow, error)
 	GetNotificationReadAt(ctx context.Context, arg GetNotificationReadAtParams) (pgtype.Timestamptz, error)
+	GetParticipantProfile(ctx context.Context, userID uuid.UUID) (GetParticipantProfileRow, error)
+	GetPaymentByID(ctx context.Context, id uuid.UUID) (GetPaymentByIDRow, error)
+	GetPaymentByOrderID(ctx context.Context, gatewayOrderID string) (GetPaymentByOrderIDRow, error)
 	GetPublicUserBasic(ctx context.Context, id uuid.UUID) (GetPublicUserBasicRow, error)
 	GetPublishedPolicyBySlug(ctx context.Context, slug string) (GetPublishedPolicyBySlugRow, error)
 	GetSessionEventID(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	GetSessionEventLifecycle(ctx context.Context, id uuid.UUID) (GetSessionEventLifecycleRow, error)
 	// Phase F Increment 3: Attendance
 	GetSessionForQR(ctx context.Context, id uuid.UUID) (GetSessionForQRRow, error)
+	GetSupportTicketByToken(ctx context.Context, accessToken string) (GetSupportTicketByTokenRow, error)
 	// Phase F Increment 2: Teams & Admin Teams
 	GetTeamByID(ctx context.Context, id uuid.UUID) (GetTeamByIDRow, error)
 	GetTeamEventID(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
@@ -76,6 +95,7 @@ type Querier interface {
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
 	IsEventOrganizerForTeams(ctx context.Context, arg IsEventOrganizerForTeamsParams) (bool, error)
 	IsNotificationDelivered(ctx context.Context, id uuid.UUID) (interface{}, error)
+	LinkFestMembersByEmail(ctx context.Context, arg LinkFestMembersByEmailParams) error
 	ListAcademicBatchesByAdmissionYear(ctx context.Context, admissionYear int32) ([]uuid.UUID, error)
 	ListAcademicBatchesByProgramAndYears(ctx context.Context, arg ListAcademicBatchesByProgramAndYearsParams) ([]uuid.UUID, error)
 	ListAcademicBatchesWithProgram(ctx context.Context) ([]ListAcademicBatchesWithProgramRow, error)
@@ -86,12 +106,22 @@ type Querier interface {
 	ListClubRecentEvents(ctx context.Context, clubID uuid.UUID) ([]ListClubRecentEventsRow, error)
 	ListEventSessionsForExport(ctx context.Context, eventID uuid.UUID) ([]ListEventSessionsForExportRow, error)
 	ListEventTeamsAsc(ctx context.Context, arg ListEventTeamsAscParams) ([]ListEventTeamsAscRow, error)
+	ListFestDepartments(ctx context.Context, festID uuid.UUID) ([]Department, error)
+	ListFestEvents(ctx context.Context, festID pgtype.UUID) ([]ListFestEventsRow, error)
+	ListFestFAQs(ctx context.Context, festID uuid.UUID) ([]FaqItem, error)
+	ListFestLeaderboardPeople(ctx context.Context, festID pgtype.UUID) ([]ListFestLeaderboardPeopleRow, error)
+	ListFestRoster(ctx context.Context, festID uuid.UUID) ([]ListFestRosterRow, error)
+	ListFestSchedule(ctx context.Context, festID uuid.UUID) ([]ScheduleItem, error)
+	ListFestSponsors(ctx context.Context, festID uuid.UUID) ([]Sponsor, error)
+	ListFestSupportTickets(ctx context.Context, festID uuid.UUID) ([]ListFestSupportTicketsRow, error)
 	ListFieldDefinitions(ctx context.Context) ([]ListFieldDefinitionsRow, error)
 	ListMissedNotificationsForSSE(ctx context.Context, arg ListMissedNotificationsForSSEParams) ([]ListMissedNotificationsForSSERow, error)
 	ListRegisteredUsersForEvent(ctx context.Context, eventID uuid.UUID) ([]uuid.UUID, error)
 	ListUpcomingRegisteredEvents(ctx context.Context, userID uuid.UUID) ([]ListUpcomingRegisteredEventsRow, error)
+	ListUserCertificates(ctx context.Context, userID uuid.UUID) ([]ListUserCertificatesRow, error)
 	ListUserClubMembershipsWithClub(ctx context.Context, userID uuid.UUID) ([]ListUserClubMembershipsWithClubRow, error)
 	ListUserClubsWithMemberCount(ctx context.Context, userID uuid.UUID) ([]ListUserClubsWithMemberCountRow, error)
+	ListUserFestRoles(ctx context.Context, userID pgtype.UUID) ([]ListUserFestRolesRow, error)
 	ListUserProfileValues(ctx context.Context, userID uuid.UUID) ([]ListUserProfileValuesRow, error)
 	ListUserPushTokens(ctx context.Context, userID uuid.UUID) ([]string, error)
 	MarkAllNotificationsRead(ctx context.Context, userID uuid.UUID) (int64, error)
@@ -99,6 +129,7 @@ type Querier interface {
 	MarkNotificationDeliveryFailed(ctx context.Context, arg MarkNotificationDeliveryFailedParams) error
 	MarkNotificationJobsProcessing(ctx context.Context, ids []string) error
 	MarkNotificationRead(ctx context.Context, arg MarkNotificationReadParams) (pgtype.Timestamptz, error)
+	MarkPaymentPaid(ctx context.Context, arg MarkPaymentPaidParams) (MarkPaymentPaidRow, error)
 	MarkReceiptJobsLocked(ctx context.Context, ids []string) error
 	NotifyPgChannel(ctx context.Context, arg NotifyPgChannelParams) error
 	// Foundational Phase B queries for connectivity, RLS context verification, and RPC smoke tests.
@@ -110,24 +141,29 @@ type Querier interface {
 	PurgeExpiredRateLimitOverrides(ctx context.Context) (int64, error)
 	RedeemMobileAuthCode(ctx context.Context, code string) (string, error)
 	RegisterEventRPC(ctx context.Context, dollar_1 uuid.UUID) (string, error)
+	RequireClubSessionGuard(ctx context.Context) error
 	// LookupRefreshTokenRPC is invoked via pgx DBTX helper (RETURNS TABLE).
 	RevokeRefreshTokenByID(ctx context.Context, arg RevokeRefreshTokenByIDParams) error
 	RevokeRefreshTokenFamilyDirect(ctx context.Context, arg RevokeRefreshTokenFamilyDirectParams) error
 	RevokeRefreshTokenFamilyRPC(ctx context.Context, dollar_1 uuid.UUID) error
-	RevokeUserRefreshTokens(ctx context.Context, userID uuid.UUID) error
 	SavePolicyDraft(ctx context.Context, arg SavePolicyDraftParams) (SavePolicyDraftRow, error)
+	SearchOrganisations(ctx context.Context, lower string) ([]SearchOrganisationsRow, error)
 	SetNotificationJobRetryPending(ctx context.Context, arg SetNotificationJobRetryPendingParams) error
 	SetNotificationJobWaitingForReceipts(ctx context.Context, arg SetNotificationJobWaitingForReceiptsParams) error
-	SoftDeleteClubMembership(ctx context.Context, id uuid.UUID) error
+	SoftDeleteClubMembership(ctx context.Context, arg SoftDeleteClubMembershipParams) (int64, error)
 	UpdateClubDetails(ctx context.Context, arg UpdateClubDetailsParams) (UpdateClubDetailsRow, error)
+	// Check that the membership still matches the row authorized by the handler.
 	UpdateClubMembershipRole(ctx context.Context, arg UpdateClubMembershipRoleParams) (UpdateClubMembershipRoleRow, error)
 	UpdateClubStatus(ctx context.Context, arg UpdateClubStatusParams) (UpdateClubStatusRow, error)
 	UpdateUserFullName(ctx context.Context, arg UpdateUserFullNameParams) (UpdateUserFullNameRow, error)
+	UpsertAppConfig(ctx context.Context, arg UpsertAppConfigParams) (AppConfig, error)
+	UpsertFestMember(ctx context.Context, arg UpsertFestMemberParams) (UpsertFestMemberRow, error)
 	UpsertNotificationPreferences(ctx context.Context, arg UpsertNotificationPreferencesParams) (UpsertNotificationPreferencesRow, error)
 	// Phase D Authentication, OAuth/OIDC, Refresh Token, Mobile Auth Code, and Telemetry queries.
 	// LookupAuthorizedStudent and LookupRefreshToken are invoked via pgx DBTX helpers
 	// because sqlc v1.31.1 does not expand RETURNS TABLE(...) columns from functions.
 	UpsertOAuthUser(ctx context.Context, arg UpsertOAuthUserParams) (UpsertOAuthUserRow, error)
+	UpsertParticipantProfile(ctx context.Context, arg UpsertParticipantProfileParams) (UpsertParticipantProfileRow, error)
 	UpsertPushToken(ctx context.Context, arg UpsertPushTokenParams) (UpsertPushTokenRow, error)
 	WorkerUserExists(ctx context.Context, id uuid.UUID) (bool, error)
 }

@@ -1,0 +1,61 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: nst-events-staging
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  namespace: nst-events-staging
+  name: staging-observer
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  namespace: nst-events-staging
+  name: staging-observer
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: [nst-api, nst-worker, nst-dashboard]
+    verbs: [get]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: [get, list, watch]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  namespace: nst-events-staging
+  name: staging-observer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: staging-observer
+subjects:
+  - kind: ServiceAccount
+    name: staging-observer
+    namespace: nst-events-staging
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  namespace: nst-events-staging
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# One-time empty coordination object. Never replace an existing or held Lease.
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata:
+  namespace: nst-events-staging
+  name: nst-migration-lock
+spec: {}

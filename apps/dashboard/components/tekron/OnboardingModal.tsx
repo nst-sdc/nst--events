@@ -1,0 +1,321 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import { API_BASE_URL } from '../../lib/api';
+import { tekronFetch } from '../../lib/tekron-fetch';
+
+interface OrgOption {
+  id: string;
+  name: string;
+}
+
+interface OnboardingModalProps {
+  open: boolean;
+  mode: 'profile' | 'terms';
+  onClose: () => void;
+  onComplete: () => void;
+}
+
+export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingModalProps) {
+  const [fullName, setFullName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [orgQuery, setOrgQuery] = useState('');
+  const [selectedOrgId, setSelectedOrgId] = useState<string | null>(null);
+  const [orgResults, setOrgResults] = useState<OrgOption[]>([]);
+  const [yearOrRole, setYearOrRole] = useState('');
+  const [acceptTerms, setAcceptTerms] = useState(false);
+  const [termsVersion, setTermsVersion] = useState(1);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    setLoading(true);
+    setError(null);
+
+    Promise.all([
+      tekronFetch('/users/me').then((r) => (r.ok ? r.json() : null)),
+      tekronFetch('/v1/me/profile').then((r) => (r.ok ? r.json() : null)),
+    ])
+      .then(([meData, profData]) => {
+        if (!active) return;
+        const user = meData?.user ?? meData;
+        const prof = profData?.profile;
+        if (profData?.currentTermsVersion) {
+          setTermsVersion(profData.currentTermsVersion);
+        }
+        setFullName(prof?.full_name || user?.fullName || user?.full_name || '');
+        setPhone(prof?.phone || '');
+        setOrgQuery(prof?.organisation_name || prof?.organisation_raw || '');
+        setSelectedOrgId(prof?.organisation_id || null);
+        setYearOrRole(prof?.year_or_role || '');
+      })
+      .catch(() => {
+        if (active) setError('Could not load existing profile details.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || mode !== 'profile') return;
+    const q = orgQuery.trim();
+    if (q.length < 2) {
+      setOrgResults([]);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`${API_BASE_URL}/v1/organisations?q=${encodeURIComponent(q)}`, {
+          headers: { 'X-Client-Platform': 'web', 'X-App-Version': '1.0.0' },
+        });
+        if (res.ok && active) {
+          const data = await res.json();
+          setOrgResults(Array.isArray(data?.organisations) ? data.organisations : []);
+        }
+      } catch {
+        // Ignore transient search errors
+      }
+    }, 200);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [open, mode, orgQuery]);
+
+  if (!open) return null;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!acceptTerms) {
+      setError('Please accept the Tekron 3.0 Terms & Code of Conduct to continue.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      if (mode === 'terms') {
+        const res = await tekronFetch('/v1/me/terms', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        if (res.status === 401) {
+          const dest =
+            typeof window !== 'undefined'
+              ? `${window.location.pathname}${window.location.search}`
+              : '/tekron/me';
+          window.location.assign(`${API_BASE_URL}/auth/google?returnTo=${encodeURIComponent(dest)}`);
+          return;
+        }
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          setError(data.detail || data.title || 'Failed to accept terms.');
+          return;
+        }
+        onComplete();
+        return;
+      }
+
+      const trimmedName = fullName.trim();
+      const trimmedOrg = orgQuery.trim();
+      if (trimmedName.length < 2 || trimmedName.length > 80) {
+        setError('Full name must be between 2 and 80 characters.');
+        return;
+      }
+      if (!trimmedOrg && !selectedOrgId) {
+        setError('Please enter or select your college / organisation.');
+        return;
+      }
+
+      const res = await tekronFetch('/v1/me/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: trimmedName,
+          phone: phone.trim(),
+          organisationId: selectedOrgId,
+          organisationName: trimmedOrg,
+          yearOrRole: yearOrRole.trim() || null,
+          acceptTerms: true,
+        }),
+      });
+      if (res.status === 401) {
+        const dest =
+          typeof window !== 'undefined'
+            ? `${window.location.pathname}${window.location.search}`
+            : '/tekron/me';
+        window.location.assign(`${API_BASE_URL}/auth/google?returnTo=${encodeURIComponent(dest)}`);
+        return;
+      }
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.detail || data.title || 'Failed to save participant profile.');
+        return;
+      }
+      onComplete();
+    } catch {
+      setError('Network error while saving profile. Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+      <div className="w-full max-w-lg rounded-2xl border border-zinc-800 bg-zinc-900 p-6 text-zinc-100 shadow-2xl">
+        <div className="flex items-start justify-between gap-4 border-b border-zinc-800 pb-4">
+          <div>
+            <h2 className="text-xl font-bold text-white">
+              {mode === 'terms' ? 'Updated Terms & Conditions' : 'Complete Participant Profile'}
+            </h2>
+            <p className="mt-1 text-xs text-zinc-400">
+              {mode === 'terms'
+                ? `Please review and accept Terms v${termsVersion} before registering.`
+                : 'Required once before registering for any Tekron 3.0 event.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-zinc-700 px-2.5 py-1 text-xs text-zinc-300 hover:bg-zinc-800"
+          >
+            Close
+          </button>
+        </div>
+
+        {loading ? (
+          <div className="py-10 text-center text-sm text-zinc-400">Loading your details…</div>
+        ) : (
+          <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+            {error && (
+              <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+                {error}
+              </div>
+            )}
+
+            {mode === 'profile' && (
+              <>
+                <div>
+                  <label className="block text-xs font-medium text-zinc-300">Full Name</label>
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={80}
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Your name (shown on certificates)"
+                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-zinc-300">Phone Number</label>
+                  <input
+                    type="tel"
+                    required
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+91 9876543210 or 10-digit mobile"
+                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                <div className="relative">
+                  <label className="block text-xs font-medium text-zinc-300">
+                    College / Organisation
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={120}
+                    value={orgQuery}
+                    onChange={(e) => {
+                      setOrgQuery(e.target.value);
+                      setSelectedOrgId(null);
+                    }}
+                    placeholder="Search or enter your college / company"
+                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+                  />
+                  {orgResults.length > 0 && !selectedOrgId && (
+                    <ul className="mt-1 max-h-40 overflow-y-auto rounded-lg border border-zinc-700 bg-zinc-950 text-sm shadow-lg">
+                      {orgResults.map((org) => (
+                        <li key={org.id}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedOrgId(org.id);
+                              setOrgQuery(org.name);
+                              setOrgResults([]);
+                            }}
+                            className="w-full px-3 py-2 text-left text-zinc-200 hover:bg-zinc-800"
+                          >
+                            {org.name}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-zinc-300">
+                    Year / Role (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={60}
+                    value={yearOrRole}
+                    onChange={(e) => setYearOrRole(e.target.value)}
+                    placeholder="e.g. B.Tech 2nd Year, Developer, Student"
+                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+              </>
+            )}
+
+            <label className="flex items-start gap-2.5 rounded-lg border border-zinc-800 bg-zinc-950/70 p-3 text-xs text-zinc-300">
+              <input
+                type="checkbox"
+                checked={acceptTerms}
+                onChange={(e) => setAcceptTerms(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-zinc-600 bg-zinc-900 text-blue-600"
+              />
+              <span>
+                I accept the Tekron 3.0 Participant Terms &amp; Code of Conduct (v{termsVersion}) and
+                consent to event check-in, leaderboard, and certificate processing.
+              </span>
+            </label>
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-zinc-700 px-4 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+              >
+                {saving ? 'Saving…' : mode === 'terms' ? 'Accept Terms' : 'Save & Continue'}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}

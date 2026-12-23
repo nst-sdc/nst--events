@@ -522,7 +522,7 @@ export default function AdminPrivacyPolicyPage() {
             type="warning"
             showIcon
             title="Immediate Public Effect"
-            description="Once published, this policy immediately becomes the authoritative terms served at https://events.nstsdc.org/privacy-policy and across all mobile app deep links. An immutable record with your administrator attribution will be appended to the institutional audit log."
+            description={`Once published, this policy immediately becomes the authoritative terms served at ${process.env.NEXT_PUBLIC_APP_URL || ''}/privacy-policy and across all mobile app deep links. An immutable record with your administrator attribution will be appended to the institutional audit log.`}
           />
 
           <div className="text-xs text-zinc-500 bg-zinc-50 p-3 rounded border border-zinc-200 space-y-1">

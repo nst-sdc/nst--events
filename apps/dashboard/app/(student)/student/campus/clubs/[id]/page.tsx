@@ -1,5 +1,6 @@
 'use client';
 
+import Image from 'next/image';
 import React from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -231,7 +232,7 @@ const clubDetailStyles = `
   }
 
   html.light .cd-micro {
-    color: #64748B;
+    color: #475467;
   }
   html.light .cd-micro-blue {
     color: #0057FF;
@@ -411,7 +412,7 @@ export default function ClubDetailPage() {
             <h1 style={{ fontFamily: 'var(--font-display)', fontSize: '48px', fontWeight: 900, textTransform: 'uppercase', marginBottom: '16px' }}>
               CLUB DOSSIER UNAVAILABLE
             </h1>
-            <p style={{ fontFamily: 'var(--font-body)', fontSize: '16px', color: '#a0a4b8', marginBottom: '32px', lineHeight: 1.6 }}>
+            <p style={{ fontFamily: 'var(--font-body)', fontSize: '16px', color: 'var(--text-secondary)', marginBottom: '32px', lineHeight: 1.6 }}>
               This collective may have migrated or is not currently open to public viewing.
             </p>
             <button 
@@ -451,7 +452,7 @@ export default function ClubDetailPage() {
         {/* Banner Frame */}
         <div className="cd-banner-container">
           {club.banner_url ? (
-            <img 
+            <Image fill unoptimized loading="eager"
               src={club.banner_url} 
               alt={`${club.name} banner`} 
               className="cd-banner-img"
@@ -476,7 +477,7 @@ export default function ClubDetailPage() {
                 OFFICIAL CHAPTER DOSSIER // NST-SDC
               </div>
               <h1 className="cd-club-title">{club.name}</h1>
-              <p style={{ fontFamily: 'var(--font-body)', fontSize: '16px', color: '#a0a4b8', marginTop: '16px', maxWidth: '720px', lineHeight: 1.6 }}>
+              <p style={{ fontFamily: 'var(--font-body)', fontSize: '16px', color: 'var(--text-secondary)', marginTop: '16px', maxWidth: '720px', lineHeight: 1.6 }}>
                 {club.description || 'No public manifesto or description provided for this campus collective.'}
               </p>
             </div>
@@ -499,7 +500,7 @@ export default function ClubDetailPage() {
               <div className="cd-micro cd-micro-blue" style={{ marginBottom: '6px' }}>
                 SECURITY CLEARANCE: CLUB ADMIN PRIVILEGES ACTIVE
               </div>
-              <p style={{ fontFamily: 'var(--font-body)', fontSize: '14px', color: '#fff', margin: 0 }}>
+              <p style={{ fontFamily: 'var(--font-body)', fontSize: '14px', color: 'var(--text-primary)', margin: 0 }}>
                 Administrative access enabled. Event authoring, session attendance management, and member dispatch controls are authorized.
               </p>
             </div>
@@ -518,7 +519,7 @@ export default function ClubDetailPage() {
                 <div>
                   {rosterMembers.map((member: ClubMember) => (
                     <div key={`${member.user_id}-${member.role}`} className="cd-member-item">
-                      <span style={{ fontFamily: 'var(--font-body)', fontSize: '14px', fontWeight: 600, color: '#fff' }}>
+                      <span style={{ fontFamily: 'var(--font-body)', fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)' }}>
                         {member.full_name}
                       </span>
                       <span 
@@ -526,7 +527,7 @@ export default function ClubDetailPage() {
                         style={{ 
                           color: ['CLUB_ADMIN', 'CORE_MEMBER', 'FACULTY_MENTOR'].includes(member.role)
                             ? 'var(--electric-blue)'
-                            : '#888'
+                            : 'var(--text-muted)'
                         }}
                       >
                         {getRoleLabel(member.role)}
@@ -535,7 +536,7 @@ export default function ClubDetailPage() {
                   ))}
                 </div>
               ) : (
-                <p style={{ fontFamily: 'var(--font-mono)', fontSize: '13px', color: '#a0a4b8' }}>
+                <p style={{ fontFamily: 'var(--font-mono)', fontSize: '13px', color: 'var(--text-secondary)' }}>
                   No public roster entries recorded.
                 </p>
               )}
@@ -556,7 +557,7 @@ export default function ClubDetailPage() {
               ) : events.length === 0 ? (
                 <div style={{ padding: '32px 0', textAlign: 'center' }}>
                   <div className="cd-micro" style={{ marginBottom: '8px' }}>ARCHIVE EMPTY</div>
-                  <p style={{ fontFamily: 'var(--font-body)', fontSize: '15px', color: '#a0a4b8' }}>
+                  <p style={{ fontFamily: 'var(--font-body)', fontSize: '15px', color: 'var(--text-secondary)' }}>
                     No sessions or workshops currently scheduled by this club.
                   </p>
                 </div>
@@ -581,7 +582,7 @@ export default function ClubDetailPage() {
                           <span>&bull;</span>
                           <span>{date.format('h:mm A')}</span>
                           <span>&bull;</span>
-                          <span style={{ color: '#fff' }}>{locationLabel}</span>
+                          <span style={{ color: 'var(--text-primary)' }}>{locationLabel}</span>
                         </div>
                       </Link>
                     );

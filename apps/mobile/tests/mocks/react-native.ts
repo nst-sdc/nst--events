@@ -179,3 +179,8 @@ export default {
   PanResponder,
   AccessibilityInfo,
 };
+
+export const AppState = {
+  currentState: 'active',
+  addEventListener: () => ({ remove: () => {} }),
+};

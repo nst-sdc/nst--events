@@ -317,7 +317,7 @@
     },
     {
       "id": "pgtap-suite",
-      "description": "Execute all existing pgTAP RLS/database tests strictly (honestly fails on the 5 known pre-existing broken fixtures)",
+      "description": "Run the pgTAP RLS and database suites on the isolated CI database",
       "targets": ["packages/database"],
       "phase": "B",
       "category": "rls-auth",
@@ -330,8 +330,7 @@
       "paths": ["packages/database/tests/pgtap/**", "packages/database/prisma/migrations/**"],
       "timeout_seconds": 300,
       "requires_docker": true,
-      "enabled": true,
-      "notes": "5 of 8 pgTAP tests fail identically on baseline e05dbeb and feature branch; kept strictly failing until repaired in a separate task."
+      "enabled": true
     },
     {
       "id": "go-phase-c-unit",
@@ -616,6 +615,23 @@
       "profile": "extended",
       "paths": ["tests/unit/deploy-migration.test.sh", "scripts/deploy-migration.sh"],
       "timeout_seconds": 180,
+      "requires_docker": false,
+      "enabled": true
+    },
+    {
+      "id": "e2e-tekron",
+      "description": "Exercise Tekron discovery and the camera policy with isolated local fixtures",
+      "targets": ["tests/e2e", "apps/dashboard"],
+      "phase": "D",
+      "category": "e2e",
+      "toolchain": ["node", "pnpm"],
+      "env": {},
+      "services": [],
+      "command": "pnpm exec playwright test --config tests/e2e/tekron.config.ts",
+      "mandatory_pr": false,
+      "profile": "extended",
+      "paths": ["tests/e2e/tekron.spec.ts", "tests/e2e/tekron.config.ts", "tests/e2e/tekron-fixture.mjs", "apps/dashboard/**"],
+      "timeout_seconds": 600,
       "requires_docker": false,
       "enabled": true
     },

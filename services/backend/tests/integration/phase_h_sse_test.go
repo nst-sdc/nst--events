@@ -68,6 +68,39 @@ func waitForSSELine(t *testing.T, lines <-chan string, substr string, timeout ti
 	}
 }
 
+// Read past any heartbeats up to a known subsequent delivery. A timestamp
+// can contain "999", so match the exact field in our compact JSON fixture.
+func checkSSEUntilMarker(ctx context.Context, t *testing.T, lines <-chan string, privateTag, marker string) {
+	t.Helper()
+	for {
+		select {
+		case line, ok := <-lines:
+			if !ok {
+				t.Fatal("stream closed before marker")
+			}
+			if strings.Contains(line, `"tag":"`+privateTag+`"`) || strings.Contains(line, `"count":999`) {
+				t.Fatal("private notification or rolled-back event delivered to wrong stream")
+			}
+			if strings.Contains(line, marker) {
+				return
+			}
+		case <-ctx.Done():
+			t.Fatal("timed out before SSE marker")
+		}
+	}
+}
+
+func TestSSEHeartbeatBeforeMarker(t *testing.T) {
+	lines := make(chan string, 2)
+	lines <- `data: {"payload":{"timestamp":"2026-12-20T11:57:08.899915Z"},"type":"heartbeat"}`
+	lines <- `data: {"tag":"after"}`
+	close(lines)
+	checkSSEUntilMarker(t.Context(), t, lines, "private", `"tag":"after"`)
+	if len(lines) != 0 {
+		t.Fatal("did not reach marker")
+	}
+}
+
 func openSSEClient(t *testing.T, ctx context.Context, rawURL, bearerToken string, headers map[string]string) (*http.Response, <-chan string, <-chan struct{}) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
@@ -93,7 +126,11 @@ func openSSEClient(t *testing.T, ctx context.Context, rawURL, bearerToken string
 		defer close(lines)
 		scanner := bufio.NewScanner(resp.Body)
 		for scanner.Scan() {
-			lines <- scanner.Text()
+			select {
+			case lines <- scanner.Text():
+			case <-ctx.Done():
+				return
+			}
 		}
 	}()
 	return resp, lines, closed
@@ -312,10 +349,14 @@ func TestPhaseHSSEMultiReplicaDirectConnAuthAndRecovery(t *testing.T) {
 	}
 	rbPayload := `{"type":"registration_count","payload":{"count":999}}`
 	if _, err := tx.Exec(ctx, `SELECT pg_notify($1, $2)`, evCh, rbPayload); err != nil {
-		_ = tx.Rollback(ctx)
+		if rbErr := tx.Rollback(ctx); rbErr != nil {
+			t.Error(rbErr)
+		}
 		t.Fatalf("pg_notify in tx: %v", err)
 	}
-	_ = tx.Rollback(ctx)
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatalf("rollback notify: %v", err)
+	}
 
 	// A real producer should emit one private event and one worker-ready job on commit.
 	if err := database.WithUserContextTx(ctx, appPool, userB, func(tx pgx.Tx, _ *sqlc.Queries) error {
@@ -344,26 +385,18 @@ func TestPhaseHSSEMultiReplicaDirectConnAuthAndRecovery(t *testing.T) {
 	}
 	waitForSSELine(t, notifLinesA, runTag, 3*time.Second)
 
-	select {
-	case unexpected := <-notifLinesB:
-		if strings.Contains(unexpected, runTag) || strings.Contains(unexpected, "999") {
-			t.Fatalf("unexpected private/rolled-back leak to User B: %s", unexpected)
-		}
-	case <-time.After(150 * time.Millisecond):
+	// Both listeners must observe subsequent committed notifications. This
+	// exercises the full interval even if a queued heartbeat arrives first.
+	if _, err := adminPool.Exec(ctx, "SELECT pg_notify($1, $2), pg_notify($3, $4)",
+		realtime.BuildUserNotificationChannel(userB), `{"type":"NOTIFICATION_READ","tag":"after"}`,
+		evCh, `{"type":"registration_count","payload":{"count":16}}`); err != nil {
+		t.Fatalf("publish SSE markers: %v", err)
 	}
-
-	// Verify rolled-back 999 never reached evLinesA either.
-	drainDone := false
-	for !drainDone {
-		select {
-		case line := <-evLinesA:
-			if strings.Contains(line, `"count":999`) {
-				t.Fatalf("rolled-back pg_notify was delivered: %s", line)
-			}
-		default:
-			drainDone = true
-		}
-	}
+	markerCtx, cancelMarkers := context.WithTimeout(sCtx, 3*time.Second)
+	defer cancelMarkers()
+	checkSSEUntilMarker(markerCtx, t, notifLinesB, runTag, `"tag":"after"`)
+	checkSSEUntilMarker(markerCtx, t, evLinesA, runTag, `"count":16`)
+	checkSSEUntilMarker(markerCtx, t, evLinesB, runTag, `"count":16`)
 
 	// 3. DirectConn disconnect -> stream closes cleanly, PGListener reconnects and restores LISTEN.
 	_ = evRespB.Body.Close()

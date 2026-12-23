@@ -1,3 +1,4 @@
+import Image from 'next/image';
 import React from 'react';
 import { Metadata } from 'next';
 import { notFound, permanentRedirect } from 'next/navigation';
@@ -249,7 +250,7 @@ export default async function PublicEventPage({ params }: PageProps) {
         {/* Banner Section */}
         {event.banner_url && (
           <div className="w-full h-64 sm:h-96 rounded-3xl overflow-hidden border border-slate-200 dark:border-white/10 mb-8 relative shadow-lg">
-            <img
+            <Image fill unoptimized loading="eager"
               src={event.banner_url}
               alt={event.title}
               className="w-full h-full object-cover"

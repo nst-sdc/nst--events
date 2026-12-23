@@ -42,7 +42,7 @@ func WithUserContextReadOnlyTx(ctx context.Context, pool *AppPool, userID uuid.U
 	}, fn)
 }
 
-func withUserContextTxOptions(ctx context.Context, pool *AppPool, userID uuid.UUID, opts pgx.TxOptions, fn func(tx pgx.Tx, q *sqlc.Queries) error) error {
+func withUserContextTxOptions(ctx context.Context, pool *AppPool, userID uuid.UUID, opts pgx.TxOptions, fn func(tx pgx.Tx, q *sqlc.Queries) error) (result error) {
 	if pool == nil || pool.pool == nil {
 		return errors.New("database: AppPool is not initialized")
 	}
@@ -63,8 +63,9 @@ func withUserContextTxOptions(ctx context.Context, pool *AppPool, userID uuid.UU
 		if !committed {
 			rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
 			defer cancel()
-			// Rollback is best-effort during error/panic unwind; connection is returned/closed by pgxpool.
-			_ = tx.Rollback(rbCtx)
+			if err := tx.Rollback(rbCtx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+				result = errors.Join(result, fmt.Errorf("database: rollback: %w", err))
+			}
 		}
 	}()
 
@@ -84,9 +85,9 @@ func withUserContextTxOptions(ctx context.Context, pool *AppPool, userID uuid.UU
 	return nil
 }
 
-// WithSystemTx runs fn inside an explicit system-level transaction without setting app.user_id.
+// WithSystemTx runs fn inside an explicit system-level transaction with an empty transaction-local identity.
 // Reserved strictly for non-user-scoped infrastructure or SECURITY DEFINER pre-auth flows.
-func WithSystemTx(ctx context.Context, pool *AppPool, fn func(tx pgx.Tx, q *sqlc.Queries) error) error {
+func WithSystemTx(ctx context.Context, pool *AppPool, fn func(tx pgx.Tx, q *sqlc.Queries) error) (result error) {
 	if pool == nil || pool.pool == nil {
 		return errors.New("database: AppPool is not initialized")
 	}
@@ -104,10 +105,15 @@ func WithSystemTx(ctx context.Context, pool *AppPool, fn func(tx pgx.Tx, q *sqlc
 		if !committed {
 			rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
 			defer cancel()
-			_ = tx.Rollback(rbCtx)
+			if err := tx.Rollback(rbCtx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+				result = errors.Join(result, fmt.Errorf("database: rollback: %w", err))
+			}
 		}
 	}()
 
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.user_id', '', true)"); err != nil {
+		return fmt.Errorf("database: clear system identity: %w", err)
+	}
 	q := sqlc.New(tx)
 	if err := fn(tx, q); err != nil {
 		return err
@@ -118,4 +124,11 @@ func WithSystemTx(ctx context.Context, pool *AppPool, fn func(tx pgx.Tx, q *sqlc
 	}
 	committed = true
 	return nil
+}
+
+// RequireClubSessionGuard prevents startup against an incomplete club rollout.
+func (p *AppPool) RequireClubSessionGuard(ctx context.Context) error {
+	return WithSystemTx(ctx, p, func(_ pgx.Tx, q *sqlc.Queries) error {
+		return q.RequireClubSessionGuard(ctx)
+	})
 }

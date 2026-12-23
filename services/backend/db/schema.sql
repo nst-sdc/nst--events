@@ -74,6 +74,24 @@ CREATE TYPE public."AwardType" AS ENUM (
 );
 
 --
+-- Name: CertificateKind; Type: TYPE; Schema: public; Owner: -
+--
+
+CREATE TYPE public."CertificateKind" AS ENUM (
+    'PARTICIPATION',
+    'WINNER'
+);
+
+--
+-- Name: CheckInMethod; Type: TYPE; Schema: public; Owner: -
+--
+
+CREATE TYPE public."CheckInMethod" AS ENUM (
+    'QR',
+    'MANUAL'
+);
+
+--
 -- Name: ClubRole; Type: TYPE; Schema: public; Owner: -
 --
 
@@ -182,6 +200,48 @@ CREATE TYPE public."EventVisibility" AS ENUM (
 );
 
 --
+-- Name: FestResultKind; Type: TYPE; Schema: public; Owner: -
+--
+
+CREATE TYPE public."FestResultKind" AS ENUM (
+    'SHORTLIST',
+    'FINAL'
+);
+
+--
+-- Name: FestResultStatus; Type: TYPE; Schema: public; Owner: -
+--
+
+CREATE TYPE public."FestResultStatus" AS ENUM (
+    'DRAFT',
+    'PUBLISHED',
+    'WITHDRAWN'
+);
+
+--
+-- Name: FestRole; Type: TYPE; Schema: public; Owner: -
+--
+
+CREATE TYPE public."FestRole" AS ENUM (
+    'SRC',
+    'HEAD',
+    'SUBHEAD',
+    'VOLUNTEER',
+    'SRC_2YR',
+    'SRC_1YR'
+);
+
+--
+-- Name: FestStatus; Type: TYPE; Schema: public; Owner: -
+--
+
+CREATE TYPE public."FestStatus" AS ENUM (
+    'DRAFT',
+    'PUBLISHED',
+    'ARCHIVED'
+);
+
+--
 -- Name: FieldType; Type: TYPE; Schema: public; Owner: -
 --
 
@@ -215,7 +275,8 @@ CREATE TYPE public."GlobalRole" AS ENUM (
     'STUDENT',
     'FACULTY_ADMIN',
     'PLATFORM_ADMIN',
-    'FACULTY_MENTOR'
+    'FACULTY_MENTOR',
+    'PARTICIPANT'
 );
 
 --
@@ -226,6 +287,17 @@ CREATE TYPE public."HandoverStatus" AS ENUM (
     'PENDING',
     'APPROVED',
     'REJECTED'
+);
+
+--
+-- Name: JobStatus; Type: TYPE; Schema: public; Owner: -
+--
+
+CREATE TYPE public."JobStatus" AS ENUM (
+    'PENDING',
+    'RUNNING',
+    'DONE',
+    'FAILED'
 );
 
 --
@@ -265,6 +337,30 @@ CREATE TYPE public."ParticipationRole" AS ENUM (
     'ORGANIZER',
     'SPEAKER',
     'MENTOR'
+);
+
+--
+-- Name: PaymentStatus; Type: TYPE; Schema: public; Owner: -
+--
+
+CREATE TYPE public."PaymentStatus" AS ENUM (
+    'CREATED',
+    'PAID',
+    'FAILED',
+    'MISMATCH',
+    'DISPUTED',
+    'REFUND_PENDING',
+    'REFUNDED'
+);
+
+--
+-- Name: PointsSource; Type: TYPE; Schema: public; Owner: -
+--
+
+CREATE TYPE public."PointsSource" AS ENUM (
+    'PARTICIPATION',
+    'RESULT',
+    'ADJUSTMENT'
 );
 
 --
@@ -345,7 +441,9 @@ CREATE TYPE public."RegistrationMode" AS ENUM (
 CREATE TYPE public."RegistrationStatus" AS ENUM (
     'REGISTERED',
     'WAITLISTED',
-    'CANCELLED'
+    'CANCELLED',
+    'PENDING_PAYMENT',
+    'EXPIRED'
 );
 
 --
@@ -437,6 +535,17 @@ CREATE TYPE public."ResultRevisionStatus" AS ENUM (
 );
 
 --
+-- Name: SupportTicketStatus; Type: TYPE; Schema: public; Owner: -
+--
+
+CREATE TYPE public."SupportTicketStatus" AS ENUM (
+    'OPEN',
+    'IN_PROGRESS',
+    'WAITING_USER',
+    'RESOLVED'
+);
+
+--
 -- Name: TeamStatus; Type: TYPE; Schema: public; Owner: -
 --
 
@@ -448,6 +557,27 @@ CREATE TYPE public."TeamStatus" AS ENUM (
 );
 
 --
+-- Name: TekronEventVisibility; Type: TYPE; Schema: public; Owner: -
+--
+
+CREATE TYPE public."TekronEventVisibility" AS ENUM (
+    'HIDDEN',
+    'PUBLISHED',
+    'ENDED',
+    'CANCELLED'
+);
+
+--
+-- Name: TekronRegState; Type: TYPE; Schema: public; Owner: -
+--
+
+CREATE TYPE public."TekronRegState" AS ENUM (
+    'OPEN',
+    'CLOSED',
+    'SCHEDULED'
+);
+
+--
 -- Name: TieRankingType; Type: TYPE; Schema: public; Owner: -
 --
 
@@ -455,6 +585,66 @@ CREATE TYPE public."TieRankingType" AS ENUM (
     'COMPETITION',
     'DENSE'
 );
+
+--
+-- Name: apply_club_membership_sessions(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.apply_club_membership_sessions() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE
+  club_name text;
+  notice_id uuid;
+  idem text;
+BEGIN
+  IF public.current_user_id() IS NULL OR row_security_active('public.refresh_tokens'::regclass) THEN
+    RAISE EXCEPTION 'Club session invalidation requires actor and full token visibility'
+      USING ERRCODE = '42501';
+  END IF;
+
+  UPDATE public.users SET security_version = security_version + 1
+  WHERE id = NEW.user_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Club member version update failed';
+  END IF;
+
+  UPDATE public.refresh_tokens SET revoked_at = clock_timestamp()
+  WHERE user_id = NEW.user_id AND revoked_at IS NULL;
+  IF EXISTS (SELECT FROM public.refresh_tokens WHERE user_id = NEW.user_id AND revoked_at IS NULL) THEN
+    RAISE EXCEPTION 'Club session invalidation incomplete';
+  END IF;
+
+  -- Role-change notifications used to switch to the recipient's RLS identity.
+  -- Preserve their payload, preference gate and existing idempotency keys.
+  IF TG_OP = 'UPDATE' AND NEW.deleted_at IS NULL AND OLD.deleted_at IS NULL THEN
+    SELECT name INTO STRICT club_name FROM public.clubs WHERE id = NEW.club_id;
+    idem := encode(sha256(convert_to('ROLE_CHANGED' || NEW.user_id::text ||
+                  NEW.club_id::text || NEW.role::text, 'UTF8')), 'hex');
+    INSERT INTO public.notifications (id, user_id, title, body, type, metadata, idempotency_key)
+    VALUES (gen_random_uuid(), NEW.user_id, 'Your role has been updated',
+            'You are now a ' || NEW.role::text || ' in ' || club_name || '.', 'ROLE_CHANGED',
+            jsonb_build_object(
+              'schema_version', 1,
+              'routing', jsonb_build_object('target', '/clubs/' || NEW.club_id::text,
+                'fallback', '/clubs', 'params', jsonb_build_object('club_id', NEW.club_id)),
+              'entity_ids', jsonb_build_object('club_id', NEW.club_id),
+              'action_payload', jsonb_build_object('role', NEW.role)), idem)
+    ON CONFLICT (idempotency_key) DO NOTHING RETURNING id INTO notice_id;
+
+    IF notice_id IS NOT NULL AND NOT EXISTS (
+        SELECT FROM public.notification_preferences WHERE user_id = NEW.user_id AND NOT push_enabled
+    ) THEN
+      INSERT INTO public.notification_jobs (id, payload, idempotency_key)
+      VALUES (gen_random_uuid(), jsonb_build_object('notification_id', notice_id, 'user_id', NEW.user_id),
+              'job:' || idem)
+      ON CONFLICT (idempotency_key) DO NOTHING;
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
 
 --
 -- Name: events; Type: TABLE; Schema: public; Owner: -
@@ -487,7 +677,24 @@ CREATE TABLE public.events (
     registration_end_time timestamp(6) with time zone,
     max_participants integer,
     slug text,
-    registration_mode public."RegistrationMode" DEFAULT 'REQUIRED'::public."RegistrationMode" NOT NULL
+    registration_mode public."RegistrationMode" DEFAULT 'REQUIRED'::public."RegistrationMode" NOT NULL,
+    fest_id uuid,
+    department_id uuid,
+    fest_visibility public."TekronEventVisibility",
+    is_paid boolean DEFAULT false NOT NULL,
+    price_paise bigint DEFAULT 0 NOT NULL,
+    currency text DEFAULT 'INR'::text NOT NULL,
+    refund_cutoff_at timestamp(6) with time zone,
+    waitlist_enabled boolean DEFAULT true NOT NULL,
+    registration_state public."TekronRegState" DEFAULT 'OPEN'::public."TekronRegState" NOT NULL,
+    team_min integer,
+    team_max integer,
+    has_results boolean DEFAULT false NOT NULL,
+    cert_enabled boolean DEFAULT false NOT NULL,
+    points_config jsonb DEFAULT '{}'::jsonb NOT NULL,
+    award_participation_points boolean DEFAULT false NOT NULL,
+    content jsonb DEFAULT '{}'::jsonb NOT NULL,
+    version integer DEFAULT 1 NOT NULL
 );
 
 ALTER TABLE ONLY public.events FORCE ROW LEVEL SECURITY;
@@ -507,7 +714,7 @@ DECLARE
   v_is_mentor BOOLEAN;
 BEGIN
   SELECT * INTO v_event FROM events WHERE id = p_event_id FOR UPDATE;
-  
+
   IF NOT FOUND OR v_event.deleted_at IS NOT NULL THEN
     RAISE EXCEPTION 'Event not found' USING ERRCODE = 'U0032';
   END IF;
@@ -694,6 +901,28 @@ END;
 $$;
 
 --
+-- Name: bind_tekron_job(uuid, integer, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.bind_tekron_job(job_id uuid, attempt integer, token uuid) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE
+  started timestamptz;
+BEGIN
+  SELECT j.locked_at INTO started FROM public.jobs j
+  WHERE j.id=job_id AND j.attempts=attempt AND j.status='RUNNING'
+    AND j.lease_token=token FOR UPDATE;
+  IF started IS NULL OR started <= clock_timestamp()-interval '5 minutes' THEN
+    RAISE EXCEPTION 'Invalid or expired worker lease' USING ERRCODE='42501';
+  END IF;
+  PERFORM set_config('app.worker_claim', job_id::text || '/' || attempt::text, true);
+  PERFORM set_config('app.worker_token', token::text, true);
+END
+$$;
+
+--
 -- Name: bulk_manual_mark_attendance(uuid, uuid[], text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -731,6 +960,105 @@ END;
 $$;
 
 --
+-- Name: can_checkin(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.can_checkin(p_event_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'public'
+    AS $$
+  SELECT public.is_src((SELECT fest_id FROM events WHERE id = p_event_id))
+    OR EXISTS (
+      SELECT 1 FROM event_staff es
+      WHERE es.event_id = p_event_id
+        AND es.user_id = NULLIF(current_setting('app.user_id', true), '')::uuid
+        AND es.can_checkin = true
+        AND es.active = true
+    );
+$$;
+
+--
+-- Name: can_manage_staff_incident(uuid, uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.can_manage_staff_incident(p_fest_id uuid, p_dept_id uuid, p_event_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+  SELECT (
+    public.is_src(p_fest_id)
+    OR EXISTS (
+      SELECT 1 FROM public.fest_members fm
+      WHERE fm.fest_id = p_fest_id
+        AND fm.user_id = NULLIF(current_setting('app.user_id', true), '')::uuid
+        AND fm.active = true
+        AND (
+          (fm.fest_role = 'HEAD' AND fm.department_id = p_dept_id)
+          OR (fm.fest_role = 'SUBHEAD' AND fm.department_id = p_dept_id)
+        )
+    )
+    OR (
+      p_event_id IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM public.fest_members fm
+        JOIN public.event_staff es ON es.user_id = fm.user_id AND es.event_id = p_event_id AND es.active = true
+        WHERE fm.fest_id = p_fest_id
+          AND fm.user_id = NULLIF(current_setting('app.user_id', true), '')::uuid
+          AND fm.active = true
+          AND fm.fest_role = 'SUBHEAD'
+      )
+    )
+  );
+$$;
+
+--
+-- Name: can_manage_staff_shift(uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.can_manage_staff_shift(p_fest_id uuid, p_dept_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+  SELECT (
+    public.is_src(p_fest_id)
+    OR EXISTS (
+      SELECT 1 FROM public.fest_members fm
+      WHERE fm.fest_id = p_fest_id
+        AND fm.user_id = NULLIF(current_setting('app.user_id', true), '')::uuid
+        AND fm.active = true
+        AND (
+          (fm.fest_role = 'HEAD' AND fm.department_id = p_dept_id)
+          OR (fm.fest_role = 'SUBHEAD' AND fm.can_manage_volunteers = true AND fm.department_id = p_dept_id)
+        )
+    )
+  );
+$$;
+
+--
+-- Name: can_report_staff_incident(uuid, uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.can_report_staff_incident(p_fest_id uuid, p_dept_id uuid, p_event_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+  SELECT (
+    public.can_manage_staff_incident(p_fest_id, p_dept_id, p_event_id)
+    OR (
+      p_event_id IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM public.fest_members fm
+        JOIN public.event_staff es ON es.user_id = fm.user_id AND es.event_id = p_event_id AND es.active = true
+        WHERE fm.fest_id = p_fest_id
+          AND fm.user_id = NULLIF(current_setting('app.user_id', true), '')::uuid
+          AND fm.active = true
+          AND fm.fest_role = 'VOLUNTEER'
+      )
+    )
+  );
+$$;
+
+--
 -- Name: can_see_user_as_organizer(uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -759,6 +1087,61 @@ BEGIN
     )
   );
 END;
+$$;
+
+--
+-- Name: can_view_staff_incident(uuid, uuid, uuid, uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.can_view_staff_incident(p_fest_id uuid, p_dept_id uuid, p_event_id uuid, p_reported_by uuid, p_assigned_to uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+  SELECT (
+    p_reported_by = NULLIF(current_setting('app.user_id', true), '')::uuid
+    OR p_assigned_to = NULLIF(current_setting('app.user_id', true), '')::uuid
+    OR public.can_manage_staff_incident(p_fest_id, p_dept_id, p_event_id)
+  );
+$$;
+
+--
+-- Name: can_view_staff_shift(uuid, uuid, uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.can_view_staff_shift(p_fest_id uuid, p_dept_id uuid, p_assigned_to uuid, p_created_by uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+  SELECT (
+    p_assigned_to = NULLIF(current_setting('app.user_id', true), '')::uuid
+    OR p_created_by = NULLIF(current_setting('app.user_id', true), '')::uuid
+    OR public.can_manage_staff_shift(p_fest_id, p_dept_id)
+  );
+$$;
+
+--
+-- Name: can_view_staff_task(uuid, uuid, uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.can_view_staff_task(p_fest_id uuid, p_dept_id uuid, p_assigned_to uuid, p_created_by uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+  SELECT (
+    p_assigned_to = NULLIF(current_setting('app.user_id', true), '')::uuid
+    OR p_created_by = NULLIF(current_setting('app.user_id', true), '')::uuid
+    OR public.is_src(p_fest_id)
+    OR EXISTS (
+      SELECT 1 FROM public.fest_members fm
+      WHERE fm.fest_id = p_fest_id
+        AND fm.user_id = NULLIF(current_setting('app.user_id', true), '')::uuid
+        AND fm.active = true
+        AND (
+          (fm.fest_role = 'HEAD' AND fm.department_id = p_dept_id)
+          OR (fm.fest_role = 'SUBHEAD' AND fm.can_manage_volunteers = true AND fm.department_id = p_dept_id)
+        )
+    )
+  );
 $$;
 
 --
@@ -940,13 +1323,13 @@ BEGIN
 
   PERFORM 1 FROM events WHERE id = p_event_id FOR UPDATE;
 
-  SELECT * INTO v_reg FROM event_registrations 
+  SELECT * INTO v_reg FROM event_registrations
   WHERE event_id = p_event_id AND user_id = p_user_id AND deleted_at IS NULL;
 
   IF NOT FOUND THEN RAISE EXCEPTION 'Registration not found' USING ERRCODE = 'U0038'; END IF;
 
-  UPDATE event_registrations 
-  SET deleted_at = now(), registration_status = 'CANCELLED' 
+  UPDATE event_registrations
+  SET deleted_at = now(), registration_status = 'CANCELLED'
   WHERE id = v_reg.id;
 
   IF v_reg.registration_status = 'REGISTERED' THEN
@@ -975,8 +1358,8 @@ DECLARE
   v_promoted UUID[] := ARRAY[]::UUID[];
 BEGIN
   SELECT * INTO v_event FROM events WHERE id = p_event_id FOR UPDATE;
-  IF v_event.is_locked = true OR now() >= v_event.end_time + interval '24 hours' THEN 
-    RAISE EXCEPTION 'Event is locked' USING ERRCODE = 'U0030'; 
+  IF v_event.is_locked = true OR now() >= v_event.end_time + interval '24 hours' THEN
+    RAISE EXCEPTION 'Event is locked' USING ERRCODE = 'U0030';
   END IF;
 
   SELECT * INTO v_team FROM teams WHERE id = p_team_id AND event_id = p_event_id AND deleted_at IS NULL FOR UPDATE;
@@ -1025,10 +1408,10 @@ BEGIN
   IF EXISTS (
     SELECT 1 FROM event_clubs ec
     JOIN club_memberships cm ON cm.club_id = ec.club_id
-    WHERE ec.event_id = p_event_id 
-      AND ec.is_primary = true 
-      AND cm.user_id = p_user_id 
-      AND cm.role = 'CLUB_ADMIN' 
+    WHERE ec.event_id = p_event_id
+      AND ec.is_primary = true
+      AND cm.user_id = p_user_id
+      AND cm.role = 'CLUB_ADMIN'
       AND cm.deleted_at IS NULL
   ) THEN
     RAISE EXCEPTION 'Primary Club Admin cannot participate in their own event' USING ERRCODE = 'U0004';
@@ -1108,10 +1491,10 @@ BEGIN
   -- 1. Guard REQUIRED -> NOT_REQUIRED transition when active registrations or teams exist
   IF NEW.registration_mode = 'NOT_REQUIRED' AND (OLD.registration_mode = 'REQUIRED' OR OLD.registration_mode IS NULL) THEN
     IF EXISTS (
-      SELECT 1 FROM event_registrations 
+      SELECT 1 FROM event_registrations
       WHERE event_id = NEW.id AND deleted_at IS NULL
     ) OR EXISTS (
-      SELECT 1 FROM teams 
+      SELECT 1 FROM teams
       WHERE event_id = NEW.id AND deleted_at IS NULL
     ) THEN
       RAISE EXCEPTION 'Cannot change registration mode to NOT_REQUIRED when registrations or teams exist'
@@ -1121,9 +1504,9 @@ BEGIN
 
   -- 2. Guard PUBLISHED events entering or remaining in REQUIRED mode: must have a valid registration window
   IF NEW.state = 'PUBLISHED' AND NEW.registration_mode = 'REQUIRED' THEN
-    IF NEW.registration_start_time IS NULL 
-       OR NEW.registration_end_time IS NULL 
-       OR NEW.registration_start_time >= NEW.registration_end_time 
+    IF NEW.registration_start_time IS NULL
+       OR NEW.registration_end_time IS NULL
+       OR NEW.registration_start_time >= NEW.registration_end_time
        OR NEW.registration_end_time > NEW.end_time THEN
       RAISE EXCEPTION 'Published events in REQUIRED registration mode must have a valid registration window'
         USING ERRCODE = 'U0056';
@@ -1145,10 +1528,10 @@ CREATE FUNCTION public.check_event_registration_mode_transition() RETURNS trigge
 BEGIN
   IF NEW.registration_mode = 'NOT_REQUIRED' AND OLD.registration_mode = 'REQUIRED' THEN
     IF EXISTS (
-      SELECT 1 FROM event_registrations 
+      SELECT 1 FROM event_registrations
       WHERE event_id = NEW.id AND deleted_at IS NULL
     ) OR EXISTS (
-      SELECT 1 FROM teams 
+      SELECT 1 FROM teams
       WHERE event_id = NEW.id AND deleted_at IS NULL
     ) THEN
       RAISE EXCEPTION 'Cannot change registration mode to NOT_REQUIRED when registrations or teams exist'
@@ -1157,6 +1540,35 @@ BEGIN
   END IF;
   RETURN NEW;
 END;
+$$;
+
+--
+-- Name: claim_tekron_jobs(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.claim_tekron_jobs() RETURNS TABLE(id uuid, kind text, payload jsonb, attempts integer, lease_token uuid)
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+  UPDATE public.jobs j SET status='FAILED', locked_at=NULL, lease_token=NULL,
+    last_error=coalesce(j.last_error,'worker lease expired on final attempt'), updated_at=now()
+  WHERE j.status='RUNNING' AND j.attempts>=5
+    AND coalesce(j.locked_at,j.updated_at) <= now()-interval '5 minutes';
+
+  RETURN QUERY
+  WITH due AS (
+    SELECT q.id FROM public.jobs q
+    WHERE q.attempts<5 AND (
+      (q.status='PENDING' AND q.run_at<=now()) OR
+      (q.status='RUNNING' AND coalesce(q.locked_at,q.updated_at)<=now()-interval '5 minutes'))
+    ORDER BY q.run_at, q.id LIMIT 20 FOR UPDATE SKIP LOCKED
+  )
+  UPDATE public.jobs j SET status='RUNNING', attempts=j.attempts+1,
+    lease_token=gen_random_uuid(), locked_at=clock_timestamp(), updated_at=now()
+  FROM due WHERE j.id=due.id
+  RETURNING j.id,j.kind,j.payload,j.attempts,j.lease_token;
+END
 $$;
 
 --
@@ -1235,10 +1647,10 @@ BEGIN
   IF EXISTS (
     SELECT 1 FROM event_clubs ec
     JOIN club_memberships cm ON cm.club_id = ec.club_id
-    WHERE ec.event_id = p_event_id 
-      AND ec.is_primary = true 
-      AND cm.user_id = v_caller_id 
-      AND cm.role = 'CLUB_ADMIN' 
+    WHERE ec.event_id = p_event_id
+      AND ec.is_primary = true
+      AND cm.user_id = v_caller_id
+      AND cm.role = 'CLUB_ADMIN'
       AND cm.deleted_at IS NULL
   ) THEN
     RAISE EXCEPTION 'Primary Club Admin cannot participate in their own event' USING ERRCODE = 'U0004';
@@ -1251,8 +1663,8 @@ BEGIN
   END IF;
 
   IF v_event.registration_type != 'TEAM' THEN RAISE EXCEPTION 'Event does not support teams' USING ERRCODE = 'U0035'; END IF;
-  IF v_event.is_locked = true OR now() >= v_event.end_time + interval '24 hours' THEN 
-    RAISE EXCEPTION 'Event is locked' USING ERRCODE = 'U0030'; 
+  IF v_event.is_locked = true OR now() >= v_event.end_time + interval '24 hours' THEN
+    RAISE EXCEPTION 'Event is locked' USING ERRCODE = 'U0030';
   END IF;
 
   -- ENFORCE: Registration window must be configured and open (now >= registration_start_time AND now < registration_end_time)
@@ -1279,7 +1691,7 @@ BEGIN
 
   -- User cannot already be in an active team for this event
   IF EXISTS (
-    SELECT 1 FROM event_registrations 
+    SELECT 1 FROM event_registrations
     WHERE event_id = p_event_id AND user_id = v_caller_id AND deleted_at IS NULL AND registration_status != 'CANCELLED'
   ) THEN
     RAISE EXCEPTION 'Already in a team for this event.' USING ERRCODE = 'U0020';
@@ -1499,6 +1911,35 @@ BEGIN
   WHERE LOWER(u.email) = LOWER(p_email)
     AND u.deleted_at IS NULL;
 END;
+$$;
+
+--
+-- Name: finish_tekron_job(text, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.finish_tekron_job(next_state text, detail text) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+  IF next_state IS NULL OR next_state NOT IN ('DONE','PENDING','FAILED') THEN
+    RAISE EXCEPTION 'Invalid worker transition' USING ERRCODE='22023';
+  END IF;
+  UPDATE public.jobs j SET
+    status=CASE WHEN next_state='PENDING' AND j.attempts>=5 THEN 'FAILED'::public."JobStatus"
+                ELSE next_state::public."JobStatus" END,
+    run_at=CASE WHEN next_state='PENDING' THEN now()+make_interval(secs=>30*(1 << greatest(j.attempts-1,0)))
+                ELSE j.run_at END,
+    locked_at=NULL,lease_token=NULL,updated_at=now(),
+    last_error=CASE WHEN next_state<>'DONE' THEN detail END
+  WHERE j.id=nullif(split_part(current_setting('app.worker_claim',true),'/',1),'')::uuid
+    AND j.attempts::text=split_part(current_setting('app.worker_claim',true),'/',2)
+    AND j.lease_token::text=current_setting('app.worker_token',true)
+    AND j.status='RUNNING' AND j.locked_at>clock_timestamp()-interval '5 minutes';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Invalid or expired worker lease' USING ERRCODE='42501';
+  END IF;
+END
 $$;
 
 --
@@ -1792,6 +2233,41 @@ CREATE FUNCTION public.is_active_club_member(p_club_id uuid, p_user_id uuid) RET
 $$;
 
 --
+-- Name: is_cms_manager(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.is_cms_manager(p_fest_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.fest_members fm
+    WHERE fm.fest_id = p_fest_id
+      AND fm.user_id = NULLIF(current_setting('app.user_id', true), '')::uuid
+      AND fm.active = true
+      AND fm.fest_role IN ('SRC', 'SRC_1YR', 'SRC_2YR', 'HEAD')
+  );
+$$;
+
+--
+-- Name: is_dept_staff(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.is_dept_staff(p_event_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'public'
+    AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM events e
+    JOIN fest_members fm ON fm.fest_id = e.fest_id
+    WHERE e.id = p_event_id
+      AND fm.user_id = NULLIF(current_setting('app.user_id', true), '')::uuid
+      AND fm.active = true
+      AND (fm.fest_role = 'SRC' OR (fm.fest_role IN ('HEAD', 'SUBHEAD') AND fm.department_id = e.department_id))
+  ) OR current_setting('app.global_role', true) = 'PLATFORM_ADMIN';
+$$;
+
+--
 -- Name: is_event_results_manager(uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1872,6 +2348,40 @@ END;
 $$;
 
 --
+-- Name: is_fest_member(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.is_fest_member(p_fest_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'public'
+    AS $$
+  SELECT current_setting('app.global_role', true) = 'PLATFORM_ADMIN'
+    OR EXISTS (
+      SELECT 1 FROM fest_members fm
+      WHERE fm.fest_id = p_fest_id
+        AND fm.user_id = NULLIF(current_setting('app.user_id', true), '')::uuid
+        AND fm.active = true
+    );
+$$;
+
+--
+-- Name: is_fest_staff_global_reader(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.is_fest_staff_global_reader(p_fest_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.fest_members fm
+    WHERE (p_fest_id IS NULL OR fm.fest_id = p_fest_id)
+      AND fm.user_id = NULLIF(current_setting('app.user_id', true), '')::uuid
+      AND fm.active = true
+      AND fm.fest_role IN ('SRC', 'SRC_1YR', 'SRC_2YR', 'HEAD', 'SUBHEAD')
+  );
+$$;
+
+--
 -- Name: is_published_project_participant(uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1912,29 +2422,47 @@ $$;
 
 CREATE FUNCTION public.is_published_result_winner(target_user_id uuid) RETURNS boolean
     LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
 BEGIN
   RETURN EXISTS (
-    SELECT 1 FROM student_achievements
+    SELECT 1 FROM public.student_achievements
     WHERE user_id = target_user_id
       AND is_active = true
   )
   OR EXISTS (
-    SELECT 1 FROM award_recipients ar
-    JOIN event_awards ea ON ea.id = ar.award_id
-    JOIN event_result_revisions err ON err.id = ea.revision_id
+    SELECT 1 FROM public.award_recipients ar
+    JOIN public.event_awards ea ON ea.id = ar.award_id
+    JOIN public.event_result_revisions err ON err.id = ea.revision_id
     WHERE ar.user_id = target_user_id
       AND err.status = 'PUBLISHED'
   )
   OR EXISTS (
-    SELECT 1 FROM award_recipient_members arm
-    JOIN award_recipients ar ON ar.id = arm.recipient_id
-    JOIN event_awards ea ON ea.id = ar.award_id
-    JOIN event_result_revisions err ON err.id = ea.revision_id
+    SELECT 1 FROM public.award_recipient_members arm
+    JOIN public.award_recipients ar ON ar.id = arm.recipient_id
+    JOIN public.event_awards ea ON ea.id = ar.award_id
+    JOIN public.event_result_revisions err ON err.id = ea.revision_id
     WHERE arm.user_id = target_user_id
       AND err.status = 'PUBLISHED'
   );
 END;
+$$;
+
+--
+-- Name: is_src(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.is_src(p_fest_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.fest_members fm
+    WHERE fm.fest_id = p_fest_id
+      AND fm.user_id = NULLIF(current_setting('app.user_id', true), '')::uuid
+      AND fm.active = true
+      AND fm.fest_role IN ('SRC', 'SRC_1YR', 'SRC_2YR')
+  );
 $$;
 
 --
@@ -2086,8 +2614,8 @@ BEGIN
     END IF;
 
     -- 2. Verify Event Lock and Team Maximum Size
-    SELECT 
-        is_locked, 
+    SELECT
+        is_locked,
         end_time,
         (metadata->>'maximum_team_size')::int
     INTO v_is_locked, v_end_time, v_max_size
@@ -2101,7 +2629,7 @@ BEGIN
         SELECT count(*) INTO v_current_size
         FROM public.event_registrations
         WHERE team_id = p_team_id AND deleted_at IS NULL;
-        
+
         IF v_current_size >= v_max_size THEN RETURN FALSE; END IF;
     END IF;
 
@@ -2159,10 +2687,10 @@ BEGIN
   IF EXISTS (
     SELECT 1 FROM event_clubs ec
     JOIN club_memberships cm ON cm.club_id = ec.club_id
-    WHERE ec.event_id = p_event_id 
-      AND ec.is_primary = true 
-      AND cm.user_id = v_caller_id 
-      AND cm.role = 'CLUB_ADMIN' 
+    WHERE ec.event_id = p_event_id
+      AND ec.is_primary = true
+      AND cm.user_id = v_caller_id
+      AND cm.role = 'CLUB_ADMIN'
       AND cm.deleted_at IS NULL
   ) THEN
     RAISE EXCEPTION 'Primary Club Admin cannot participate in their own event' USING ERRCODE = 'U0004';
@@ -2176,8 +2704,8 @@ BEGIN
   END IF;
 
   IF v_event.registration_type != 'TEAM' THEN RAISE EXCEPTION 'Event does not support teams' USING ERRCODE = 'U0035'; END IF;
-  IF v_event.is_locked = true OR now() >= v_event.end_time + interval '24 hours' THEN 
-    RAISE EXCEPTION 'Event is locked' USING ERRCODE = 'U0006'; 
+  IF v_event.is_locked = true OR now() >= v_event.end_time + interval '24 hours' THEN
+    RAISE EXCEPTION 'Event is locked' USING ERRCODE = 'U0006';
   END IF;
 
   -- ENFORCE: Registration window must be configured and open (now >= registration_start_time AND now < registration_end_time)
@@ -2207,7 +2735,7 @@ BEGIN
   IF v_team.status = 'CANCELLED' THEN RAISE EXCEPTION 'Team is cancelled' USING ERRCODE = 'U0023'; END IF;
 
   -- Ensure user not already registered in an active team
-  PERFORM 1 FROM event_registrations 
+  PERFORM 1 FROM event_registrations
   WHERE event_id = p_event_id AND user_id = v_caller_id AND deleted_at IS NULL AND registration_status != 'CANCELLED';
   IF FOUND THEN RAISE EXCEPTION 'Already in a team' USING ERRCODE = 'U0020'; END IF;
 
@@ -2234,14 +2762,14 @@ BEGIN
       IF (v_event.max_capacity IS NULL OR v_event.registration_count < v_event.max_capacity)
          AND (v_event.max_participants IS NULL OR (v_active_participants + v_team_size) <= v_event.max_participants) THEN
         UPDATE teams SET status = 'REGISTERED' WHERE id = p_team_id;
-        UPDATE event_registrations 
-        SET registration_status = 'REGISTERED', 
-            eligibility_scope_snapshot = v_event.audience, 
-            academic_batch_id_snapshot = CASE WHEN v_event.audience = 'SPECIFIC_BATCHES' THEN (SELECT batch_id FROM user_academic_profiles WHERE user_id = event_registrations.user_id) ELSE NULL END 
+        UPDATE event_registrations
+        SET registration_status = 'REGISTERED',
+            eligibility_scope_snapshot = v_event.audience,
+            academic_batch_id_snapshot = CASE WHEN v_event.audience = 'SPECIFIC_BATCHES' THEN (SELECT batch_id FROM user_academic_profiles WHERE user_id = event_registrations.user_id) ELSE NULL END
         WHERE team_id = p_team_id AND deleted_at IS NULL;
-        
+
         UPDATE events SET registration_count = registration_count + 1 WHERE id = p_event_id;
-        
+
         INSERT INTO event_registrations (id, event_id, user_id, team_id, registration_status, eligibility_scope_snapshot, academic_batch_id_snapshot)
         VALUES (gen_random_uuid(), p_event_id, v_caller_id, p_team_id, 'REGISTERED', v_event.audience, CASE WHEN v_event.audience = 'SPECIFIC_BATCHES' THEN (SELECT batch_id FROM user_academic_profiles WHERE user_id = v_caller_id) ELSE NULL END) RETURNING * INTO v_reg;
         RETURN json_build_object('registration_id', v_reg.id, 'status', 'REGISTERED');
@@ -2295,17 +2823,17 @@ BEGIN
   END IF;
 
   SELECT * INTO v_event FROM events WHERE id = p_event_id FOR UPDATE;
-  IF NOT FOUND THEN 
-    RAISE EXCEPTION 'Event not found' USING ERRCODE = 'U0024'; 
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Event not found' USING ERRCODE = 'U0024';
   END IF;
 
-  IF v_event.is_locked = true OR now() >= v_event.end_time + interval '24 hours' THEN 
-    RAISE EXCEPTION 'Event is locked' USING ERRCODE = 'U0030'; 
+  IF v_event.is_locked = true OR now() >= v_event.end_time + interval '24 hours' THEN
+    RAISE EXCEPTION 'Event is locked' USING ERRCODE = 'U0030';
   END IF;
 
   SELECT * INTO v_team FROM teams WHERE id = p_team_id AND event_id = p_event_id AND deleted_at IS NULL FOR UPDATE;
-  IF NOT FOUND THEN 
-    RAISE EXCEPTION 'Team not found' USING ERRCODE = 'U0034'; 
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Team not found' USING ERRCODE = 'U0034';
   END IF;
 
   -- Authorization check:
@@ -2313,8 +2841,8 @@ BEGIN
   --   a) The member themselves departing voluntarily (v_caller_id = p_user_id)
   --   b) The team leader of this specific team (v_caller_id = v_team.leader_id)
   --   c) Platform Admin or Faculty Admin
-  IF v_caller_id != p_user_id 
-     AND v_team.leader_id != v_caller_id 
+  IF v_caller_id != p_user_id
+     AND v_team.leader_id != v_caller_id
      AND NOT EXISTS (
        SELECT 1 FROM users WHERE id = v_caller_id AND global_role IN ('PLATFORM_ADMIN', 'FACULTY_ADMIN')
      ) THEN
@@ -2329,10 +2857,10 @@ BEGIN
 
     UPDATE teams SET status = 'CANCELLED', deleted_at = now() WHERE id = p_team_id;
     UPDATE event_registrations SET deleted_at = now(), registration_status = 'CANCELLED' WHERE team_id = p_team_id AND deleted_at IS NULL;
-    
+
     INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, new_state)
     VALUES (v_caller_id, 'TEAM_CANCELLED_BY_LEADER', 'TEAM', p_team_id, jsonb_build_object('team_id', p_team_id));
-    
+
     IF v_team.status = 'REGISTERED' THEN
       v_promoted := process_waitlist(p_event_id);
     END IF;
@@ -2340,11 +2868,11 @@ BEGIN
     RETURN v_promoted;
   END IF;
 
-  UPDATE event_registrations SET deleted_at = now(), registration_status = 'CANCELLED' 
+  UPDATE event_registrations SET deleted_at = now(), registration_status = 'CANCELLED'
   WHERE team_id = p_team_id AND user_id = p_user_id AND deleted_at IS NULL;
 
-  IF NOT FOUND THEN 
-    RAISE EXCEPTION 'Member not found in team' USING ERRCODE = 'U0039'; 
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Member not found in team' USING ERRCODE = 'U0039';
   END IF;
 
   -- Audit log for leader-initiated member removal
@@ -2372,7 +2900,7 @@ DECLARE
   v_caller_id UUID := current_user_id();
 BEGIN
   SELECT * INTO v_event FROM events WHERE id = p_event_id;
-  
+
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Event not found' USING ERRCODE = 'U0032';
   END IF;
@@ -2423,7 +2951,7 @@ CREATE FUNCTION public.lookup_public_student_clubs(p_user_id uuid) RETURNS TABLE
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'public', 'pg_catalog'
     AS $$
-  SELECT 
+  SELECT
     cm.club_id,
     c.name AS club_name,
     cm.role::text,
@@ -2447,61 +2975,61 @@ CREATE FUNCTION public.lookup_public_student_profile_by_slug(p_slug text) RETURN
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
     AS $$
-  SELECT 
+  SELECT
     sp.id AS profile_id,
     sp.user_id,
     sp.slug,
-    CASE 
-      WHEN coalesce((sp.section_visibility->>'bio')::boolean, false) IS TRUE THEN sp.headline 
-      ELSE NULL 
+    CASE
+      WHEN coalesce((sp.section_visibility->>'bio')::boolean, false) IS TRUE THEN sp.headline
+      ELSE NULL
     END AS headline,
-    CASE 
-      WHEN coalesce((sp.section_visibility->>'bio')::boolean, false) IS TRUE THEN sp.bio 
-      ELSE NULL 
+    CASE
+      WHEN coalesce((sp.section_visibility->>'bio')::boolean, false) IS TRUE THEN sp.bio
+      ELSE NULL
     END AS bio,
-    CASE 
-      WHEN coalesce((sp.section_visibility->>'skills')::boolean, false) IS TRUE THEN sp.skills 
-      ELSE ARRAY[]::TEXT[] 
+    CASE
+      WHEN coalesce((sp.section_visibility->>'skills')::boolean, false) IS TRUE THEN sp.skills
+      ELSE ARRAY[]::TEXT[]
     END AS skills,
-    CASE 
-      WHEN coalesce((sp.section_visibility->>'skills')::boolean, false) IS TRUE THEN sp.interests 
-      ELSE ARRAY[]::TEXT[] 
+    CASE
+      WHEN coalesce((sp.section_visibility->>'skills')::boolean, false) IS TRUE THEN sp.interests
+      ELSE ARRAY[]::TEXT[]
     END AS interests,
-    CASE 
-      WHEN coalesce(coalesce((sp.section_visibility->>'links')::boolean, (sp.section_visibility->>'external_links')::boolean), false) IS TRUE THEN sp.external_links 
-      ELSE '[]'::jsonb 
+    CASE
+      WHEN coalesce(coalesce((sp.section_visibility->>'links')::boolean, (sp.section_visibility->>'external_links')::boolean), false) IS TRUE THEN sp.external_links
+      ELSE '[]'::jsonb
     END AS external_links,
     sp.section_visibility,
     sp.directory_listed,
     sp.settings_version,
     sp.created_at,
     sp.updated_at,
-    CASE 
-      WHEN coalesce(coalesce((sp.section_visibility->>'identity')::boolean, (sp.section_visibility->>'name')::boolean), true) IS TRUE THEN u.full_name 
-      ELSE NULL 
+    CASE
+      WHEN coalesce(coalesce((sp.section_visibility->>'identity')::boolean, (sp.section_visibility->>'name')::boolean), true) IS TRUE THEN u.full_name
+      ELSE NULL
     END AS full_name,
-    CASE 
+    CASE
       WHEN (COALESCE((sp.section_visibility->>'avatar')::boolean, true) IS TRUE)
        AND (COALESCE((sp.section_visibility->>'avatar_url')::boolean, true) IS TRUE)
-      THEN u.avatar_url 
-      ELSE NULL 
+      THEN u.avatar_url
+      ELSE NULL
     END AS avatar_url,
-    CASE 
-      WHEN coalesce((sp.section_visibility->>'academic')::boolean, true) IS TRUE THEN b.graduation_year 
-      ELSE NULL 
+    CASE
+      WHEN coalesce((sp.section_visibility->>'academic')::boolean, true) IS TRUE THEN b.graduation_year
+      ELSE NULL
     END AS graduation_year,
     ap.batch_id,
-    CASE 
-      WHEN coalesce((sp.section_visibility->>'academic')::boolean, true) IS TRUE THEN prog.name 
-      ELSE NULL 
+    CASE
+      WHEN coalesce((sp.section_visibility->>'academic')::boolean, true) IS TRUE THEN prog.name
+      ELSE NULL
     END AS program_name,
-    CASE 
-      WHEN coalesce((sp.section_visibility->>'academic')::boolean, true) IS TRUE THEN prog.code 
-      ELSE NULL 
+    CASE
+      WHEN coalesce((sp.section_visibility->>'academic')::boolean, true) IS TRUE THEN prog.code
+      ELSE NULL
     END AS program_code,
-    CASE 
-      WHEN coalesce((sp.section_visibility->>'academic')::boolean, true) IS TRUE THEN b.admission_year 
-      ELSE NULL 
+    CASE
+      WHEN coalesce((sp.section_visibility->>'academic')::boolean, true) IS TRUE THEN b.admission_year
+      ELSE NULL
     END AS admission_year
   FROM student_profiles sp
   JOIN users u ON u.id = sp.user_id
@@ -2519,14 +3047,24 @@ $$;
 
 CREATE FUNCTION public.lookup_refresh_token(p_token_hash text) RETURNS TABLE(id uuid, user_id uuid, family_id uuid, expires_at timestamp with time zone, revoked_at timestamp with time zone)
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO 'public', 'pg_catalog'
+    SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
+DECLARE
+  owner_id uuid;
 BEGIN
+  SELECT u.id INTO owner_id
+  FROM public.refresh_tokens r JOIN public.users u ON u.id = r.user_id
+  WHERE r.token_hash = p_token_hash
+  FOR NO KEY UPDATE OF u;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+
   RETURN QUERY
   SELECT r.id, r.user_id, r.family_id, r.expires_at, r.revoked_at
-  FROM refresh_tokens r
-  WHERE r.token_hash = p_token_hash
-  FOR UPDATE LIMIT 1;
+  FROM public.refresh_tokens r
+  WHERE r.token_hash = p_token_hash AND r.user_id = owner_id
+  FOR UPDATE;
 END;
 $$;
 
@@ -2646,8 +3184,8 @@ BEGIN
   END IF;
 
   v_is_effective_locked := (
-    v_is_locked = true 
-    OR v_event_state IN ('COMPLETED', 'ARCHIVED') 
+    v_is_locked = true
+    OR v_event_state IN ('COMPLETED', 'ARCHIVED')
     OR now() >= v_end_time + interval '24 hours'
   );
 
@@ -2808,7 +3346,7 @@ BEGIN
 
   -- 3. Check capacity
   SELECT count(*) INTO v_member_count
-  FROM event_registrations 
+  FROM event_registrations
   WHERE team_id = p_team_id AND deleted_at IS NULL;
 
   IF v_event.max_capacity IS NOT NULL THEN
@@ -2823,15 +3361,15 @@ BEGIN
 
   -- 5. Promote registrations & Snapshot
   UPDATE event_registrations
-  SET 
+  SET
     registration_status = 'REGISTERED',
     eligibility_scope_snapshot = v_event.audience,
-    academic_batch_id_snapshot = CASE WHEN v_event.audience = 'SPECIFIC_BATCHES' THEN (SELECT batch_id FROM user_academic_profiles WHERE user_id = event_registrations.user_id) ELSE NULL END 
+    academic_batch_id_snapshot = CASE WHEN v_event.audience = 'SPECIFIC_BATCHES' THEN (SELECT batch_id FROM user_academic_profiles WHERE user_id = event_registrations.user_id) ELSE NULL END
   WHERE team_id = p_team_id AND deleted_at IS NULL;
 
   -- 6. Update event capacity
-  UPDATE events 
-  SET registration_count = registration_count + v_member_count 
+  UPDATE events
+  SET registration_count = registration_count + v_member_count
   WHERE id = v_event.id;
 
   RETURN json_build_object('success', true, 'promoted_member_count', v_member_count);
@@ -3163,13 +3701,13 @@ BEGIN
       IF current_setting('app.user_id', true) IS NULL OR current_setting('app.user_id', true) = '' THEN
         RAISE EXCEPTION 'Unauthorized: global_role mutation requires app.user_id context';
       END IF;
-      
+
       IF (SELECT global_role FROM users WHERE id = current_setting('app.user_id', true)::uuid) != 'PLATFORM_ADMIN' THEN
         RAISE EXCEPTION 'Unauthorized: only PLATFORM_ADMIN can mutate global roles.';
       END IF;
     END IF;
   END IF;
-  
+
   RETURN NEW;
 END;
 $$;
@@ -3215,7 +3753,7 @@ BEGIN
       SELECT er.id, er.user_id
       INTO v_individual
       FROM event_registrations er
-      WHERE er.event_id = p_event_id 
+      WHERE er.event_id = p_event_id
         AND er.registration_status = 'WAITLISTED'
         AND er.deleted_at IS NULL
         AND er.team_id IS NULL
@@ -3228,15 +3766,15 @@ BEGIN
       END IF;
 
       -- Promote the individual
-      UPDATE event_registrations 
-      SET 
-        registration_status = 'REGISTERED', 
-        eligibility_scope_snapshot = v_event.audience, 
-        academic_batch_id_snapshot = CASE WHEN v_event.audience = 'SPECIFIC_BATCHES' THEN (SELECT batch_id FROM user_academic_profiles WHERE user_id = event_registrations.user_id) ELSE NULL END 
+      UPDATE event_registrations
+      SET
+        registration_status = 'REGISTERED',
+        eligibility_scope_snapshot = v_event.audience,
+        academic_batch_id_snapshot = CASE WHEN v_event.audience = 'SPECIFIC_BATCHES' THEN (SELECT batch_id FROM user_academic_profiles WHERE user_id = event_registrations.user_id) ELSE NULL END
       WHERE id = v_individual.id;
-      
+
       v_promoted_ids := array_append(v_promoted_ids, v_individual.user_id);
-      
+
       -- Update event registration count locally
       v_event.registration_count := v_event.registration_count + 1;
       UPDATE events SET registration_count = v_event.registration_count WHERE id = p_event_id;
@@ -3259,11 +3797,11 @@ BEGIN
       SELECT t.id
       INTO v_team
       FROM teams t
-      WHERE t.event_id = p_event_id 
+      WHERE t.event_id = p_event_id
         AND t.status = 'WAITLISTED'
         AND t.deleted_at IS NULL
       ORDER BY (
-          SELECT min(er.registered_at) FROM event_registrations er 
+          SELECT min(er.registered_at) FROM event_registrations er
           WHERE er.team_id = t.id AND er.deleted_at IS NULL
       ) ASC, t.id ASC
       LIMIT 1
@@ -3293,27 +3831,27 @@ BEGIN
 
       -- Promote the team (1 team consumes 1 capacity slot)
       UPDATE teams SET status = 'REGISTERED' WHERE id = v_team.id;
-      
-      UPDATE event_registrations 
-      SET 
-        registration_status = 'REGISTERED', 
-        eligibility_scope_snapshot = v_event.audience, 
-        academic_batch_id_snapshot = CASE WHEN v_event.audience = 'SPECIFIC_BATCHES' THEN (SELECT batch_id FROM user_academic_profiles WHERE user_id = event_registrations.user_id) ELSE NULL END 
+
+      UPDATE event_registrations
+      SET
+        registration_status = 'REGISTERED',
+        eligibility_scope_snapshot = v_event.audience,
+        academic_batch_id_snapshot = CASE WHEN v_event.audience = 'SPECIFIC_BATCHES' THEN (SELECT batch_id FROM user_academic_profiles WHERE user_id = event_registrations.user_id) ELSE NULL END
       WHERE team_id = v_team.id AND deleted_at IS NULL;
-      
+
       -- Add team members to promoted list
       SELECT array_agg(user_id) INTO v_member_ids
-      FROM event_registrations 
+      FROM event_registrations
       WHERE team_id = v_team.id AND deleted_at IS NULL;
-      
+
       v_promoted_ids := array_cat(v_promoted_ids, v_member_ids);
-      
+
       -- Update event registration count by +1 team slot
       v_event.registration_count := v_event.registration_count + 1;
       UPDATE events SET registration_count = v_event.registration_count WHERE id = p_event_id;
     END LOOP;
   END IF;
-  
+
   RETURN v_promoted_ids;
 END;
 $$;
@@ -3354,7 +3892,7 @@ BEGIN
   v_slug := v_base_slug;
   v_counter := 1;
 
-  WHILE EXISTS (SELECT 1 FROM student_profiles WHERE slug = v_slug) 
+  WHILE EXISTS (SELECT 1 FROM student_profiles WHERE slug = v_slug)
      OR EXISTS (SELECT 1 FROM student_slug_history WHERE slug = v_slug) LOOP
     v_slug := v_base_slug || '-' || v_counter;
     v_counter := v_counter + 1;
@@ -3403,25 +3941,25 @@ BEGIN
 
   -- Lock the event row exclusively
   SELECT * INTO v_event FROM events WHERE id = p_event_id FOR UPDATE;
-  IF NOT FOUND OR v_event.deleted_at IS NOT NULL THEN 
-    RAISE EXCEPTION 'Event not found' USING ERRCODE = 'U0032'; 
+  IF NOT FOUND OR v_event.deleted_at IS NOT NULL THEN
+    RAISE EXCEPTION 'Event not found' USING ERRCODE = 'U0032';
   END IF;
-  
-  IF v_event.state != 'PUBLISHED' THEN 
-    RAISE EXCEPTION 'Event not published' USING ERRCODE = 'U0033'; 
+
+  IF v_event.state != 'PUBLISHED' THEN
+    RAISE EXCEPTION 'Event not published' USING ERRCODE = 'U0033';
   END IF;
 
   IF v_event.registration_mode = 'NOT_REQUIRED' THEN
     RAISE EXCEPTION 'Registration is not required for this event' USING ERRCODE = 'U0056';
   END IF;
 
-  IF v_event.registration_type = 'TEAM' THEN 
-    RAISE EXCEPTION 'Individual registration is not permitted for team events' USING ERRCODE = 'U0035'; 
+  IF v_event.registration_type = 'TEAM' THEN
+    RAISE EXCEPTION 'Individual registration is not permitted for team events' USING ERRCODE = 'U0035';
   END IF;
 
   -- ENFORCE: Cannot register for permanently or temporarily locked events
-  IF v_event.is_locked OR now() >= v_event.end_time + interval '24 hours' THEN 
-    RAISE EXCEPTION 'EVENT_LOCKED' USING ERRCODE = 'U0006'; 
+  IF v_event.is_locked OR now() >= v_event.end_time + interval '24 hours' THEN
+    RAISE EXCEPTION 'EVENT_LOCKED' USING ERRCODE = 'U0006';
   END IF;
 
   -- ENFORCE: Registration window must be configured and open (now >= registration_start_time AND now < registration_end_time)
@@ -3490,7 +4028,7 @@ DECLARE
   v_is_mentor BOOLEAN;
 BEGIN
   SELECT * INTO v_event FROM events WHERE id = p_event_id;
-  
+
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Event not found' USING ERRCODE = 'U0032';
   END IF;
@@ -3524,6 +4062,40 @@ BEGIN
   VALUES (v_caller_id, 'EVENT_REJECTED', 'event', p_event_id, jsonb_build_object('state', 'PENDING_APPROVAL'), jsonb_build_object('state', 'DRAFT', 'rejection_reason', p_reason), now());
 
   RETURN v_event;
+END;
+$$;
+
+--
+-- Name: require_club_session_guard(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.require_club_session_guard() RETURNS void
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+  -- Hold the same table lock as a writer until transaction end so DDL
+  -- cannot disable the trigger between validation and the membership write.
+  LOCK TABLE public.club_memberships IN ROW EXCLUSIVE MODE;
+  IF current_setting('session_replication_role') = 'replica' OR NOT EXISTS (
+    SELECT FROM pg_trigger t
+    JOIN pg_proc f ON f.oid = t.tgfoid
+    JOIN pg_roles owner_role ON owner_role.oid = f.proowner
+    WHERE t.tgrelid = 'public.club_memberships'::regclass
+      AND t.tgname = 'club_membership_sessions' AND t.tgenabled IN ('O','A')
+      AND t.tgtype = 21 -- AFTER ROW, INSERT + UPDATE
+      AND t.tgattr::smallint[] @> ARRAY(
+        SELECT attnum FROM pg_attribute WHERE attrelid=t.tgrelid AND attname IN ('role','deleted_at'))
+      AND f.oid = 'public.apply_club_membership_sessions()'::regprocedure
+      AND f.prosecdef AND (owner_role.rolsuper OR owner_role.rolbypassrls)
+      AND NOT has_function_privilege('public', f.oid, 'EXECUTE')
+      AND NOT has_function_privilege('nst_app', f.oid, 'EXECUTE')
+      AND NOT has_function_privilege('nst_worker', f.oid, 'EXECUTE')
+      AND has_function_privilege('nst_app','public.lookup_refresh_token(text)','EXECUTE')
+      AND NOT has_function_privilege('nst_worker','public.lookup_refresh_token(text)','EXECUTE')
+  ) THEN
+    RAISE EXCEPTION 'Club session guard unavailable' USING ERRCODE = '55000';
+  END IF;
 END;
 $$;
 
@@ -3898,7 +4470,7 @@ DECLARE
   v_caller_id UUID := current_user_id();
 BEGIN
   SELECT * INTO v_event FROM events WHERE id = p_event_id;
-  
+
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Event not found' USING ERRCODE = 'U0032';
   END IF;
@@ -3919,7 +4491,7 @@ BEGIN
   END IF;
 
   UPDATE events SET state = 'PENDING_APPROVAL' WHERE id = p_event_id AND state = 'DRAFT' RETURNING * INTO v_event;
-  
+
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Race condition: Event state changed during transaction' USING ERRCODE = 'U0045';
   END IF;
@@ -3937,17 +4509,20 @@ $$;
 
 CREATE FUNCTION public.submit_project_report(p_project_id uuid, p_reporter_id uuid, p_reason public."ReportReason", p_details text) RETURNS uuid
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO 'public', 'pg_temp'
+    SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
 DECLARE
   v_report_id uuid;
 BEGIN
+  IF p_reporter_id IS NULL OR p_reporter_id IS DISTINCT FROM public.current_user_id() THEN
+    RAISE EXCEPTION 'Reporter must match current user' USING ERRCODE = '42501';
+  END IF;
   -- Verify project exists and is not soft-deleted
-  IF NOT EXISTS (SELECT 1 FROM projects WHERE id = p_project_id AND deleted_at IS NULL) THEN
+  IF NOT EXISTS (SELECT 1 FROM public.projects WHERE id = p_project_id AND deleted_at IS NULL AND visibility = 'PUBLISHED') THEN
     RAISE EXCEPTION 'Project not found' USING ERRCODE = 'P0002';
   END IF;
 
-  INSERT INTO project_reports (project_id, reporter_id, reason, details, status)
+  INSERT INTO public.project_reports (project_id, reporter_id, reason, details, status)
   VALUES (p_project_id, p_reporter_id, p_reason, p_details, 'PENDING')
   RETURNING id INTO v_report_id;
 
@@ -4060,7 +4635,7 @@ BEGIN
       v_collision_detected := false;
       SELECT user_id INTO v_colliding_user_id
       FROM attendance_records
-      WHERE session_id = v_session_id 
+      WHERE session_id = v_session_id
         AND audit_metadata->>'device_id' = v_device_id
         AND user_id != v_user_id
       LIMIT 1;
@@ -4069,17 +4644,17 @@ BEGIN
         v_collision_detected := true;
         INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, new_state, ip_address, created_at)
         VALUES (
-          v_user_id, 
-          'ATTENDANCE_DEVICE_COLLISION', 
-          'attendance_session', 
-          v_session_id, 
+          v_user_id,
+          'ATTENDANCE_DEVICE_COLLISION',
+          'attendance_session',
+          v_session_id,
           jsonb_build_object(
             'flagged_user_id', v_user_id,
             'colliding_user_id', v_colliding_user_id,
             'device_id', v_device_id,
             'offline_sync', true
-          ), 
-          NULL, 
+          ),
+          NULL,
           now()
         );
       END IF;
@@ -4243,7 +4818,7 @@ BEGIN
       v_collision_detected := false;
       SELECT user_id INTO v_colliding_user_id
       FROM attendance_records
-      WHERE session_id = v_session_id 
+      WHERE session_id = v_session_id
         AND audit_metadata->>'device_id' = v_device_id
         AND user_id != v_user_id
       LIMIT 1;
@@ -4252,17 +4827,17 @@ BEGIN
         v_collision_detected := true;
         INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, new_state, ip_address, created_at)
         VALUES (
-          v_user_id, 
-          'ATTENDANCE_DEVICE_COLLISION', 
-          'attendance_session', 
-          v_session_id, 
+          v_user_id,
+          'ATTENDANCE_DEVICE_COLLISION',
+          'attendance_session',
+          v_session_id,
           jsonb_build_object(
             'flagged_user_id', v_user_id,
             'colliding_user_id', v_colliding_user_id,
             'device_id', v_device_id,
             'offline_sync', true
-          ), 
-          NULL, 
+          ),
+          NULL,
           now()
         );
       END IF;
@@ -4338,6 +4913,748 @@ END;
 $$;
 
 --
+-- Name: tekron_apply_final(uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_apply_final(rid uuid, reason text) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE ev uuid; withdrawn boolean;
+BEGIN
+ SELECT event_id,status='WITHDRAWN' INTO ev,withdrawn FROM public.fest_results
+ WHERE id=rid AND kind='FINAL' AND status IN ('PUBLISHED','WITHDRAWN') AND public.tekron_event_lead(event_id) FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'Final result unavailable' USING ERRCODE='42501'; END IF;
+ DELETE FROM public.points_ledger WHERE event_id=ev AND source='RESULT';
+ UPDATE public.certificates SET revoked_at=now(),revoked_by=public.current_user_id(),revoke_reason=reason
+   WHERE event_id=ev AND kind='WINNER' AND revoked_at IS NULL;
+ IF withdrawn THEN RETURN; END IF;
+ WITH winners AS (
+   SELECT a.user_id,a.full_name,coalesce(nullif(e.label,''),'Winner') AS label,e.points_awarded
+   FROM public.fest_result_entries e JOIN public.tekron_result_attendees(ev) a
+     ON a.user_id=e.user_id OR a.team_id=e.team_id WHERE e.result_id=rid
+ ), awards AS (
+   INSERT INTO public.points_ledger(event_id,user_id,source,points,result_id)
+     SELECT ev,user_id,'RESULT',points_awarded,rid FROM winners WHERE points_awarded>0
+ )
+ INSERT INTO public.certificates(event_id,user_id,kind,placement_label,name_snapshot,issued_at)
+   SELECT ev,user_id,'WINNER',label,full_name,now() FROM winners
+   ON CONFLICT(event_id,user_id,kind) DO UPDATE SET placement_label=EXCLUDED.placement_label,
+     name_snapshot=EXCLUDED.name_snapshot,issued_at=now(),revoked_at=NULL,revoked_by=NULL,revoke_reason=NULL;
+END
+$$;
+
+--
+-- Name: tekron_assign_gate(uuid, uuid, boolean); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_assign_gate(ev uuid, target uuid, permission boolean) RETURNS TABLE(id uuid, can_checkin boolean, active boolean)
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE actor uuid := public.current_user_id();
+BEGIN
+ IF actor=target OR NOT EXISTS(
+    SELECT FROM public.events e JOIN public.fest_members a ON a.fest_id=e.fest_id
+    JOIN public.fest_members m ON m.fest_id=e.fest_id AND m.user_id=target
+    WHERE e.id=ev AND e.deleted_at IS NULL AND a.user_id=actor AND a.active
+      AND (m.active OR permission IS NULL) AND
+      (a.fest_role IN ('SRC','SRC_1YR','SRC_2YR') OR
+       (a.department_id=e.department_id AND m.department_id=e.department_id AND
+        ((a.fest_role='HEAD' AND m.fest_role IN ('SUBHEAD','VOLUNTEER')) OR
+         (a.fest_role='SUBHEAD' AND a.can_manage_volunteers AND m.fest_role='VOLUNTEER')))))
+ THEN RETURN; END IF;
+ IF permission IS NULL THEN
+   RETURN QUERY UPDATE public.event_staff s SET active=false,can_checkin=false,can_swag=false,updated_at=now()
+     WHERE s.event_id=ev AND s.user_id=target AND s.active RETURNING s.id,s.can_checkin,s.active;
+ ELSE
+   RETURN QUERY INSERT INTO public.event_staff AS s(event_id,user_id,added_by,can_checkin,active)
+     VALUES(ev,target,actor,permission,true) ON CONFLICT(event_id,user_id)
+     DO UPDATE SET can_checkin=permission,active=true,added_by=actor,updated_at=now()
+     RETURNING s.id,s.can_checkin,s.active;
+ END IF;
+ IF FOUND THEN
+   INSERT INTO public.audit_logs(actor_id,action,entity_type,entity_id,new_state)
+   VALUES(actor,CASE WHEN permission IS NULL THEN 'STAFF_REVOKED' ELSE 'STAFF_ASSIGNED' END,
+          'EVENT',ev,jsonb_build_object('userId',target,'canCheckin',permission));
+ END IF;
+END
+$$;
+
+--
+-- Name: tekron_clock_notice(timestamp with time zone, timestamp with time zone, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_clock_notice(starts timestamp with time zone, ends timestamp with time zone, instant timestamp with time zone) RETURNS text
+    LANGUAGE sql IMMUTABLE
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT CASE
+   WHEN instant>=starts-interval '1 hour' AND instant<starts-interval '5 minutes' THEN 'EVENT_REMINDER'
+   WHEN instant>=starts AND instant<least(ends,starts+interval '10 minutes') THEN 'EVENT_STARTING'
+ END
+$$;
+
+--
+-- Name: tekron_effective_state(public."TekronRegState", public."TekronEventVisibility", timestamp with time zone, timestamp with time zone, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_effective_state(configured public."TekronRegState", visibility public."TekronEventVisibility", opens timestamp with time zone, closes timestamp with time zone, ends timestamp with time zone) RETURNS public."TekronRegState"
+    LANGUAGE sql STABLE
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+  SELECT CASE
+    WHEN visibility IS DISTINCT FROM 'PUBLISHED' OR ends <= statement_timestamp()
+      OR closes <= statement_timestamp() OR configured='CLOSED' THEN 'CLOSED'::public."TekronRegState"
+    WHEN opens > statement_timestamp() THEN 'SCHEDULED'::public."TekronRegState"
+    ELSE configured
+  END
+$$;
+
+--
+-- Name: tekron_event_active_seat_count(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_event_active_seat_count(p_event_id uuid) RETURNS integer
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+  SELECT COUNT(*)::int
+  FROM public.event_registrations
+  WHERE event_id = p_event_id
+    AND deleted_at IS NULL
+    AND (
+      registration_status = 'REGISTERED'
+      OR (registration_status = 'PENDING_PAYMENT' AND hold_expires_at > NOW())
+    );
+$$;
+
+--
+-- Name: tekron_event_active_team_count(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_event_active_team_count(p_event_id uuid) RETURNS integer
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+  SELECT COUNT(DISTINCT team_id)::int
+  FROM public.event_registrations
+  WHERE event_id = p_event_id
+    AND team_id IS NOT NULL
+    AND deleted_at IS NULL
+    AND (
+      registration_status = 'REGISTERED'
+      OR (registration_status = 'PENDING_PAYMENT' AND hold_expires_at > NOW())
+    );
+$$;
+
+--
+-- Name: tekron_event_checked_in_count(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_event_checked_in_count(p_event_id uuid) RETURNS integer
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+  SELECT COUNT(*)::int
+  FROM public.event_registrations r
+  JOIN public.events e ON e.id = r.event_id
+  WHERE r.event_id = p_event_id
+    AND r.deleted_at IS NULL
+    AND r.checked_in_at IS NOT NULL
+    AND (
+      public.is_src(e.fest_id)
+      OR EXISTS (
+        SELECT 1 FROM public.fest_members fm
+        WHERE fm.fest_id = e.fest_id
+          AND fm.user_id = NULLIF(current_setting('app.user_id', true), '')::uuid
+          AND fm.active = true
+          AND fm.fest_role = 'HEAD'
+          AND fm.department_id = e.department_id
+      )
+    );
+$$;
+
+--
+-- Name: tekron_event_lead(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_event_lead(ev uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT EXISTS (SELECT FROM public.events e JOIN public.fest_members a ON a.fest_id=e.fest_id
+  WHERE e.id=ev AND e.deleted_at IS NULL AND a.user_id=public.current_user_id() AND a.active AND
+    (a.fest_role IN ('SRC','SRC_1YR','SRC_2YR') OR (a.fest_role='HEAD' AND a.department_id=e.department_id)));
+$$;
+
+--
+-- Name: tekron_event_max_waitlist_pos(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_event_max_waitlist_pos(p_event_id uuid) RETURNS integer
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+  SELECT COALESCE(MAX(waitlist_position), 0)::int
+  FROM public.event_registrations
+  WHERE event_id = p_event_id;
+$$;
+
+--
+-- Name: tekron_event_notify_reg_ids(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_event_notify_reg_ids(p_event_id uuid) RETURNS SETOF uuid
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+  SELECT r.id
+  FROM public.event_registrations r
+  JOIN public.events e ON e.id = r.event_id
+  WHERE r.event_id = p_event_id
+    AND r.registration_status = 'REGISTERED'
+    AND r.deleted_at IS NULL
+    AND e.fest_id IS NOT NULL
+    AND e.deleted_at IS NULL
+    AND EXISTS (
+      SELECT 1 FROM public.fest_members fm
+      WHERE fm.fest_id = e.fest_id
+        AND fm.user_id = NULLIF(current_setting('app.user_id', true), '')::uuid
+        AND fm.active = true
+        AND (
+          fm.fest_role IN ('SRC', 'SRC_1YR', 'SRC_2YR')
+          OR (fm.fest_role = 'HEAD' AND fm.department_id = e.department_id)
+        )
+    );
+$$;
+
+--
+-- Name: tekron_event_notify_staff_ids(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_event_notify_staff_ids(p_event_id uuid) RETURNS SETOF uuid
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+  SELECT es.user_id
+  FROM public.event_staff es
+  JOIN public.events e ON e.id = es.event_id
+  WHERE es.event_id = p_event_id
+    AND es.active = true
+    AND e.fest_id IS NOT NULL
+    AND e.deleted_at IS NULL
+    AND EXISTS (
+      SELECT 1 FROM public.fest_members fm
+      WHERE fm.fest_id = e.fest_id
+        AND fm.user_id = NULLIF(current_setting('app.user_id', true), '')::uuid
+        AND fm.active = true
+        AND (
+          fm.fest_role IN ('SRC', 'SRC_1YR', 'SRC_2YR')
+          OR (fm.fest_role = 'HEAD' AND fm.department_id = e.department_id)
+        )
+    );
+$$;
+
+--
+-- Name: tekron_fest_src_user_ids(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_fest_src_user_ids(p_fest_id uuid) RETURNS TABLE(user_id uuid)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+  SELECT DISTINCT fm.user_id
+  FROM public.fest_members fm
+  WHERE fm.fest_id = p_fest_id
+    AND fm.active = true
+    AND fm.user_id IS NOT NULL
+    AND fm.fest_role IN ('SRC_2YR', 'SRC_1YR', 'SRC');
+$$;
+
+--
+-- Name: tekron_gate_admit(uuid, uuid, public."CheckInMethod", text, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_gate_admit(ev uuid, reg uuid, via public."CheckInMethod", device text, memo text) RETURNS TABLE(id uuid, server_time timestamp with time zone)
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE
+  actor uuid := public.current_user_id();
+  participant uuid;
+  award boolean;
+BEGIN
+  SELECT r.user_id,e.award_participation_points INTO participant,award
+    FROM public.event_registrations r JOIN public.events e ON r.event_id=e.id
+    WHERE r.id=reg AND r.event_id=ev AND r.user_id<>actor AND r.registration_status='REGISTERED'
+      AND r.deleted_at IS NULL AND r.checked_in_at IS NULL AND e.state='PUBLISHED'
+      AND e.fest_visibility='PUBLISHED' AND clock_timestamp()>=e.start_time-interval '1 hour'
+      AND clock_timestamp()<e.end_time AND public.tekron_gate_allowed(ev,'scan')
+    FOR UPDATE OF r;
+  IF NOT FOUND THEN RETURN; END IF;
+  INSERT INTO public.check_ins AS ci (event_id,user_id,registration_id,method,by_user_id,device_id,note)
+    VALUES (ev,participant,reg,via,actor,device,memo)
+    ON CONFLICT (event_id,user_id) DO NOTHING RETURNING ci.id,ci.server_time INTO id,server_time;
+  IF NOT FOUND THEN RETURN; END IF;
+  UPDATE public.event_registrations r SET checked_in_at=server_time WHERE r.id=reg;
+  IF award THEN
+    INSERT INTO public.points_ledger (event_id,user_id,source,points)
+      VALUES (ev,participant,'PARTICIPATION',1) ON CONFLICT (event_id,user_id,source) DO NOTHING;
+  END IF;
+  INSERT INTO public.audit_logs(actor_id,action,entity_type,entity_id,new_state)
+    VALUES(actor,'CHECK_IN_CREATED','CHECK_IN',id,jsonb_build_object('registrationId',reg,'method',via));
+  RETURN NEXT;
+END
+$$;
+
+--
+-- Name: tekron_gate_allowed(uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_gate_allowed(ev uuid, op text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+  SELECT EXISTS (
+    SELECT FROM public.events e JOIN public.users u ON u.id = public.current_user_id()
+    LEFT JOIN public.fest_members m ON m.fest_id=e.fest_id AND m.user_id=u.id AND m.active
+    LEFT JOIN public.event_staff a ON a.event_id=e.id AND a.user_id=u.id AND a.active
+    WHERE e.id=ev AND e.deleted_at IS NULL AND e.fest_id IS NOT NULL AND u.deleted_at IS NULL
+      AND op IN ('scan','undo','swag') AND (
+        u.global_role='PLATFORM_ADMIN' OR m.fest_role IN ('SRC','SRC_1YR','SRC_2YR')
+        OR (m.department_id=e.department_id AND (m.fest_role='HEAD' OR
+          (m.fest_role='SUBHEAD' AND CASE WHEN op='swag' THEN m.can_swag_dept ELSE m.can_checkin_dept END)))
+        OR CASE op WHEN 'swag' THEN a.can_swag WHEN 'undo' THEN a.can_checkin AND m.fest_role='SUBHEAD'
+                   ELSE a.can_checkin END
+      )
+  );
+$$;
+
+--
+-- Name: tekron_gate_claim(uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_gate_claim(ev uuid, reg uuid) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE actor uuid := public.current_user_id();
+BEGIN
+  UPDATE public.event_registrations r SET swag_claimed_at=clock_timestamp()
+    WHERE r.id=reg AND r.event_id=ev AND r.user_id<>actor AND r.registration_status='REGISTERED'
+      AND r.deleted_at IS NULL AND r.swag_claimed_at IS NULL AND r.checked_in_at IS NOT NULL
+      AND EXISTS (SELECT FROM public.check_ins ci WHERE ci.registration_id=reg AND ci.event_id=ev AND ci.user_id=r.user_id)
+      AND public.tekron_gate_allowed(ev,'swag');
+  IF NOT FOUND THEN RETURN false; END IF;
+  INSERT INTO public.audit_logs(actor_id,action,entity_type,entity_id)
+    VALUES(actor,'SWAG_CLAIMED','EVENT_REGISTRATION',reg);
+  RETURN true;
+END
+$$;
+
+--
+-- Name: tekron_gate_search(uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_gate_search(ev uuid, pattern text) RETURNS TABLE(id uuid, name text, email text, organisation text, status text, code text, team text, checked_at timestamp with time zone, claimed_at timestamp with time zone)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+  SELECT r.id,u.full_name,u.email,coalesce(o.name,pp.organisation_raw,'Independent'),
+         r.registration_status::text,r.ticket_code,t.name,r.checked_in_at,r.swag_claimed_at
+  FROM public.event_registrations r JOIN public.users u ON u.id=r.user_id AND u.deleted_at IS NULL
+  LEFT JOIN public.participant_profiles pp ON pp.user_id=u.id
+  LEFT JOIN public.organisations o ON o.id=pp.organisation_id
+  LEFT JOIN public.teams t ON t.id=r.team_id
+  WHERE r.event_id=ev AND r.deleted_at IS NULL AND public.tekron_gate_allowed(ev,'scan')
+    AND (u.full_name ILIKE pattern OR u.email ILIKE pattern OR r.ticket_code ILIKE pattern OR pp.phone LIKE pattern)
+  ORDER BY u.full_name,r.id LIMIT 20;
+$$;
+
+--
+-- Name: tekron_gate_stats(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_gate_stats(ev uuid) RETURNS TABLE(confirmed bigint, waitlisted bigint, pending bigint, checked bigint)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+  SELECT count(*) FILTER (WHERE registration_status='REGISTERED'),
+         count(*) FILTER (WHERE registration_status='WAITLISTED'),
+         count(*) FILTER (WHERE registration_status='PENDING_PAYMENT'),
+         count(*) FILTER (WHERE checked_in_at IS NOT NULL)
+  FROM public.event_registrations WHERE event_id=ev AND deleted_at IS NULL
+    AND public.tekron_gate_allowed(ev,'scan');
+$$;
+
+--
+-- Name: tekron_gate_ticket(uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_gate_ticket(ev uuid, reg uuid) RETURNS TABLE(participant uuid, status text, secret text, full_name text, organisation text, team text, starts timestamp with time zone, ends timestamp with time zone)
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+  SELECT r.user_id,r.registration_status::text,coalesce(r.ticket_secret,''),u.full_name,
+         coalesce(o.name,pp.organisation_raw,'Independent'),t.name,e.start_time,e.end_time
+  FROM public.event_registrations r JOIN public.events e ON e.id=r.event_id
+  JOIN public.users u ON u.id=r.user_id AND u.deleted_at IS NULL
+  LEFT JOIN public.participant_profiles pp ON pp.user_id=u.id
+  LEFT JOIN public.organisations o ON o.id=pp.organisation_id
+  LEFT JOIN public.teams t ON t.id=r.team_id
+  WHERE r.id=reg AND r.event_id=ev AND r.deleted_at IS NULL
+    AND e.state='PUBLISHED' AND e.fest_visibility='PUBLISHED'
+    AND public.tekron_gate_allowed(ev,'scan')
+  FOR UPDATE OF r;
+$$;
+
+--
+-- Name: tekron_gate_undo(uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_gate_undo(scan uuid, reason text) RETURNS text
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE
+  entry public.check_ins%ROWTYPE;
+  team uuid;
+BEGIN
+  SELECT * INTO entry FROM public.check_ins WHERE id=scan AND public.tekron_gate_allowed(event_id,'undo');
+  IF NOT FOUND OR reason IS NULL OR length(trim(reason)) NOT BETWEEN 3 AND 500 THEN RETURN 'missing'; END IF;
+  SELECT team_id INTO team FROM public.event_registrations WHERE id=entry.registration_id FOR UPDATE;
+  IF EXISTS (SELECT FROM public.fest_result_entries fre JOIN public.fest_results fr ON fr.id=fre.result_id
+             WHERE fr.event_id=entry.event_id AND fr.status='PUBLISHED'
+               AND (fre.user_id=entry.user_id OR fre.team_id=team)) THEN RETURN 'published'; END IF;
+  DELETE FROM public.check_ins WHERE id=scan;
+  IF NOT FOUND THEN RETURN 'missing'; END IF;
+  UPDATE public.event_registrations SET checked_in_at=NULL WHERE id=entry.registration_id;
+  DELETE FROM public.points_ledger WHERE event_id=entry.event_id AND user_id=entry.user_id AND source='PARTICIPATION';
+  INSERT INTO public.audit_logs(actor_id,action,entity_type,entity_id,new_state)
+    VALUES(public.current_user_id(),'CHECK_IN_UNDONE','CHECK_IN',scan,
+           jsonb_build_object('reason',reason,'registrationId',entry.registration_id,'eventId',entry.event_id));
+  RETURN 'undone';
+END
+$$;
+
+--
+-- Name: tekron_increment_event_registration_count(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_increment_event_registration_count(p_event_id uuid) RETURNS void
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+  UPDATE public.events SET registration_count=registration_count+1
+  WHERE id=p_event_id AND fest_id IS NOT NULL AND deleted_at IS NULL
+    AND p_event_id::text=public.worker_target('waitlist.promote','eventId')
+$$;
+
+--
+-- Name: tekron_lifecycle_transition(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_lifecycle_transition() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE ev uuid; source_id uuid; recipient uuid; category text; stamp timestamptz;
+BEGIN
+  IF TG_TABLE_NAME='fest_results' THEN
+    IF NEW.status<>'PUBLISHED' OR NEW.published_at IS NULL THEN RETURN NEW; END IF;
+    IF TG_OP='UPDATE' AND OLD.status='PUBLISHED' AND OLD.published_at=NEW.published_at THEN RETURN NEW; END IF;
+    ev:=NEW.event_id; source_id:=NEW.id; stamp:=NEW.published_at; category:='RESULTS_PUBLISHED';
+  ELSIF TG_TABLE_NAME='certificates' THEN
+    IF NEW.revoked_at IS NOT NULL THEN RETURN NEW; END IF;
+    IF TG_OP='UPDATE' AND OLD.revoked_at IS NULL AND OLD.issued_at=NEW.issued_at THEN RETURN NEW; END IF;
+    ev:=NEW.event_id; source_id:=NEW.id; stamp:=NEW.issued_at; recipient:=NEW.user_id; category:='CERTIFICATE_ISSUED';
+  ELSE
+    IF NEW.fest_id IS NULL THEN RETURN NEW; END IF;
+    ev:=NEW.id; source_id:=NEW.id; stamp:=clock_timestamp();
+    IF NEW.fest_visibility='CANCELLED' AND OLD.fest_visibility IS DISTINCT FROM NEW.fest_visibility THEN
+      category:='EVENT_CANCELLED';
+    ELSIF NEW.fest_visibility='PUBLISHED' AND OLD.location_name IS DISTINCT FROM NEW.location_name
+        AND OLD.start_time=NEW.start_time AND OLD.end_time=NEW.end_time THEN
+      category:='SCHEDULE_VENUE_CHANGE';
+    ELSE RETURN NEW; END IF;
+  END IF;
+  INSERT INTO public.jobs(kind,payload,run_at)
+    SELECT 'email.send',jsonb_build_object('category',category,'eventId',ev,'registrationId',r.id,
+      'sourceId',source_id,'noticeTime',stamp,'idempotencyKey',k.key,'lifecycleKey',k.key,
+      'newVenue',coalesce(e.location_name,'')),now()
+    FROM public.event_registrations r JOIN public.events e ON e.id=r.event_id
+    CROSS JOIN LATERAL (SELECT category||':'||source_id||':'||r.id||':'||extract(epoch FROM stamp) AS key) k
+    WHERE r.event_id=ev AND e.fest_id IS NOT NULL AND r.deleted_at IS NULL
+      AND (recipient IS NULL OR r.user_id=recipient)
+      AND (r.registration_status='REGISTERED' OR (category='EVENT_CANCELLED'
+           AND r.registration_status IN ('PENDING_PAYMENT','WAITLISTED')))
+    ON CONFLICT DO NOTHING;
+  RETURN NEW;
+END
+$$;
+
+--
+-- Name: tekron_lock_result_attendance(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_lock_result_attendance(rid uuid) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+  PERFORM r.id
+    FROM public.fest_results f
+    JOIN public.event_registrations r ON r.event_id=f.event_id
+    WHERE f.id=rid AND f.status='PUBLISHED' AND public.tekron_event_lead(f.event_id)
+      AND EXISTS (SELECT FROM public.fest_result_entries x WHERE x.result_id=f.id
+        AND (x.user_id=r.user_id OR x.team_id=r.team_id))
+    ORDER BY r.id FOR UPDATE OF r;
+END
+$$;
+
+--
+-- Name: tekron_notice_current(uuid, text, uuid, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_notice_current(reg uuid, category text, source_id uuid, stamp timestamp with time zone) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT EXISTS(
+  SELECT FROM public.event_registrations r JOIN public.events e ON e.id=r.event_id
+  JOIN public.fests f ON f.id=e.fest_id
+  WHERE r.id=reg AND e.deleted_at IS NULL AND f.status='PUBLISHED'
+    AND r.deleted_at IS NULL AND (
+     (category='EVENT_CANCELLED' AND e.id=source_id AND e.fest_visibility='CANCELLED'
+       AND r.registration_status IN ('REGISTERED','PENDING_PAYMENT','WAITLISTED'))
+     OR (r.registration_status='REGISTERED' AND e.fest_visibility IN ('PUBLISHED','ENDED') AND
+      CASE category
+       WHEN 'RESULTS_PUBLISHED' THEN EXISTS(SELECT FROM public.fest_results x WHERE x.id=source_id
+         AND x.event_id=e.id AND x.status='PUBLISHED' AND x.published_at=stamp)
+       WHEN 'CERTIFICATE_ISSUED' THEN EXISTS(SELECT FROM public.certificates x WHERE x.id=source_id
+         AND x.event_id=e.id AND x.user_id=r.user_id AND x.revoked_at IS NULL AND x.issued_at=stamp)
+       WHEN 'SCHEDULE_VENUE_CHANGE' THEN e.id=source_id AND e.fest_visibility='PUBLISHED'
+       ELSE e.fest_visibility='PUBLISHED' AND e.state='PUBLISHED' AND e.start_time=stamp AND r.checked_in_at IS NULL
+         AND category=public.tekron_clock_notice(e.start_time,e.end_time,now())
+      END)))
+$$;
+
+--
+-- Name: tekron_payment_report(text, text, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_payment_report(event_filter text, status_filter text, term text) RETURNS TABLE(id uuid, registration_id uuid, participant text, email text, event_id uuid, title text, dept uuid, gateway text, order_id text, payment_id text, refund_id text, reason text, refund_error text, amount bigint, is_test boolean, status text, created_at timestamp with time zone)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT p.id,p.registration_id,u.full_name,u.email,e.id,e.title,e.department_id,p.gateway,p.gateway_order_id,
+        p.gateway_payment_id,p.gateway_refund_id,p.refund_reason,p.refund_error,p.amount_paise,p.is_test,p.status::text,p.created_at
+ FROM public.payments p JOIN public.event_registrations r ON r.id=p.registration_id
+ JOIN public.users u ON u.id=r.user_id JOIN public.events e ON e.id=r.event_id
+ WHERE public.tekron_event_lead(e.id) AND (event_filter='' OR e.id::text=event_filter)
+   AND (status_filter='' OR p.status::text=status_filter)
+   AND (term='' OR strpos(lower(u.full_name),term)>0 OR strpos(lower(u.email),term)>0 OR strpos(lower(p.gateway_order_id),term)>0)
+ ORDER BY p.created_at DESC,p.id LIMIT 200;
+$$;
+
+--
+-- Name: tekron_profile_organisation(text, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_profile_organisation(display_name text, canonical text) RETURNS uuid
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ INSERT INTO public.organisations AS o (name,normalized_name,created_by)
+ SELECT btrim(display_name),canonical,u.id FROM public.users u
+ WHERE u.id=public.current_user_id() AND u.deleted_at IS NULL
+   AND length(btrim(display_name)) BETWEEN 1 AND 120 AND length(btrim(canonical)) BETWEEN 1 AND 120
+ ON CONFLICT (normalized_name) DO UPDATE SET use_count=o.use_count+1,updated_at=now()
+   WHERE NOT o.hidden AND o.alias_of_id IS NULL
+ RETURNING o.id
+$$;
+
+--
+-- Name: tekron_public_results(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_public_results(rid uuid) RETURNS TABLE(placement integer, label text, full_name text, team_name text, points_awarded integer, prize_note text, created_at timestamp with time zone)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT x.placement,x.label,u.full_name,t.name,x.points_awarded,x.prize_note,x.created_at
+ FROM public.fest_result_entries x JOIN public.fest_results r ON r.id=x.result_id
+ JOIN public.events e ON e.id=r.event_id JOIN public.fests f ON f.id=e.fest_id
+ LEFT JOIN public.users u ON u.id=x.user_id AND u.deleted_at IS NULL
+ LEFT JOIN public.teams t ON t.id=x.team_id AND t.event_id=e.id
+ WHERE x.result_id=rid AND r.status='PUBLISHED' AND f.status='PUBLISHED'
+   AND e.fest_visibility IN ('PUBLISHED','ENDED') AND e.deleted_at IS NULL;
+$$;
+
+--
+-- Name: tekron_public_scores(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_public_scores(fest uuid) RETURNS TABLE(user_id uuid, full_name text, organisation_name text, is_internal boolean, total_points bigint, events_entered bigint)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT pl.user_id,u.full_name,coalesce(o.name,p.organisation_raw,'Independent'),coalesce(p.is_internal,false),
+        sum(pl.points)::bigint,count(DISTINCT pl.event_id)
+ FROM public.points_ledger pl JOIN public.users u ON u.id=pl.user_id
+ LEFT JOIN public.participant_profiles p ON p.user_id=u.id LEFT JOIN public.organisations o ON o.id=p.organisation_id
+ JOIN public.events e ON e.id=pl.event_id JOIN public.fests f ON f.id=e.fest_id
+ WHERE e.fest_id=fest AND f.status='PUBLISHED' AND e.fest_visibility IN ('PUBLISHED','ENDED')
+   AND e.deleted_at IS NULL AND u.deleted_at IS NULL
+ GROUP BY pl.user_id,u.full_name,o.name,p.organisation_raw,p.is_internal;
+$$;
+
+--
+-- Name: tekron_queue_clock_notices(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_queue_clock_notices() RETURNS bigint
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ WITH candidates AS (
+   SELECT e.id ev,r.id reg,e.start_time at_time,
+          public.tekron_clock_notice(e.start_time,e.end_time,now()) category
+   FROM public.events e JOIN public.fests f ON f.id=e.fest_id
+   JOIN public.event_registrations r ON r.event_id=e.id AND r.registration_status='REGISTERED'
+   WHERE e.start_time BETWEEN now()-interval '10 minutes' AND now()+interval '1 hour'
+     AND e.deleted_at IS NULL AND f.status='PUBLISHED' AND e.fest_visibility='PUBLISHED'
+     AND e.state='PUBLISHED' AND r.deleted_at IS NULL AND r.checked_in_at IS NULL
+ ), keyed AS (
+   SELECT *,category||':'||reg||':'||extract(epoch FROM at_time) AS key FROM candidates
+   WHERE category IS NOT NULL
+ ), added AS (
+   INSERT INTO public.jobs(kind,payload,run_at)
+   SELECT 'email.send',jsonb_build_object('eventId',ev,'registrationId',reg,'category',category,
+          'lifecycleKey',key,'idempotencyKey',key,'noticeTime',at_time),now()
+   FROM keyed k WHERE NOT EXISTS(SELECT FROM public.jobs j WHERE j.kind='email.send'
+       AND j.payload ? 'lifecycleKey' AND j.payload->>'lifecycleKey'=k.key)
+   ORDER BY at_time, reg LIMIT 200 ON CONFLICT DO NOTHING RETURNING id
+ ) SELECT count(*) FROM added
+$$;
+
+--
+-- Name: tekron_result_attendees(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_result_attendees(ev uuid) RETURNS TABLE(user_id uuid, team_id uuid, full_name text, email text, team_name text, join_code text)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT c.user_id,r.team_id,u.full_name,u.email,t.name,t.join_code FROM public.check_ins c
+ JOIN public.event_registrations r ON r.id=c.registration_id AND r.user_id=c.user_id AND r.event_id=c.event_id
+ JOIN public.users u ON u.id=c.user_id AND u.deleted_at IS NULL
+ LEFT JOIN public.teams t ON t.id=r.team_id AND t.event_id=c.event_id
+ WHERE c.event_id=ev AND public.tekron_event_lead(ev) AND r.deleted_at IS NULL AND r.registration_status='REGISTERED';
+$$;
+
+--
+-- Name: tekron_roster_phone(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_roster_phone(member uuid) RETURNS text
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT p.phone FROM public.fest_members m JOIN public.participant_profiles p ON p.user_id=m.user_id
+ WHERE m.id=member AND m.phone_visible AND EXISTS(
+    SELECT FROM public.fest_members a WHERE a.user_id=public.current_user_id() AND a.active AND a.fest_id=m.fest_id
+      AND (a.fest_role IN ('SRC','SRC_1YR','SRC_2YR') OR
+        (a.fest_role IN ('HEAD','SUBHEAD') AND a.department_id=m.department_id AND m.active
+          AND m.fest_role IN ('HEAD','SUBHEAD','VOLUNTEER'))));
+$$;
+
+--
+-- Name: tekron_sync_registration_count(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_sync_registration_count(reg uuid) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE ev uuid;
+BEGIN
+  SELECT e.id INTO ev FROM public.events e
+    JOIN public.event_registrations r ON r.event_id=e.id
+    WHERE r.id=reg AND e.fest_id IS NOT NULL AND e.deleted_at IS NULL
+      AND (r.user_id=public.current_user_id() OR current_setting('app.global_role',true)='PLATFORM_ADMIN')
+    FOR NO KEY UPDATE OF e;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Registration unavailable' USING ERRCODE='42501'; END IF;
+  UPDATE public.events SET registration_count=(
+    SELECT count(*) FROM public.event_registrations
+      WHERE event_id=ev AND registration_status='REGISTERED' AND deleted_at IS NULL
+  ) WHERE id=ev;
+END
+$$;
+
+--
+-- Name: tekron_team_active_member_count(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_team_active_member_count(p_team_id uuid) RETURNS integer
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+  SELECT COUNT(*)::int
+  FROM public.event_registrations
+  WHERE team_id = p_team_id
+    AND deleted_at IS NULL
+    AND registration_status = 'REGISTERED';
+$$;
+
+--
+-- Name: tekron_team_has_confirmed_reg(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_team_has_confirmed_reg(p_team_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.event_registrations
+    WHERE team_id = p_team_id
+      AND deleted_at IS NULL
+      AND registration_status = 'REGISTERED'
+  );
+$$;
+
+--
+-- Name: tekron_update_event_timings(uuid, timestamp with time zone, timestamp with time zone, timestamp with time zone, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_update_event_timings(p_event_id uuid, p_start_time timestamp with time zone, p_end_time timestamp with time zone, p_reg_start timestamp with time zone, p_reg_end timestamp with time zone) RETURNS void
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+  UPDATE public.events
+  SET start_time = p_start_time,
+      end_time = p_end_time,
+      registration_start_time = p_reg_start,
+      registration_end_time = p_reg_end,
+      updated_at = NOW()
+  WHERE id = p_event_id
+    AND fest_id IS NOT NULL
+    AND deleted_at IS NULL
+    AND EXISTS (
+      SELECT 1 FROM public.fest_members fm
+      WHERE fm.fest_id = public.events.fest_id
+        AND fm.user_id = NULLIF(current_setting('app.user_id', true), '')::uuid
+        AND fm.active = true
+        AND (
+          fm.fest_role IN ('SRC', 'SRC_1YR', 'SRC_2YR')
+          OR (fm.fest_role = 'HEAD' AND fm.department_id = public.events.department_id)
+        )
+    );
+$$;
+
+--
 -- Name: transfer_leadership(uuid, uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -4354,15 +5671,15 @@ BEGIN
   -- Express middleware handles caller role validation (Leader or Admin)
 
   SELECT * INTO v_event FROM events WHERE id = p_event_id;
-  IF v_event.is_locked = true OR now() >= v_event.end_time + interval '24 hours' THEN 
-    RAISE EXCEPTION 'Event is locked' USING ERRCODE = 'U0030'; 
+  IF v_event.is_locked = true OR now() >= v_event.end_time + interval '24 hours' THEN
+    RAISE EXCEPTION 'Event is locked' USING ERRCODE = 'U0030';
   END IF;
 
   SELECT * INTO v_team FROM teams WHERE id = p_team_id AND event_id = p_event_id AND deleted_at IS NULL FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'Team not found' USING ERRCODE = 'U0034'; END IF;
 
   -- Verify new leader is a member
-  PERFORM 1 FROM event_registrations 
+  PERFORM 1 FROM event_registrations
   WHERE team_id = p_team_id AND user_id = p_new_leader_id AND deleted_at IS NULL;
   IF NOT FOUND THEN RAISE EXCEPTION 'New leader must be an active member' USING ERRCODE = 'U0041'; END IF;
 
@@ -4385,7 +5702,7 @@ DECLARE
   v_caller_id UUID := current_user_id();
 BEGIN
   SELECT * INTO v_event FROM events WHERE id = p_event_id;
-  
+
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Event not found' USING ERRCODE = 'U0032';
   END IF;
@@ -4446,21 +5763,20 @@ CREATE FUNCTION public.upsert_oauth_user(p_google_sub text, p_email text, p_full
     SET search_path TO 'public', 'pg_catalog'
     AS $$
 DECLARE
-  v_role "GlobalRole" := 'STUDENT'::"GlobalRole";
+  v_role "GlobalRole" := 'PARTICIPANT'::"GlobalRole";
   v_user users%ROWTYPE;
 BEGIN
-  IF p_email LIKE '%@newtonschool.co' THEN
+  IF lower(p_email) LIKE '%@adypu.edu.in' THEN
+    v_role := 'STUDENT'::"GlobalRole";
+  ELSIF lower(p_email) LIKE '%@newtonschool.co' THEN
     v_role := 'FACULTY_MENTOR'::"GlobalRole";
   END IF;
 
-  -- First, try to find an existing user by email
   SELECT * INTO v_user FROM users WHERE email = p_email AND deleted_at IS NULL;
 
   IF FOUND THEN
-    -- If they exist, check whether google_sub differs
     IF v_user.google_sub IS DISTINCT FROM p_google_sub THEN
-      -- Only permit linking if the existing account has a placeholder/provisioned sub
-      IF v_user.google_sub LIKE 'provisioned:%' 
+      IF v_user.google_sub LIKE 'provisioned:%'
          OR v_user.google_sub LIKE 'pending-oauth-%'
          OR v_user.google_sub LIKE 'unverified%'
          OR v_user.google_sub IS NULL THEN
@@ -4469,7 +5785,6 @@ BEGIN
         WHERE id = v_user.id
         RETURNING * INTO v_user;
       ELSE
-        -- Established Google identity cannot be replaced by a different subject
         RAISE EXCEPTION 'ACCOUNT_LINK_CONFLICT: Email is already linked to another Google identity'
           USING ERRCODE = 'U0001';
       END IF;
@@ -4483,7 +5798,6 @@ BEGIN
     RETURN;
   END IF;
 
-  -- Otherwise, try to insert new user
   RETURN QUERY
   INSERT INTO users (id, google_sub, email, full_name, global_role)
   VALUES (gen_random_uuid(), p_google_sub, p_email, p_full_name, v_role)
@@ -4524,6 +5838,35 @@ END;
 $$;
 
 --
+-- Name: worker_email_recipient(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.worker_email_recipient() RETURNS uuid
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT r.user_id FROM public.event_registrations r
+ WHERE r.id = public.worker_target('email.send','registrationId')::uuid
+$$;
+
+--
+-- Name: worker_target(text, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.worker_target(job_kind text, field_name text) RETURNS text
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $_$
+  SELECT j.payload->>field_name FROM public.jobs j
+  WHERE j.id=CASE WHEN current_setting('app.worker_claim',true) ~ '^[0-9a-f-]{36}/[0-9]+$'
+                  THEN split_part(current_setting('app.worker_claim',true),'/',1)::uuid END
+    AND j.attempts::text=split_part(current_setting('app.worker_claim',true),'/',2)
+    AND j.lease_token::text=current_setting('app.worker_token',true)
+    AND j.locked_at>statement_timestamp()-interval '5 minutes'
+    AND j.status='RUNNING' AND j.kind=job_kind
+$_$;
+
+--
 -- Name: academic_batches; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -4562,6 +5905,16 @@ CREATE TABLE public.announcements (
 );
 
 ALTER TABLE ONLY public.announcements FORCE ROW LEVEL SECURITY;
+
+--
+-- Name: app_configs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.app_configs (
+    key text NOT NULL,
+    value jsonb DEFAULT '{}'::jsonb NOT NULL,
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
 
 --
 -- Name: attendance_attempts; Type: TABLE; Schema: public; Owner: -
@@ -4741,6 +6094,41 @@ CREATE TABLE public.award_recipients (
 );
 
 --
+-- Name: certificates; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.certificates (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    event_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    kind public."CertificateKind" NOT NULL,
+    placement_label text,
+    name_snapshot text NOT NULL,
+    issued_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    revoked_at timestamp(6) with time zone,
+    revoked_by uuid,
+    revoke_reason text
+);
+
+--
+-- Name: check_ins; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.check_ins (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    event_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    registration_id uuid NOT NULL,
+    method public."CheckInMethod" NOT NULL,
+    by_user_id uuid NOT NULL,
+    device_id text,
+    client_time timestamp(6) with time zone,
+    server_time timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    note text,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+--
 -- Name: club_memberships; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -4786,6 +6174,42 @@ CREATE TABLE public.consumed_sse_tickets (
 );
 
 --
+-- Name: departments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.departments (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    fest_id uuid NOT NULL,
+    name text NOT NULL,
+    slug text NOT NULL,
+    archived boolean DEFAULT false NOT NULL,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+--
+-- Name: email_deliveries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.email_deliveries (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    idempotency_key text NOT NULL,
+    category text NOT NULL,
+    recipient_email text NOT NULL,
+    subject text NOT NULL,
+    event_id uuid,
+    registration_id uuid,
+    payment_id uuid,
+    status text DEFAULT 'PENDING'::text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    provider_message_id text,
+    last_error text,
+    sent_at timestamp(6) with time zone,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+--
 -- Name: event_audience_batches; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -4827,6 +6251,21 @@ CREATE TABLE public.event_clubs (
 );
 
 ALTER TABLE ONLY public.event_clubs FORCE ROW LEVEL SECURITY;
+
+--
+-- Name: event_feedback; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.event_feedback (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    event_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    rating integer NOT NULL,
+    comment text,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT event_feedback_rating_check CHECK (((rating >= 1) AND (rating <= 5)))
+);
 
 --
 -- Name: event_form_fields; Type: TABLE; Schema: public; Owner: -
@@ -4884,7 +6323,14 @@ CREATE TABLE public.event_registrations (
     registered_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     deleted_at timestamp with time zone,
     eligibility_scope_snapshot public."EventAudience",
-    academic_batch_id_snapshot uuid
+    academic_batch_id_snapshot uuid,
+    price_quoted_paise bigint DEFAULT 0 NOT NULL,
+    waitlist_position integer,
+    hold_expires_at timestamp(6) with time zone,
+    ticket_code text,
+    ticket_secret text,
+    checked_in_at timestamp(6) with time zone,
+    swag_claimed_at timestamp(6) with time zone
 );
 
 ALTER TABLE ONLY public.event_registrations FORCE ROW LEVEL SECURITY;
@@ -4951,6 +6397,113 @@ CREATE TABLE public.event_slug_history (
 );
 
 --
+-- Name: event_staff; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.event_staff (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    event_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    added_by uuid NOT NULL,
+    can_checkin boolean DEFAULT false NOT NULL,
+    active boolean DEFAULT true NOT NULL,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    can_swag boolean DEFAULT false NOT NULL
+);
+
+--
+-- Name: faq_items; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.faq_items (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    fest_id uuid NOT NULL,
+    question text NOT NULL,
+    answer text NOT NULL,
+    sort_order integer DEFAULT 0 NOT NULL,
+    visible boolean DEFAULT true NOT NULL,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+--
+-- Name: fest_members; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.fest_members (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    fest_id uuid NOT NULL,
+    email text NOT NULL,
+    user_id uuid,
+    fest_role public."FestRole" NOT NULL,
+    department_id uuid,
+    phone_visible boolean DEFAULT true NOT NULL,
+    active boolean DEFAULT true NOT NULL,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    can_manage_volunteers boolean DEFAULT false NOT NULL,
+    can_checkin_dept boolean DEFAULT false NOT NULL,
+    can_swag_dept boolean DEFAULT false NOT NULL
+);
+
+--
+-- Name: fest_result_entries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.fest_result_entries (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    result_id uuid NOT NULL,
+    placement integer,
+    label text,
+    user_id uuid,
+    team_id uuid,
+    points_awarded integer DEFAULT 0 NOT NULL,
+    prize_note text,
+    prize_handed_over boolean DEFAULT false NOT NULL,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    handover_at timestamp(6) with time zone,
+    handover_by uuid,
+    handover_note text
+);
+
+--
+-- Name: fest_results; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.fest_results (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    event_id uuid NOT NULL,
+    kind public."FestResultKind" NOT NULL,
+    status public."FestResultStatus" DEFAULT 'DRAFT'::public."FestResultStatus" NOT NULL,
+    version integer DEFAULT 1 NOT NULL,
+    published_by uuid,
+    published_at timestamp(6) with time zone,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+--
+-- Name: fests; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.fests (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    slug text NOT NULL,
+    name text NOT NULL,
+    starts_at timestamp(6) with time zone NOT NULL,
+    ends_at timestamp(6) with time zone NOT NULL,
+    venue text NOT NULL,
+    status public."FestStatus" DEFAULT 'DRAFT'::public."FestStatus" NOT NULL,
+    theme jsonb DEFAULT '{}'::jsonb NOT NULL,
+    about text,
+    contact_email text,
+    contact_phone text,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+--
 -- Name: field_definitions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -4963,6 +6516,39 @@ CREATE TABLE public.field_definitions (
     is_reusable boolean DEFAULT true NOT NULL,
     created_by_club_id uuid,
     created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+--
+-- Name: issue_reports; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.issue_reports (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    event_id uuid NOT NULL,
+    reporter_id uuid NOT NULL,
+    department_id uuid,
+    body text NOT NULL,
+    status text DEFAULT 'OPEN'::text NOT NULL,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+--
+-- Name: jobs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.jobs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    kind text NOT NULL,
+    payload jsonb DEFAULT '{}'::jsonb NOT NULL,
+    run_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    locked_at timestamp(6) with time zone,
+    status public."JobStatus" DEFAULT 'PENDING'::public."JobStatus" NOT NULL,
+    last_error text,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    lease_token uuid
 );
 
 --
@@ -5055,6 +6641,107 @@ CREATE TABLE public.notifications (
 );
 
 ALTER TABLE ONLY public.notifications FORCE ROW LEVEL SECURITY;
+
+--
+-- Name: organisations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.organisations (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    name text NOT NULL,
+    normalized_name text NOT NULL,
+    alias_of_id uuid,
+    hidden boolean DEFAULT false NOT NULL,
+    use_count integer DEFAULT 1 NOT NULL,
+    created_by uuid,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+--
+-- Name: organiser_posts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.organiser_posts (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    fest_id uuid NOT NULL,
+    author_id uuid NOT NULL,
+    body text NOT NULL,
+    pinned boolean DEFAULT false NOT NULL,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+--
+-- Name: participant_profiles; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.participant_profiles (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    user_id uuid NOT NULL,
+    organisation_id uuid,
+    organisation_raw text,
+    phone text NOT NULL,
+    year_or_role text,
+    terms_version integer DEFAULT 1 NOT NULL,
+    terms_accepted_at timestamp(6) with time zone,
+    is_internal boolean DEFAULT false NOT NULL,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+--
+-- Name: payment_order_reservations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.payment_order_reservations (
+    registration_id uuid NOT NULL,
+    receipt uuid DEFAULT gen_random_uuid() NOT NULL,
+    idempotency_key text NOT NULL,
+    amount_paise bigint NOT NULL,
+    gateway text NOT NULL,
+    is_test boolean NOT NULL,
+    created_at timestamp(6) with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT payment_order_reservations_amount_paise_check CHECK ((amount_paise > 0))
+);
+
+--
+-- Name: payments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.payments (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    registration_id uuid NOT NULL,
+    gateway text NOT NULL,
+    gateway_order_id text NOT NULL,
+    gateway_payment_id text,
+    amount_paise bigint NOT NULL,
+    is_test boolean DEFAULT false NOT NULL,
+    status public."PaymentStatus" DEFAULT 'CREATED'::public."PaymentStatus" NOT NULL,
+    idempotency_key text NOT NULL,
+    webhook_event_ids jsonb DEFAULT '[]'::jsonb NOT NULL,
+    raw jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    gateway_refund_id text,
+    refund_reason text,
+    refund_error text
+);
+
+--
+-- Name: points_ledger; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.points_ledger (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    event_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    source public."PointsSource" NOT NULL,
+    points integer NOT NULL,
+    result_id uuid,
+    reason text,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
 
 --
 -- Name: project_contributors; Type: TABLE; Schema: public; Owner: -
@@ -5356,6 +7043,28 @@ CREATE TABLE public.refresh_tokens (
 ALTER TABLE ONLY public.refresh_tokens FORCE ROW LEVEL SECURITY;
 
 --
+-- Name: registration_intents; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.registration_intents (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    event_id uuid NOT NULL,
+    user_id uuid,
+    action text NOT NULL,
+    registration_type public."RegistrationType" NOT NULL,
+    status text DEFAULT 'AWAITING_AUTH'::text NOT NULL,
+    team_name text,
+    registration_id uuid,
+    expires_at timestamp(6) with time zone NOT NULL,
+    claimed_at timestamp(6) with time zone,
+    consumed_at timestamp(6) with time zone,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT registration_intents_action_check CHECK ((action = ANY (ARRAY['INDIVIDUAL'::text, 'CREATE_TEAM'::text, 'JOIN_TEAM'::text]))),
+    CONSTRAINT registration_intents_status_check CHECK ((status = ANY (ARRAY['AWAITING_AUTH'::text, 'CLAIMED'::text, 'COMPLETED'::text, 'EXPIRED'::text, 'CANCELLED'::text])))
+);
+
+--
 -- Name: result_audit_logs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -5408,6 +7117,198 @@ CREATE TABLE public.result_reports (
     resolved_by_id uuid,
     resolved_at timestamp(6) with time zone,
     created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+--
+-- Name: schedule_items; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.schedule_items (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    fest_id uuid NOT NULL,
+    event_id uuid,
+    title text NOT NULL,
+    starts_at timestamp(6) with time zone NOT NULL,
+    ends_at timestamp(6) with time zone NOT NULL,
+    venue text,
+    sort_order integer DEFAULT 0 NOT NULL,
+    visible boolean DEFAULT true NOT NULL,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+--
+-- Name: sponsors; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sponsors (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    fest_id uuid NOT NULL,
+    name text NOT NULL,
+    logo_url text NOT NULL,
+    link text,
+    tier text NOT NULL,
+    sort_order integer DEFAULT 0 NOT NULL,
+    visible boolean DEFAULT true NOT NULL,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+--
+-- Name: staff_incident_activity; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.staff_incident_activity (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    incident_id uuid NOT NULL,
+    actor_id uuid NOT NULL,
+    actor_role text NOT NULL,
+    action text NOT NULL,
+    previous_value jsonb,
+    new_value jsonb,
+    note text,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+--
+-- Name: staff_incidents; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.staff_incidents (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    fest_id uuid NOT NULL,
+    department_id uuid NOT NULL,
+    event_id uuid,
+    reported_by uuid NOT NULL,
+    assigned_to uuid,
+    title text NOT NULL,
+    description text DEFAULT ''::text NOT NULL,
+    category text NOT NULL,
+    severity text NOT NULL,
+    status text DEFAULT 'OPEN'::text NOT NULL,
+    location text,
+    resolution_notes text,
+    resolved_at timestamp(6) with time zone,
+    escalated_to_role text,
+    escalated_at timestamp(6) with time zone,
+    critical_notified_at timestamp(6) with time zone,
+    critical_notification_key text,
+    version integer DEFAULT 1 NOT NULL,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT staff_incidents_category_check CHECK ((category = ANY (ARRAY['SAFETY'::text, 'VENUE'::text, 'EQUIPMENT'::text, 'STAFFING'::text, 'CROWD'::text, 'SCHEDULE'::text, 'TECHNICAL'::text, 'OTHER'::text]))),
+    CONSTRAINT staff_incidents_severity_check CHECK ((severity = ANY (ARRAY['LOW'::text, 'MEDIUM'::text, 'HIGH'::text, 'CRITICAL'::text]))),
+    CONSTRAINT staff_incidents_status_check CHECK ((status = ANY (ARRAY['OPEN'::text, 'ACKNOWLEDGED'::text, 'IN_PROGRESS'::text, 'RESOLVED'::text, 'CLOSED'::text]))),
+    CONSTRAINT staff_incidents_title_check CHECK (((char_length(TRIM(BOTH FROM title)) >= 3) AND (char_length(TRIM(BOTH FROM title)) <= 160)))
+);
+
+--
+-- Name: staff_shift_attendance; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.staff_shift_attendance (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    shift_id uuid NOT NULL,
+    fest_id uuid NOT NULL,
+    staff_user_id uuid NOT NULL,
+    expected_start timestamp(6) with time zone NOT NULL,
+    expected_end timestamp(6) with time zone NOT NULL,
+    check_in_at timestamp(6) with time zone,
+    check_out_at timestamp(6) with time zone,
+    status text NOT NULL,
+    recorded_by uuid NOT NULL,
+    notes text,
+    version integer DEFAULT 1 NOT NULL,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT staff_shift_attendance_checkout_chk CHECK (((check_out_at IS NULL) OR (check_in_at IS NULL) OR (check_out_at >= check_in_at))),
+    CONSTRAINT staff_shift_attendance_status_check CHECK ((status = ANY (ARRAY['PRESENT'::text, 'LATE'::text, 'ABSENT'::text, 'EXCUSED'::text])))
+);
+
+--
+-- Name: staff_shift_audit; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.staff_shift_audit (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    shift_id uuid NOT NULL,
+    attendance_id uuid,
+    actor_id uuid NOT NULL,
+    actor_role text NOT NULL,
+    action text NOT NULL,
+    previous_value jsonb,
+    new_value jsonb,
+    note text,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+--
+-- Name: staff_shifts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.staff_shifts (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    fest_id uuid NOT NULL,
+    department_id uuid NOT NULL,
+    event_id uuid,
+    assigned_to uuid NOT NULL,
+    created_by uuid NOT NULL,
+    title text NOT NULL,
+    description text DEFAULT ''::text NOT NULL,
+    venue text,
+    instructions text DEFAULT ''::text NOT NULL,
+    starts_at timestamp(6) with time zone NOT NULL,
+    ends_at timestamp(6) with time zone NOT NULL,
+    status text DEFAULT 'SCHEDULED'::text NOT NULL,
+    version integer DEFAULT 1 NOT NULL,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT staff_shifts_status_check CHECK ((status = ANY (ARRAY['SCHEDULED'::text, 'CANCELLED'::text, 'COMPLETED'::text]))),
+    CONSTRAINT staff_shifts_time_order_chk CHECK ((ends_at > starts_at)),
+    CONSTRAINT staff_shifts_title_check CHECK (((char_length(TRIM(BOTH FROM title)) >= 3) AND (char_length(TRIM(BOTH FROM title)) <= 160)))
+);
+
+--
+-- Name: staff_task_activity; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.staff_task_activity (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    task_id uuid NOT NULL,
+    actor_id uuid NOT NULL,
+    actor_role text NOT NULL,
+    action text NOT NULL,
+    previous_value jsonb,
+    new_value jsonb,
+    note text,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+--
+-- Name: staff_tasks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.staff_tasks (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    fest_id uuid NOT NULL,
+    title text NOT NULL,
+    description text DEFAULT ''::text NOT NULL,
+    status text DEFAULT 'OPEN'::text NOT NULL,
+    priority text DEFAULT 'NORMAL'::text NOT NULL,
+    created_by uuid NOT NULL,
+    assigned_to uuid NOT NULL,
+    department_id uuid,
+    event_id uuid,
+    location text,
+    due_at timestamp(6) with time zone,
+    completed_at timestamp(6) with time zone,
+    completion_note text,
+    version integer DEFAULT 1 NOT NULL,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT staff_tasks_priority_check CHECK ((priority = ANY (ARRAY['LOW'::text, 'NORMAL'::text, 'HIGH'::text, 'URGENT'::text]))),
+    CONSTRAINT staff_tasks_status_check CHECK ((status = ANY (ARRAY['OPEN'::text, 'IN_PROGRESS'::text, 'BLOCKED'::text, 'COMPLETED'::text, 'CANCELLED'::text]))),
+    CONSTRAINT staff_tasks_title_check CHECK (((char_length(TRIM(BOTH FROM title)) >= 3) AND (char_length(TRIM(BOTH FROM title)) <= 160)))
 );
 
 --
@@ -5476,6 +7377,28 @@ CREATE TABLE public.student_slug_history (
 );
 
 --
+-- Name: support_tickets; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.support_tickets (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    fest_id uuid NOT NULL,
+    user_id uuid,
+    event_id uuid,
+    email text NOT NULL,
+    phone text,
+    category text NOT NULL,
+    subject text NOT NULL,
+    body text NOT NULL,
+    status public."SupportTicketStatus" DEFAULT 'OPEN'::public."SupportTicketStatus" NOT NULL,
+    assigned_to uuid,
+    access_token text NOT NULL,
+    thread jsonb DEFAULT '[]'::jsonb NOT NULL,
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+--
 -- Name: system_policies; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -5505,7 +7428,8 @@ CREATE TABLE public.teams (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     deleted_at timestamp with time zone,
     status public."TeamStatus" DEFAULT 'FORMING'::public."TeamStatus" NOT NULL,
-    normalized_name text NOT NULL
+    normalized_name text NOT NULL,
+    join_code text
 );
 
 ALTER TABLE ONLY public.teams FORCE ROW LEVEL SECURITY;
@@ -5631,6 +7555,13 @@ ALTER TABLE ONLY public.announcements
     ADD CONSTRAINT announcements_pkey PRIMARY KEY (id);
 
 --
+-- Name: app_configs app_configs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_configs
+    ADD CONSTRAINT app_configs_pkey PRIMARY KEY (key);
+
+--
 -- Name: attendance_attempts attendance_attempts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5701,6 +7632,20 @@ ALTER TABLE ONLY public.award_recipients
     ADD CONSTRAINT award_recipients_pkey PRIMARY KEY (id);
 
 --
+-- Name: certificates certificates_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.certificates
+    ADD CONSTRAINT certificates_pkey PRIMARY KEY (id);
+
+--
+-- Name: check_ins check_ins_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.check_ins
+    ADD CONSTRAINT check_ins_pkey PRIMARY KEY (id);
+
+--
 -- Name: club_memberships club_memberships_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5722,6 +7667,20 @@ ALTER TABLE ONLY public.consumed_sse_tickets
     ADD CONSTRAINT consumed_sse_tickets_pkey PRIMARY KEY (jti);
 
 --
+-- Name: departments departments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.departments
+    ADD CONSTRAINT departments_pkey PRIMARY KEY (id);
+
+--
+-- Name: email_deliveries email_deliveries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.email_deliveries
+    ADD CONSTRAINT email_deliveries_pkey PRIMARY KEY (id);
+
+--
 -- Name: event_audience_batches event_audience_batches_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5741,6 +7700,13 @@ ALTER TABLE ONLY public.event_awards
 
 ALTER TABLE ONLY public.event_clubs
     ADD CONSTRAINT event_clubs_pkey PRIMARY KEY (event_id, club_id);
+
+--
+-- Name: event_feedback event_feedback_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.event_feedback
+    ADD CONSTRAINT event_feedback_pkey PRIMARY KEY (id);
 
 --
 -- Name: event_form_fields event_form_fields_pkey; Type: CONSTRAINT; Schema: public; Owner: -
@@ -5813,6 +7779,13 @@ ALTER TABLE ONLY public.event_slug_history
     ADD CONSTRAINT event_slug_history_pkey PRIMARY KEY (id);
 
 --
+-- Name: event_staff event_staff_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.event_staff
+    ADD CONSTRAINT event_staff_pkey PRIMARY KEY (id);
+
+--
 -- Name: events events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5820,11 +7793,60 @@ ALTER TABLE ONLY public.events
     ADD CONSTRAINT events_pkey PRIMARY KEY (id);
 
 --
+-- Name: faq_items faq_items_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.faq_items
+    ADD CONSTRAINT faq_items_pkey PRIMARY KEY (id);
+
+--
+-- Name: fest_members fest_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fest_members
+    ADD CONSTRAINT fest_members_pkey PRIMARY KEY (id);
+
+--
+-- Name: fest_result_entries fest_result_entries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fest_result_entries
+    ADD CONSTRAINT fest_result_entries_pkey PRIMARY KEY (id);
+
+--
+-- Name: fest_results fest_results_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fest_results
+    ADD CONSTRAINT fest_results_pkey PRIMARY KEY (id);
+
+--
+-- Name: fests fests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fests
+    ADD CONSTRAINT fests_pkey PRIMARY KEY (id);
+
+--
 -- Name: field_definitions field_definitions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.field_definitions
     ADD CONSTRAINT field_definitions_pkey PRIMARY KEY (id);
+
+--
+-- Name: issue_reports issue_reports_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_reports
+    ADD CONSTRAINT issue_reports_pkey PRIMARY KEY (id);
+
+--
+-- Name: jobs jobs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.jobs
+    ADD CONSTRAINT jobs_pkey PRIMARY KEY (id);
 
 --
 -- Name: leadership_handover_requests leadership_handover_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
@@ -5860,6 +7882,62 @@ ALTER TABLE ONLY public.notification_preferences
 
 ALTER TABLE ONLY public.notifications
     ADD CONSTRAINT notifications_pkey PRIMARY KEY (id);
+
+--
+-- Name: organisations organisations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.organisations
+    ADD CONSTRAINT organisations_pkey PRIMARY KEY (id);
+
+--
+-- Name: organiser_posts organiser_posts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.organiser_posts
+    ADD CONSTRAINT organiser_posts_pkey PRIMARY KEY (id);
+
+--
+-- Name: participant_profiles participant_profiles_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.participant_profiles
+    ADD CONSTRAINT participant_profiles_pkey PRIMARY KEY (id);
+
+--
+-- Name: payment_order_reservations payment_order_reservations_idempotency_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.payment_order_reservations
+    ADD CONSTRAINT payment_order_reservations_idempotency_key_key UNIQUE (idempotency_key);
+
+--
+-- Name: payment_order_reservations payment_order_reservations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.payment_order_reservations
+    ADD CONSTRAINT payment_order_reservations_pkey PRIMARY KEY (registration_id);
+
+--
+-- Name: payment_order_reservations payment_order_reservations_receipt_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.payment_order_reservations
+    ADD CONSTRAINT payment_order_reservations_receipt_key UNIQUE (receipt);
+
+--
+-- Name: payments payments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.payments
+    ADD CONSTRAINT payments_pkey PRIMARY KEY (id);
+
+--
+-- Name: points_ledger points_ledger_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.points_ledger
+    ADD CONSTRAINT points_ledger_pkey PRIMARY KEY (id);
 
 --
 -- Name: project_contributors project_contributors_pkey; Type: CONSTRAINT; Schema: public; Owner: -
@@ -5939,6 +8017,13 @@ ALTER TABLE ONLY public.refresh_tokens
     ADD CONSTRAINT refresh_tokens_pkey PRIMARY KEY (id);
 
 --
+-- Name: registration_intents registration_intents_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.registration_intents
+    ADD CONSTRAINT registration_intents_pkey PRIMARY KEY (id);
+
+--
 -- Name: result_audit_logs result_audit_logs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5965,6 +8050,83 @@ ALTER TABLE ONLY public.result_notification_outbox
 
 ALTER TABLE ONLY public.result_reports
     ADD CONSTRAINT result_reports_pkey PRIMARY KEY (id);
+
+--
+-- Name: schedule_items schedule_items_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.schedule_items
+    ADD CONSTRAINT schedule_items_pkey PRIMARY KEY (id);
+
+--
+-- Name: sponsors sponsors_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sponsors
+    ADD CONSTRAINT sponsors_pkey PRIMARY KEY (id);
+
+--
+-- Name: staff_incident_activity staff_incident_activity_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_incident_activity
+    ADD CONSTRAINT staff_incident_activity_pkey PRIMARY KEY (id);
+
+--
+-- Name: staff_incidents staff_incidents_critical_notification_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_incidents
+    ADD CONSTRAINT staff_incidents_critical_notification_key_key UNIQUE (critical_notification_key);
+
+--
+-- Name: staff_incidents staff_incidents_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_incidents
+    ADD CONSTRAINT staff_incidents_pkey PRIMARY KEY (id);
+
+--
+-- Name: staff_shift_attendance staff_shift_attendance_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_shift_attendance
+    ADD CONSTRAINT staff_shift_attendance_pkey PRIMARY KEY (id);
+
+--
+-- Name: staff_shift_attendance staff_shift_attendance_unique_shift_staff; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_shift_attendance
+    ADD CONSTRAINT staff_shift_attendance_unique_shift_staff UNIQUE (shift_id, staff_user_id);
+
+--
+-- Name: staff_shift_audit staff_shift_audit_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_shift_audit
+    ADD CONSTRAINT staff_shift_audit_pkey PRIMARY KEY (id);
+
+--
+-- Name: staff_shifts staff_shifts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_shifts
+    ADD CONSTRAINT staff_shifts_pkey PRIMARY KEY (id);
+
+--
+-- Name: staff_task_activity staff_task_activity_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_task_activity
+    ADD CONSTRAINT staff_task_activity_pkey PRIMARY KEY (id);
+
+--
+-- Name: staff_tasks staff_tasks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_tasks
+    ADD CONSTRAINT staff_tasks_pkey PRIMARY KEY (id);
 
 --
 -- Name: student_achievements student_achievements_pkey; Type: CONSTRAINT; Schema: public; Owner: -
@@ -6007,6 +8169,13 @@ ALTER TABLE ONLY public.student_profiles
 
 ALTER TABLE ONLY public.student_slug_history
     ADD CONSTRAINT student_slug_history_pkey PRIMARY KEY (id);
+
+--
+-- Name: support_tickets support_tickets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.support_tickets
+    ADD CONSTRAINT support_tickets_pkey PRIMARY KEY (id);
 
 --
 -- Name: system_policies system_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
@@ -6223,6 +8392,30 @@ CREATE INDEX award_recipients_team_id_idx ON public.award_recipients USING btree
 CREATE INDEX award_recipients_user_id_idx ON public.award_recipients USING btree (user_id);
 
 --
+-- Name: certificates_event_id_user_id_kind_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX certificates_event_id_user_id_kind_key ON public.certificates USING btree (event_id, user_id, kind);
+
+--
+-- Name: certificates_user_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX certificates_user_id_idx ON public.certificates USING btree (user_id);
+
+--
+-- Name: check_ins_event_id_server_time_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX check_ins_event_id_server_time_idx ON public.check_ins USING btree (event_id, server_time);
+
+--
+-- Name: check_ins_event_id_user_id_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX check_ins_event_id_user_id_key ON public.check_ins USING btree (event_id, user_id);
+
+--
 -- Name: club_memberships_club_id_user_id_active_key; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -6259,6 +8452,24 @@ CREATE UNIQUE INDEX clubs_name_key ON public.clubs USING btree (name);
 CREATE INDEX consumed_sse_tickets_expires_at_idx ON public.consumed_sse_tickets USING btree (expires_at);
 
 --
+-- Name: departments_fest_id_slug_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX departments_fest_id_slug_key ON public.departments USING btree (fest_id, slug);
+
+--
+-- Name: email_deliveries_idempotency_key_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX email_deliveries_idempotency_key_key ON public.email_deliveries USING btree (idempotency_key);
+
+--
+-- Name: email_deliveries_status_created_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX email_deliveries_status_created_at_idx ON public.email_deliveries USING btree (status, created_at);
+
+--
 -- Name: event_audience_batches_event_id_batch_id_key; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -6269,6 +8480,18 @@ CREATE UNIQUE INDEX event_audience_batches_event_id_batch_id_key ON public.event
 --
 
 CREATE INDEX event_awards_revision_id_display_order_idx ON public.event_awards USING btree (revision_id, display_order);
+
+--
+-- Name: event_feedback_event_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX event_feedback_event_id_idx ON public.event_feedback USING btree (event_id);
+
+--
+-- Name: event_feedback_event_id_user_id_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX event_feedback_event_id_user_id_key ON public.event_feedback USING btree (event_id, user_id);
 
 --
 -- Name: event_form_fields_event_id_field_definition_id_legacy_key; Type: INDEX; Schema: public; Owner: -
@@ -6331,6 +8554,12 @@ CREATE UNIQUE INDEX event_registrations_event_user_idx ON public.event_registrat
 CREATE INDEX event_registrations_team_id_event_id_idx ON public.event_registrations USING btree (team_id, event_id);
 
 --
+-- Name: event_registrations_ticket_code_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX event_registrations_ticket_code_key ON public.event_registrations USING btree (ticket_code);
+
+--
 -- Name: event_registrations_user_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -6361,6 +8590,36 @@ CREATE INDEX event_slug_history_event_id_idx ON public.event_slug_history USING 
 CREATE UNIQUE INDEX event_slug_history_slug_key ON public.event_slug_history USING btree (slug);
 
 --
+-- Name: event_staff_event_id_user_id_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX event_staff_event_id_user_id_key ON public.event_staff USING btree (event_id, user_id);
+
+--
+-- Name: event_staff_event_user_active_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX event_staff_event_user_active_idx ON public.event_staff USING btree (event_id, user_id, active);
+
+--
+-- Name: event_staff_user_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX event_staff_user_id_idx ON public.event_staff USING btree (user_id);
+
+--
+-- Name: events_department_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX events_department_id_idx ON public.events USING btree (department_id);
+
+--
+-- Name: events_fest_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX events_fest_id_idx ON public.events USING btree (fest_id);
+
+--
 -- Name: events_search_vector_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -6385,6 +8644,54 @@ CREATE INDEX events_start_time_idx ON public.events USING btree (start_time);
 CREATE INDEX events_state_idx ON public.events USING btree (state);
 
 --
+-- Name: faq_items_fest_id_sort_order_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX faq_items_fest_id_sort_order_idx ON public.faq_items USING btree (fest_id, sort_order);
+
+--
+-- Name: fest_members_email_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX fest_members_email_idx ON public.fest_members USING btree (email);
+
+--
+-- Name: fest_members_fest_user_active_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX fest_members_fest_user_active_idx ON public.fest_members USING btree (fest_id, user_id, active);
+
+--
+-- Name: fest_members_unique_role; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX fest_members_unique_role ON public.fest_members USING btree (fest_id, email, fest_role, department_id);
+
+--
+-- Name: fest_members_user_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX fest_members_user_id_idx ON public.fest_members USING btree (user_id);
+
+--
+-- Name: fest_result_entries_result_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX fest_result_entries_result_id_idx ON public.fest_result_entries USING btree (result_id);
+
+--
+-- Name: fest_results_event_id_kind_version_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX fest_results_event_id_kind_version_key ON public.fest_results USING btree (event_id, kind, version);
+
+--
+-- Name: fests_slug_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX fests_slug_key ON public.fests USING btree (slug);
+
+--
 -- Name: field_definitions_key_key; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -6401,6 +8708,24 @@ CREATE INDEX idx_notification_jobs_poll ON public.notification_jobs USING btree 
 --
 
 CREATE INDEX idx_notification_jobs_processing ON public.notification_jobs USING btree (status, locked_at) WHERE (status = 'PROCESSING'::public."NotificationJobStatus");
+
+--
+-- Name: issue_reports_event_id_status_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX issue_reports_event_id_status_idx ON public.issue_reports USING btree (event_id, status);
+
+--
+-- Name: jobs_lifecycle_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX jobs_lifecycle_key ON public.jobs USING btree (((payload ->> 'lifecycleKey'::text))) WHERE ((kind = 'email.send'::text) AND (payload ? 'lifecycleKey'::text));
+
+--
+-- Name: jobs_status_run_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX jobs_status_run_at_idx ON public.jobs USING btree (status, run_at);
 
 --
 -- Name: leadership_handover_requests_club_id_idx; Type: INDEX; Schema: public; Owner: -
@@ -6449,6 +8774,72 @@ CREATE INDEX notifications_user_id_idx ON public.notifications USING btree (user
 --
 
 CREATE INDEX notifications_user_id_read_at_idx ON public.notifications USING btree (user_id, read_at);
+
+--
+-- Name: organisations_name_trgm_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX organisations_name_trgm_idx ON public.organisations USING gin (normalized_name public.gin_trgm_ops);
+
+--
+-- Name: organisations_normalized_name_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX organisations_normalized_name_key ON public.organisations USING btree (normalized_name);
+
+--
+-- Name: organiser_posts_fest_id_created_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX organiser_posts_fest_id_created_at_idx ON public.organiser_posts USING btree (fest_id, created_at DESC);
+
+--
+-- Name: participant_profiles_organisation_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX participant_profiles_organisation_id_idx ON public.participant_profiles USING btree (organisation_id);
+
+--
+-- Name: participant_profiles_user_id_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX participant_profiles_user_id_key ON public.participant_profiles USING btree (user_id);
+
+--
+-- Name: payments_gateway_order_id_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX payments_gateway_order_id_key ON public.payments USING btree (gateway_order_id);
+
+--
+-- Name: payments_idempotency_key_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX payments_idempotency_key_key ON public.payments USING btree (idempotency_key);
+
+--
+-- Name: payments_registration_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX payments_registration_id_idx ON public.payments USING btree (registration_id);
+
+--
+-- Name: payments_status_created_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX payments_status_created_at_idx ON public.payments USING btree (status, created_at);
+
+--
+-- Name: points_ledger_event_id_user_id_source_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX points_ledger_event_id_user_id_source_key ON public.points_ledger USING btree (event_id, user_id, source);
+
+--
+-- Name: points_ledger_user_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX points_ledger_user_id_idx ON public.points_ledger USING btree (user_id);
 
 --
 -- Name: project_contributors_invited_email_idx; Type: INDEX; Schema: public; Owner: -
@@ -6619,6 +9010,18 @@ CREATE UNIQUE INDEX refresh_tokens_token_hash_key ON public.refresh_tokens USING
 CREATE INDEX refresh_tokens_user_id_idx ON public.refresh_tokens USING btree (user_id);
 
 --
+-- Name: registration_intents_expires_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX registration_intents_expires_at_idx ON public.registration_intents USING btree (expires_at);
+
+--
+-- Name: registration_intents_user_status_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX registration_intents_user_status_idx ON public.registration_intents USING btree (user_id, status);
+
+--
 -- Name: result_audit_logs_actor_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -6653,6 +9056,114 @@ CREATE INDEX result_reports_result_set_id_status_idx ON public.result_reports US
 --
 
 CREATE UNIQUE INDEX result_reports_set_rev_reporter_key ON public.result_reports USING btree (result_set_id, revision_id, reporter_id) WHERE (reporter_id IS NOT NULL);
+
+--
+-- Name: schedule_items_fest_id_starts_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX schedule_items_fest_id_starts_at_idx ON public.schedule_items USING btree (fest_id, starts_at);
+
+--
+-- Name: sponsors_fest_id_sort_order_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sponsors_fest_id_sort_order_idx ON public.sponsors USING btree (fest_id, sort_order);
+
+--
+-- Name: staff_incident_activity_incident_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX staff_incident_activity_incident_idx ON public.staff_incident_activity USING btree (incident_id, created_at DESC);
+
+--
+-- Name: staff_incidents_event_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX staff_incidents_event_idx ON public.staff_incidents USING btree (event_id);
+
+--
+-- Name: staff_incidents_fest_dept_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX staff_incidents_fest_dept_idx ON public.staff_incidents USING btree (fest_id, department_id, status);
+
+--
+-- Name: staff_incidents_fest_status_sev_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX staff_incidents_fest_status_sev_idx ON public.staff_incidents USING btree (fest_id, status, severity, created_at DESC);
+
+--
+-- Name: staff_incidents_reporter_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX staff_incidents_reporter_idx ON public.staff_incidents USING btree (fest_id, reported_by);
+
+--
+-- Name: staff_shift_attendance_fest_staff_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX staff_shift_attendance_fest_staff_idx ON public.staff_shift_attendance USING btree (fest_id, staff_user_id);
+
+--
+-- Name: staff_shift_audit_shift_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX staff_shift_audit_shift_created_idx ON public.staff_shift_audit USING btree (shift_id, created_at DESC);
+
+--
+-- Name: staff_shifts_active_overlap_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX staff_shifts_active_overlap_idx ON public.staff_shifts USING btree (fest_id, assigned_to, starts_at, ends_at) WHERE (status = 'SCHEDULED'::text);
+
+--
+-- Name: staff_shifts_event_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX staff_shifts_event_idx ON public.staff_shifts USING btree (event_id);
+
+--
+-- Name: staff_shifts_fest_assigned_time_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX staff_shifts_fest_assigned_time_idx ON public.staff_shifts USING btree (fest_id, assigned_to, starts_at);
+
+--
+-- Name: staff_shifts_fest_dept_time_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX staff_shifts_fest_dept_time_idx ON public.staff_shifts USING btree (fest_id, department_id, starts_at);
+
+--
+-- Name: staff_task_activity_task_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX staff_task_activity_task_created_idx ON public.staff_task_activity USING btree (task_id, created_at DESC);
+
+--
+-- Name: staff_tasks_due_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX staff_tasks_due_at_idx ON public.staff_tasks USING btree (due_at) WHERE (status <> ALL (ARRAY['COMPLETED'::text, 'CANCELLED'::text]));
+
+--
+-- Name: staff_tasks_event_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX staff_tasks_event_idx ON public.staff_tasks USING btree (event_id);
+
+--
+-- Name: staff_tasks_fest_assigned_status_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX staff_tasks_fest_assigned_status_idx ON public.staff_tasks USING btree (fest_id, assigned_to, status);
+
+--
+-- Name: staff_tasks_fest_dept_status_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX staff_tasks_fest_dept_status_idx ON public.staff_tasks USING btree (fest_id, department_id, status);
 
 --
 -- Name: student_achievements_event_id_is_active_idx; Type: INDEX; Schema: public; Owner: -
@@ -6715,10 +9226,28 @@ CREATE UNIQUE INDEX student_slug_history_slug_key ON public.student_slug_history
 CREATE INDEX student_slug_history_user_id_idx ON public.student_slug_history USING btree (user_id);
 
 --
+-- Name: support_tickets_access_token_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX support_tickets_access_token_key ON public.support_tickets USING btree (access_token);
+
+--
+-- Name: support_tickets_fest_id_status_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX support_tickets_fest_id_status_idx ON public.support_tickets USING btree (fest_id, status);
+
+--
 -- Name: system_policies_published_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX system_policies_published_at_idx ON public.system_policies USING btree (published_at);
+
+--
+-- Name: teams_event_id_join_code_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX teams_event_id_join_code_key ON public.teams USING btree (event_id, join_code);
 
 --
 -- Name: teams_id_event_id_key; Type: INDEX; Schema: public; Owner: -
@@ -6823,10 +9352,34 @@ CREATE TRIGGER audit_attendance_records_trigger AFTER INSERT OR DELETE OR UPDATE
 CREATE TRIGGER audit_club_memberships_trigger AFTER INSERT OR DELETE OR UPDATE ON public.club_memberships FOR EACH ROW EXECUTE FUNCTION public.audit_club_membership_changes();
 
 --
+-- Name: club_memberships club_membership_sessions; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER club_membership_sessions AFTER INSERT OR UPDATE OF role, deleted_at ON public.club_memberships FOR EACH ROW WHEN (((CURRENT_USER = 'nst_app'::name) OR (public.current_user_id() IS NOT NULL))) EXECUTE FUNCTION public.apply_club_membership_sessions();
+
+--
 -- Name: users enforce_global_role_protection; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER enforce_global_role_protection BEFORE UPDATE ON public.users FOR EACH ROW EXECUTE FUNCTION public.prevent_global_role_escalation();
+
+--
+-- Name: certificates tekron_certificate_notice; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER tekron_certificate_notice AFTER INSERT OR UPDATE OF issued_at, revoked_at ON public.certificates FOR EACH ROW EXECUTE FUNCTION public.tekron_lifecycle_transition();
+
+--
+-- Name: events tekron_event_notice; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER tekron_event_notice AFTER UPDATE OF fest_visibility, location_name ON public.events FOR EACH ROW EXECUTE FUNCTION public.tekron_lifecycle_transition();
+
+--
+-- Name: fest_results tekron_result_notice; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER tekron_result_notice AFTER INSERT OR UPDATE OF status, published_at ON public.fest_results FOR EACH ROW EXECUTE FUNCTION public.tekron_lifecycle_transition();
 
 --
 -- Name: events trg_check_event_registration_mode_invariants; Type: TRIGGER; Schema: public; Owner: -
@@ -7048,6 +9601,55 @@ ALTER TABLE ONLY public.award_recipients
     ADD CONSTRAINT award_recipients_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON UPDATE CASCADE ON DELETE SET NULL;
 
 --
+-- Name: certificates certificates_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.certificates
+    ADD CONSTRAINT certificates_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.events(id) ON DELETE CASCADE;
+
+--
+-- Name: certificates certificates_revoked_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.certificates
+    ADD CONSTRAINT certificates_revoked_by_fkey FOREIGN KEY (revoked_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: certificates certificates_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.certificates
+    ADD CONSTRAINT certificates_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+--
+-- Name: check_ins check_ins_by_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.check_ins
+    ADD CONSTRAINT check_ins_by_user_id_fkey FOREIGN KEY (by_user_id) REFERENCES public.users(id);
+
+--
+-- Name: check_ins check_ins_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.check_ins
+    ADD CONSTRAINT check_ins_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.events(id) ON DELETE CASCADE;
+
+--
+-- Name: check_ins check_ins_registration_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.check_ins
+    ADD CONSTRAINT check_ins_registration_id_fkey FOREIGN KEY (registration_id) REFERENCES public.event_registrations(id) ON DELETE CASCADE;
+
+--
+-- Name: check_ins check_ins_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.check_ins
+    ADD CONSTRAINT check_ins_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+--
 -- Name: club_memberships club_memberships_club_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -7060,6 +9662,34 @@ ALTER TABLE ONLY public.club_memberships
 
 ALTER TABLE ONLY public.club_memberships
     ADD CONSTRAINT club_memberships_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON UPDATE CASCADE ON DELETE RESTRICT;
+
+--
+-- Name: departments departments_fest_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.departments
+    ADD CONSTRAINT departments_fest_id_fkey FOREIGN KEY (fest_id) REFERENCES public.fests(id) ON DELETE CASCADE;
+
+--
+-- Name: email_deliveries email_deliveries_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.email_deliveries
+    ADD CONSTRAINT email_deliveries_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.events(id) ON DELETE SET NULL;
+
+--
+-- Name: email_deliveries email_deliveries_payment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.email_deliveries
+    ADD CONSTRAINT email_deliveries_payment_id_fkey FOREIGN KEY (payment_id) REFERENCES public.payments(id) ON DELETE SET NULL;
+
+--
+-- Name: email_deliveries email_deliveries_registration_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.email_deliveries
+    ADD CONSTRAINT email_deliveries_registration_id_fkey FOREIGN KEY (registration_id) REFERENCES public.event_registrations(id) ON DELETE SET NULL;
 
 --
 -- Name: event_audience_batches event_audience_batches_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -7095,6 +9725,20 @@ ALTER TABLE ONLY public.event_clubs
 
 ALTER TABLE ONLY public.event_clubs
     ADD CONSTRAINT event_clubs_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.events(id) ON UPDATE CASCADE ON DELETE RESTRICT;
+
+--
+-- Name: event_feedback event_feedback_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.event_feedback
+    ADD CONSTRAINT event_feedback_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.events(id) ON DELETE CASCADE;
+
+--
+-- Name: event_feedback event_feedback_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.event_feedback
+    ADD CONSTRAINT event_feedback_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
 --
 -- Name: event_form_fields event_form_fields_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -7237,11 +9881,116 @@ ALTER TABLE ONLY public.event_slug_history
     ADD CONSTRAINT event_slug_history_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.events(id) ON UPDATE CASCADE ON DELETE CASCADE;
 
 --
+-- Name: event_staff event_staff_added_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.event_staff
+    ADD CONSTRAINT event_staff_added_by_fkey FOREIGN KEY (added_by) REFERENCES public.users(id);
+
+--
+-- Name: event_staff event_staff_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.event_staff
+    ADD CONSTRAINT event_staff_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.events(id) ON DELETE CASCADE;
+
+--
+-- Name: event_staff event_staff_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.event_staff
+    ADD CONSTRAINT event_staff_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+--
 -- Name: events events_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.events
     ADD CONSTRAINT events_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON UPDATE CASCADE ON DELETE RESTRICT;
+
+--
+-- Name: events events_department_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.events
+    ADD CONSTRAINT events_department_id_fkey FOREIGN KEY (department_id) REFERENCES public.departments(id);
+
+--
+-- Name: events events_fest_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.events
+    ADD CONSTRAINT events_fest_id_fkey FOREIGN KEY (fest_id) REFERENCES public.fests(id);
+
+--
+-- Name: faq_items faq_items_fest_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.faq_items
+    ADD CONSTRAINT faq_items_fest_id_fkey FOREIGN KEY (fest_id) REFERENCES public.fests(id) ON DELETE CASCADE;
+
+--
+-- Name: fest_members fest_members_department_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fest_members
+    ADD CONSTRAINT fest_members_department_id_fkey FOREIGN KEY (department_id) REFERENCES public.departments(id) ON DELETE SET NULL;
+
+--
+-- Name: fest_members fest_members_fest_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fest_members
+    ADD CONSTRAINT fest_members_fest_id_fkey FOREIGN KEY (fest_id) REFERENCES public.fests(id) ON DELETE CASCADE;
+
+--
+-- Name: fest_members fest_members_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fest_members
+    ADD CONSTRAINT fest_members_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: fest_result_entries fest_result_entries_handover_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fest_result_entries
+    ADD CONSTRAINT fest_result_entries_handover_by_fkey FOREIGN KEY (handover_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: fest_result_entries fest_result_entries_result_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fest_result_entries
+    ADD CONSTRAINT fest_result_entries_result_id_fkey FOREIGN KEY (result_id) REFERENCES public.fest_results(id) ON DELETE CASCADE;
+
+--
+-- Name: fest_result_entries fest_result_entries_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fest_result_entries
+    ADD CONSTRAINT fest_result_entries_team_id_fkey FOREIGN KEY (team_id) REFERENCES public.teams(id) ON DELETE SET NULL;
+
+--
+-- Name: fest_result_entries fest_result_entries_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fest_result_entries
+    ADD CONSTRAINT fest_result_entries_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: fest_results fest_results_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fest_results
+    ADD CONSTRAINT fest_results_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.events(id) ON DELETE CASCADE;
+
+--
+-- Name: fest_results fest_results_published_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fest_results
+    ADD CONSTRAINT fest_results_published_by_fkey FOREIGN KEY (published_by) REFERENCES public.users(id) ON DELETE SET NULL;
 
 --
 -- Name: field_definitions field_definitions_created_by_club_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -7256,6 +10005,27 @@ ALTER TABLE ONLY public.field_definitions
 
 ALTER TABLE ONLY public.event_registrations
     ADD CONSTRAINT fk_team_event FOREIGN KEY (team_id, event_id) REFERENCES public.teams(id, event_id);
+
+--
+-- Name: issue_reports issue_reports_department_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_reports
+    ADD CONSTRAINT issue_reports_department_id_fkey FOREIGN KEY (department_id) REFERENCES public.departments(id) ON DELETE SET NULL;
+
+--
+-- Name: issue_reports issue_reports_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_reports
+    ADD CONSTRAINT issue_reports_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.events(id) ON DELETE CASCADE;
+
+--
+-- Name: issue_reports issue_reports_reporter_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_reports
+    ADD CONSTRAINT issue_reports_reporter_id_fkey FOREIGN KEY (reporter_id) REFERENCES public.users(id);
 
 --
 -- Name: leadership_handover_requests leadership_handover_requests_club_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -7298,6 +10068,76 @@ ALTER TABLE ONLY public.notification_preferences
 
 ALTER TABLE ONLY public.notifications
     ADD CONSTRAINT notifications_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON UPDATE CASCADE ON DELETE RESTRICT;
+
+--
+-- Name: organisations organisations_alias_of_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.organisations
+    ADD CONSTRAINT organisations_alias_of_id_fkey FOREIGN KEY (alias_of_id) REFERENCES public.organisations(id) ON DELETE SET NULL;
+
+--
+-- Name: organisations organisations_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.organisations
+    ADD CONSTRAINT organisations_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: organiser_posts organiser_posts_author_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.organiser_posts
+    ADD CONSTRAINT organiser_posts_author_id_fkey FOREIGN KEY (author_id) REFERENCES public.users(id);
+
+--
+-- Name: organiser_posts organiser_posts_fest_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.organiser_posts
+    ADD CONSTRAINT organiser_posts_fest_id_fkey FOREIGN KEY (fest_id) REFERENCES public.fests(id) ON DELETE CASCADE;
+
+--
+-- Name: participant_profiles participant_profiles_organisation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.participant_profiles
+    ADD CONSTRAINT participant_profiles_organisation_id_fkey FOREIGN KEY (organisation_id) REFERENCES public.organisations(id) ON DELETE SET NULL;
+
+--
+-- Name: participant_profiles participant_profiles_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.participant_profiles
+    ADD CONSTRAINT participant_profiles_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+--
+-- Name: payment_order_reservations payment_order_reservations_registration_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.payment_order_reservations
+    ADD CONSTRAINT payment_order_reservations_registration_id_fkey FOREIGN KEY (registration_id) REFERENCES public.event_registrations(id) ON UPDATE CASCADE ON DELETE CASCADE;
+
+--
+-- Name: payments payments_registration_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.payments
+    ADD CONSTRAINT payments_registration_id_fkey FOREIGN KEY (registration_id) REFERENCES public.event_registrations(id) ON DELETE CASCADE;
+
+--
+-- Name: points_ledger points_ledger_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.points_ledger
+    ADD CONSTRAINT points_ledger_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.events(id) ON DELETE CASCADE;
+
+--
+-- Name: points_ledger points_ledger_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.points_ledger
+    ADD CONSTRAINT points_ledger_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
 --
 -- Name: project_contributors project_contributors_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -7412,6 +10252,27 @@ ALTER TABLE ONLY public.refresh_tokens
     ADD CONSTRAINT refresh_tokens_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON UPDATE CASCADE ON DELETE CASCADE;
 
 --
+-- Name: registration_intents registration_intents_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.registration_intents
+    ADD CONSTRAINT registration_intents_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.events(id) ON DELETE CASCADE;
+
+--
+-- Name: registration_intents registration_intents_registration_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.registration_intents
+    ADD CONSTRAINT registration_intents_registration_id_fkey FOREIGN KEY (registration_id) REFERENCES public.event_registrations(id) ON DELETE SET NULL;
+
+--
+-- Name: registration_intents registration_intents_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.registration_intents
+    ADD CONSTRAINT registration_intents_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+--
 -- Name: result_audit_logs result_audit_logs_actor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -7480,6 +10341,209 @@ ALTER TABLE ONLY public.result_reports
 
 ALTER TABLE ONLY public.result_reports
     ADD CONSTRAINT result_reports_revision_id_fkey FOREIGN KEY (revision_id) REFERENCES public.event_result_revisions(id) ON UPDATE CASCADE ON DELETE CASCADE;
+
+--
+-- Name: schedule_items schedule_items_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.schedule_items
+    ADD CONSTRAINT schedule_items_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.events(id) ON DELETE SET NULL;
+
+--
+-- Name: schedule_items schedule_items_fest_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.schedule_items
+    ADD CONSTRAINT schedule_items_fest_id_fkey FOREIGN KEY (fest_id) REFERENCES public.fests(id) ON DELETE CASCADE;
+
+--
+-- Name: sponsors sponsors_fest_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sponsors
+    ADD CONSTRAINT sponsors_fest_id_fkey FOREIGN KEY (fest_id) REFERENCES public.fests(id) ON DELETE CASCADE;
+
+--
+-- Name: staff_incident_activity staff_incident_activity_actor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_incident_activity
+    ADD CONSTRAINT staff_incident_activity_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+--
+-- Name: staff_incident_activity staff_incident_activity_incident_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_incident_activity
+    ADD CONSTRAINT staff_incident_activity_incident_id_fkey FOREIGN KEY (incident_id) REFERENCES public.staff_incidents(id) ON DELETE CASCADE;
+
+--
+-- Name: staff_incidents staff_incidents_assigned_to_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_incidents
+    ADD CONSTRAINT staff_incidents_assigned_to_fkey FOREIGN KEY (assigned_to) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+--
+-- Name: staff_incidents staff_incidents_department_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_incidents
+    ADD CONSTRAINT staff_incidents_department_id_fkey FOREIGN KEY (department_id) REFERENCES public.departments(id) ON DELETE RESTRICT;
+
+--
+-- Name: staff_incidents staff_incidents_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_incidents
+    ADD CONSTRAINT staff_incidents_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.events(id) ON DELETE SET NULL;
+
+--
+-- Name: staff_incidents staff_incidents_fest_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_incidents
+    ADD CONSTRAINT staff_incidents_fest_id_fkey FOREIGN KEY (fest_id) REFERENCES public.fests(id) ON DELETE CASCADE;
+
+--
+-- Name: staff_incidents staff_incidents_reported_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_incidents
+    ADD CONSTRAINT staff_incidents_reported_by_fkey FOREIGN KEY (reported_by) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+--
+-- Name: staff_shift_attendance staff_shift_attendance_fest_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_shift_attendance
+    ADD CONSTRAINT staff_shift_attendance_fest_id_fkey FOREIGN KEY (fest_id) REFERENCES public.fests(id) ON DELETE CASCADE;
+
+--
+-- Name: staff_shift_attendance staff_shift_attendance_recorded_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_shift_attendance
+    ADD CONSTRAINT staff_shift_attendance_recorded_by_fkey FOREIGN KEY (recorded_by) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+--
+-- Name: staff_shift_attendance staff_shift_attendance_shift_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_shift_attendance
+    ADD CONSTRAINT staff_shift_attendance_shift_id_fkey FOREIGN KEY (shift_id) REFERENCES public.staff_shifts(id) ON DELETE CASCADE;
+
+--
+-- Name: staff_shift_attendance staff_shift_attendance_staff_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_shift_attendance
+    ADD CONSTRAINT staff_shift_attendance_staff_user_id_fkey FOREIGN KEY (staff_user_id) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+--
+-- Name: staff_shift_audit staff_shift_audit_actor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_shift_audit
+    ADD CONSTRAINT staff_shift_audit_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+--
+-- Name: staff_shift_audit staff_shift_audit_attendance_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_shift_audit
+    ADD CONSTRAINT staff_shift_audit_attendance_id_fkey FOREIGN KEY (attendance_id) REFERENCES public.staff_shift_attendance(id) ON DELETE SET NULL;
+
+--
+-- Name: staff_shift_audit staff_shift_audit_shift_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_shift_audit
+    ADD CONSTRAINT staff_shift_audit_shift_id_fkey FOREIGN KEY (shift_id) REFERENCES public.staff_shifts(id) ON DELETE CASCADE;
+
+--
+-- Name: staff_shifts staff_shifts_assigned_to_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_shifts
+    ADD CONSTRAINT staff_shifts_assigned_to_fkey FOREIGN KEY (assigned_to) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+--
+-- Name: staff_shifts staff_shifts_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_shifts
+    ADD CONSTRAINT staff_shifts_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+--
+-- Name: staff_shifts staff_shifts_department_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_shifts
+    ADD CONSTRAINT staff_shifts_department_id_fkey FOREIGN KEY (department_id) REFERENCES public.departments(id) ON DELETE RESTRICT;
+
+--
+-- Name: staff_shifts staff_shifts_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_shifts
+    ADD CONSTRAINT staff_shifts_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.events(id) ON DELETE SET NULL;
+
+--
+-- Name: staff_shifts staff_shifts_fest_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_shifts
+    ADD CONSTRAINT staff_shifts_fest_id_fkey FOREIGN KEY (fest_id) REFERENCES public.fests(id) ON DELETE CASCADE;
+
+--
+-- Name: staff_task_activity staff_task_activity_actor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_task_activity
+    ADD CONSTRAINT staff_task_activity_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+--
+-- Name: staff_task_activity staff_task_activity_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_task_activity
+    ADD CONSTRAINT staff_task_activity_task_id_fkey FOREIGN KEY (task_id) REFERENCES public.staff_tasks(id) ON DELETE CASCADE;
+
+--
+-- Name: staff_tasks staff_tasks_assigned_to_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_tasks
+    ADD CONSTRAINT staff_tasks_assigned_to_fkey FOREIGN KEY (assigned_to) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+--
+-- Name: staff_tasks staff_tasks_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_tasks
+    ADD CONSTRAINT staff_tasks_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+--
+-- Name: staff_tasks staff_tasks_department_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_tasks
+    ADD CONSTRAINT staff_tasks_department_id_fkey FOREIGN KEY (department_id) REFERENCES public.departments(id) ON DELETE SET NULL;
+
+--
+-- Name: staff_tasks staff_tasks_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_tasks
+    ADD CONSTRAINT staff_tasks_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.events(id) ON DELETE SET NULL;
+
+--
+-- Name: staff_tasks staff_tasks_fest_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_tasks
+    ADD CONSTRAINT staff_tasks_fest_id_fkey FOREIGN KEY (fest_id) REFERENCES public.fests(id) ON DELETE CASCADE;
 
 --
 -- Name: student_achievements student_achievements_award_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -7571,6 +10635,34 @@ ALTER TABLE ONLY public.student_profiles
 
 ALTER TABLE ONLY public.student_slug_history
     ADD CONSTRAINT student_slug_history_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON UPDATE CASCADE ON DELETE CASCADE;
+
+--
+-- Name: support_tickets support_tickets_assigned_to_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.support_tickets
+    ADD CONSTRAINT support_tickets_assigned_to_fkey FOREIGN KEY (assigned_to) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: support_tickets support_tickets_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.support_tickets
+    ADD CONSTRAINT support_tickets_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.events(id) ON DELETE SET NULL;
+
+--
+-- Name: support_tickets support_tickets_fest_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.support_tickets
+    ADD CONSTRAINT support_tickets_fest_id_fkey FOREIGN KEY (fest_id) REFERENCES public.fests(id) ON DELETE CASCADE;
+
+--
+-- Name: support_tickets support_tickets_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.support_tickets
+    ADD CONSTRAINT support_tickets_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE SET NULL;
 
 --
 -- Name: system_policies system_policies_published_by_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -7853,7 +10945,9 @@ CREATE POLICY "Allow INSERT on project_moderation_actions" ON public.project_mod
 -- Name: project_reports Allow INSERT on project_reports; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY "Allow INSERT on project_reports" ON public.project_reports FOR INSERT WITH CHECK (true);
+CREATE POLICY "Allow INSERT on project_reports" ON public.project_reports FOR INSERT WITH CHECK (((reporter_id = public.current_user_id()) AND (EXISTS ( SELECT 1
+   FROM public.projects p
+  WHERE ((p.id = project_reports.project_id) AND (p.deleted_at IS NULL) AND (p.visibility = 'PUBLISHED'::public."ProjectVisibility"))))));
 
 --
 -- Name: projects Allow INSERT on projects; Type: POLICY; Schema: public; Owner: -
@@ -8502,6 +11596,12 @@ CREATE POLICY "Allow organizers to UPDATE event_forms" ON public.event_forms FOR
   WHERE ((ec.event_id = event_forms.event_id) AND (ec.is_primary = true) AND public.has_club_role(ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'CORE_MEMBER'::text]))))));
 
 --
+-- Name: event_registrations Allow owner UPDATE on event_registrations; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "Allow owner UPDATE on event_registrations" ON public.event_registrations FOR UPDATE USING (((user_id = public.current_user_id()) OR (current_setting('app.global_role'::text, true) = 'PLATFORM_ADMIN'::text))) WITH CHECK (((user_id = public.current_user_id()) OR (current_setting('app.global_role'::text, true) = 'PLATFORM_ADMIN'::text)));
+
+--
 -- Name: student_profiles Allow owners and admins to DELETE student_profiles; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -8641,6 +11741,12 @@ CREATE POLICY "Allow students, organizers, and admins to DELETE event_registra" 
    FROM (public.event_registrations er
      JOIN public.event_clubs ec ON ((ec.event_id = er.event_id)))
   WHERE ((er.id = event_registration_responses.event_registration_id) AND (ec.is_primary = true) AND public.has_club_role(ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'CORE_MEMBER'::text]))))));
+
+--
+-- Name: event_registrations Allow system SELECT on event_registrations; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "Allow system SELECT on event_registrations" ON public.event_registrations FOR SELECT USING ((current_setting('app.global_role'::text, true) = 'PLATFORM_ADMIN'::text));
 
 --
 -- Name: user_academic_profiles Allow users INSERT own user_academic_profiles; Type: POLICY; Schema: public; Owner: -
@@ -8933,6 +12039,18 @@ CREATE POLICY "Worker system select notifications" ON public.notifications FOR S
 ALTER TABLE public.announcements ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: app_configs; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.app_configs ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: app_configs app_configs_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY app_configs_read ON public.app_configs FOR SELECT USING (true);
+
+--
 -- Name: attendance_attempts; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -8961,6 +12079,12 @@ ALTER TABLE public.attendance_sessions ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: audit_logs audit_logs_fest_staff_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY audit_logs_fest_staff_read ON public.audit_logs FOR SELECT USING (public.is_fest_staff_global_reader(NULL::uuid));
 
 --
 -- Name: auth_events; Type: ROW SECURITY; Schema: public; Owner: -
@@ -9065,6 +12189,68 @@ CREATE POLICY award_recipients_select_policy ON public.award_recipients FOR SELE
   WHERE (ea.id = award_recipients.award_id)))));
 
 --
+-- Name: certificates; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.certificates ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: certificates certificates_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY certificates_read ON public.certificates FOR SELECT USING (true);
+
+--
+-- Name: check_ins; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.check_ins ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: check_ins check_ins_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY check_ins_read ON public.check_ins FOR SELECT USING (((user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) OR public.can_checkin(event_id) OR public.is_dept_staff(event_id)));
+
+--
+-- Name: payments claim_payment_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY claim_payment_read ON public.payments AS RESTRICTIVE FOR SELECT TO nst_worker USING ((((id)::text = ( SELECT public.worker_target('payment.refund'::text, 'paymentId'::text) AS worker_target)) OR (((id)::text = ( SELECT public.worker_target('email.send'::text, 'paymentId'::text) AS worker_target)) AND ((registration_id)::text = ( SELECT public.worker_target('email.send'::text, 'registrationId'::text) AS worker_target)))));
+
+--
+-- Name: payments claim_payment_write; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY claim_payment_write ON public.payments AS RESTRICTIVE FOR UPDATE TO nst_worker USING (((id)::text = ( SELECT public.worker_target('payment.refund'::text, 'paymentId'::text) AS worker_target))) WITH CHECK ((((id)::text = ( SELECT public.worker_target('payment.refund'::text, 'paymentId'::text) AS worker_target)) AND (status = ANY (ARRAY['REFUND_PENDING'::public."PaymentStatus", 'REFUNDED'::public."PaymentStatus"]))));
+
+--
+-- Name: event_registrations claim_registration_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY claim_registration_read ON public.event_registrations AS RESTRICTIVE FOR SELECT TO nst_worker USING ((((id)::text = ( SELECT public.worker_target('email.send'::text, 'registrationId'::text) AS worker_target)) OR ((deleted_at IS NULL) AND ((((event_id)::text = ( SELECT public.worker_target('waitlist.promote'::text, 'eventId'::text) AS worker_target)) AND (registration_status = ANY (ARRAY['WAITLISTED'::public."RegistrationStatus", 'REGISTERED'::public."RegistrationStatus", 'PENDING_PAYMENT'::public."RegistrationStatus"]))) OR ((current_setting('app.worker_claim'::text, true) = 'expiry'::text) AND (hold_expires_at < now()) AND (registration_status = ANY (ARRAY['PENDING_PAYMENT'::public."RegistrationStatus", 'EXPIRED'::public."RegistrationStatus"]))) OR ((current_setting('app.worker_claim'::text, true) = ('form/'::text || (event_id)::text)) AND (registration_status = 'REGISTERED'::public."RegistrationStatus") AND public.event_has_released_form(event_id))))));
+
+--
+-- Name: event_registrations claim_registration_write; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY claim_registration_write ON public.event_registrations AS RESTRICTIVE FOR UPDATE TO nst_worker USING (((deleted_at IS NULL) AND (((registration_status = 'WAITLISTED'::public."RegistrationStatus") AND ((event_id)::text = ( SELECT public.worker_target('waitlist.promote'::text, 'eventId'::text) AS worker_target))) OR ((current_setting('app.worker_claim'::text, true) = 'expiry'::text) AND (registration_status = 'PENDING_PAYMENT'::public."RegistrationStatus") AND (hold_expires_at < now()))))) WITH CHECK (((deleted_at IS NULL) AND (((registration_status = ANY (ARRAY['REGISTERED'::public."RegistrationStatus", 'PENDING_PAYMENT'::public."RegistrationStatus"])) AND ((event_id)::text = ( SELECT public.worker_target('waitlist.promote'::text, 'eventId'::text) AS worker_target))) OR ((current_setting('app.worker_claim'::text, true) = 'expiry'::text) AND (registration_status = 'EXPIRED'::public."RegistrationStatus") AND (hold_expires_at < now())))));
+
+--
+-- Name: users claim_user_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY claim_user_read ON public.users AS RESTRICTIVE FOR SELECT TO nst_worker USING ((((id)::text = ANY (ARRAY[( SELECT public.worker_target('email.send'::text, 'recipientId'::text) AS worker_target), ( SELECT public.worker_target('email.send'::text, 'staffUserId'::text) AS worker_target)])) OR (id = ( SELECT public.worker_email_recipient() AS worker_email_recipient)) OR (EXISTS ( SELECT
+   FROM public.notification_jobs n
+  WHERE ((n.status = 'PROCESSING'::public."NotificationJobStatus") AND ((n.payload ->> 'user_id'::text) = (users.id)::text))))));
+
+--
+-- Name: consumed_sse_tickets cleanup_ticket; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY cleanup_ticket ON public.consumed_sse_tickets FOR SELECT TO nst_worker USING ((expires_at <= now()));
+
+--
 -- Name: club_memberships; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -9075,6 +12261,82 @@ ALTER TABLE public.club_memberships ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.clubs ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: consumed_sse_tickets consume_ticket; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY consume_ticket ON public.consumed_sse_tickets FOR INSERT TO nst_app WITH CHECK (true);
+
+--
+-- Name: consumed_sse_tickets; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.consumed_sse_tickets ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: consumed_sse_tickets delete_expired_ticket; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY delete_expired_ticket ON public.consumed_sse_tickets FOR DELETE TO nst_worker USING ((expires_at <= now()));
+
+--
+-- Name: departments; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.departments ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: departments departments_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY departments_read ON public.departments FOR SELECT USING (true);
+
+--
+-- Name: email_deliveries; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.email_deliveries ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: email_deliveries email_deliveries_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY email_deliveries_read ON public.email_deliveries FOR SELECT USING ((current_setting('app.global_role'::text, true) = 'PLATFORM_ADMIN'::text));
+
+--
+-- Name: fest_result_entries entry_lead_delete; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY entry_lead_delete ON public.fest_result_entries FOR DELETE TO nst_app USING ((EXISTS ( SELECT
+   FROM public.fest_results f
+  WHERE ((f.id = fest_result_entries.result_id) AND (f.status = 'DRAFT'::public."FestResultStatus") AND public.tekron_event_lead(f.event_id)))));
+
+--
+-- Name: fest_result_entries entry_lead_handover; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY entry_lead_handover ON public.fest_result_entries FOR UPDATE TO nst_app USING ((EXISTS ( SELECT
+   FROM public.fest_results f
+  WHERE ((f.id = fest_result_entries.result_id) AND (f.status = 'PUBLISHED'::public."FestResultStatus") AND public.tekron_event_lead(f.event_id))))) WITH CHECK ((EXISTS ( SELECT
+   FROM public.fest_results f
+  WHERE ((f.id = fest_result_entries.result_id) AND (f.status = 'PUBLISHED'::public."FestResultStatus") AND public.tekron_event_lead(f.event_id)))));
+
+--
+-- Name: fest_result_entries entry_lead_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY entry_lead_insert ON public.fest_result_entries FOR INSERT TO nst_app WITH CHECK ((EXISTS ( SELECT
+   FROM public.fest_results f
+  WHERE ((f.id = fest_result_entries.result_id) AND (f.status = 'DRAFT'::public."FestResultStatus") AND public.tekron_event_lead(f.event_id)))));
+
+--
+-- Name: fest_result_entries entry_lead_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY entry_lead_read ON public.fest_result_entries FOR SELECT TO nst_app USING ((EXISTS ( SELECT
+   FROM public.fest_results f
+  WHERE ((f.id = fest_result_entries.result_id) AND public.tekron_event_lead(f.event_id)))));
 
 --
 -- Name: event_awards; Type: ROW SECURITY; Schema: public; Owner: -
@@ -9107,6 +12369,18 @@ CREATE POLICY event_awards_select_policy ON public.event_awards FOR SELECT USING
 --
 
 ALTER TABLE public.event_clubs ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: event_feedback; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.event_feedback ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: event_feedback event_feedback_self; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY event_feedback_self ON public.event_feedback USING (((current_setting('app.user_id'::text, true) = (user_id)::text) OR (current_setting('app.global_role'::text, true) = 'PLATFORM_ADMIN'::text)));
 
 --
 -- Name: event_form_fields; Type: ROW SECURITY; Schema: public; Owner: -
@@ -9201,16 +12475,154 @@ ALTER TABLE public.event_results ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.event_slug_history ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: event_staff; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.event_staff ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: event_staff event_staff_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY event_staff_read ON public.event_staff FOR SELECT USING (((user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) OR public.is_dept_staff(event_id)));
+
+--
 -- Name: events; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
 ALTER TABLE public.events ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: faq_items faq_cms_write; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY faq_cms_write ON public.faq_items USING (public.is_cms_manager(fest_id)) WITH CHECK (public.is_cms_manager(fest_id));
+
+--
+-- Name: faq_items; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.faq_items ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: faq_items faq_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY faq_read ON public.faq_items FOR SELECT USING (((visible = true) OR public.is_cms_manager(fest_id)));
+
+--
+-- Name: fest_members; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.fest_members ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: fest_members fest_members_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY fest_members_read ON public.fest_members FOR SELECT USING (((user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) OR public.is_fest_member(fest_id)));
+
+--
+-- Name: fest_members fest_members_staff_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY fest_members_staff_insert ON public.fest_members FOR INSERT WITH CHECK ((public.is_src(fest_id) OR (EXISTS ( SELECT 1
+   FROM public.fest_members fm
+  WHERE ((fm.fest_id = fest_members.fest_id) AND (fm.user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND (fm.active = true) AND (((fm.fest_role = 'HEAD'::public."FestRole") AND (fm.department_id = fest_members.department_id)) OR ((fm.fest_role = 'SUBHEAD'::public."FestRole") AND (fm.can_manage_volunteers = true) AND (fm.department_id = fest_members.department_id))))))));
+
+--
+-- Name: fest_members fest_members_staff_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY fest_members_staff_update ON public.fest_members FOR UPDATE USING ((public.is_src(fest_id) OR (EXISTS ( SELECT 1
+   FROM public.fest_members fm
+  WHERE ((fm.fest_id = fest_members.fest_id) AND (fm.user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND (fm.active = true) AND (((fm.fest_role = 'HEAD'::public."FestRole") AND (fm.department_id = fest_members.department_id)) OR ((fm.fest_role = 'SUBHEAD'::public."FestRole") AND (fm.can_manage_volunteers = true) AND (fm.department_id = fest_members.department_id))))))));
+
+--
+-- Name: fest_result_entries; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.fest_result_entries ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: fest_result_entries fest_result_entries_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY fest_result_entries_read ON public.fest_result_entries FOR SELECT USING ((EXISTS ( SELECT 1
+   FROM public.fest_results fr
+  WHERE ((fr.id = fest_result_entries.result_id) AND ((fr.status = 'PUBLISHED'::public."FestResultStatus") OR public.is_dept_staff(fr.event_id))))));
+
+--
+-- Name: fest_results; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.fest_results ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: fest_results fest_results_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY fest_results_read ON public.fest_results FOR SELECT USING (((status = 'PUBLISHED'::public."FestResultStatus") OR public.is_dept_staff(event_id)));
+
+--
+-- Name: fests; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.fests ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: fests fests_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY fests_read ON public.fests FOR SELECT USING (((status = 'PUBLISHED'::public."FestStatus") OR public.is_fest_member(id)));
+
+--
 -- Name: field_definitions; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
 ALTER TABLE public.field_definitions ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: issue_reports; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.issue_reports ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: issue_reports issue_reports_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY issue_reports_read ON public.issue_reports FOR SELECT USING (((reporter_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) OR public.is_dept_staff(event_id)));
+
+--
+-- Name: jobs; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.jobs ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: jobs jobs_app_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY jobs_app_insert ON public.jobs FOR INSERT TO nst_app WITH CHECK (true);
+
+--
+-- Name: jobs jobs_worker_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY jobs_worker_insert ON public.jobs FOR INSERT TO nst_worker WITH CHECK (((status = 'PENDING'::public."JobStatus") AND (((kind = 'waitlist.promote'::text) AND (((payload ->> 'eventId'::text) = public.worker_target('waitlist.promote'::text, 'eventId'::text)) OR ((current_setting('app.worker_claim'::text, true) = 'expiry'::text) AND (EXISTS ( SELECT
+   FROM public.event_registrations r
+  WHERE (((r.event_id)::text = (jobs.payload ->> 'eventId'::text)) AND (r.registration_status = 'EXPIRED'::public."RegistrationStatus") AND (r.hold_expires_at < now()))))))) OR ((kind = 'email.send'::text) AND (NOT (payload ?| ARRAY['recipientId'::text, 'staffUserId'::text])) AND ((((payload ->> 'category'::text) = 'WAITLIST_PROMOTED'::text) AND (NOT (payload ? 'paymentId'::text)) AND ((payload ->> 'eventId'::text) = public.worker_target('waitlist.promote'::text, 'eventId'::text)) AND (EXISTS ( SELECT
+   FROM public.event_registrations r
+  WHERE (((r.id)::text = (jobs.payload ->> 'registrationId'::text)) AND ((r.event_id)::text = (jobs.payload ->> 'eventId'::text)) AND (r.registration_status = ANY (ARRAY['REGISTERED'::public."RegistrationStatus", 'PENDING_PAYMENT'::public."RegistrationStatus"])))))) OR (((payload ->> 'category'::text) = 'CANCELLATION_REFUND'::text) AND ((payload ->> 'paymentId'::text) = public.worker_target('payment.refund'::text, 'paymentId'::text)) AND (EXISTS ( SELECT
+   FROM public.payments p
+  WHERE (((p.id)::text = (jobs.payload ->> 'paymentId'::text)) AND ((p.registration_id)::text = (jobs.payload ->> 'registrationId'::text)))))))))));
+
+--
+-- Name: jobs jobs_worker_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY jobs_worker_select ON public.jobs FOR SELECT TO nst_worker USING (((status = 'PENDING'::public."JobStatus") AND (kind = 'waitlist.promote'::text) AND ((payload ->> 'eventId'::text) = public.worker_target('waitlist.promote'::text, 'eventId'::text))));
 
 --
 -- Name: leadership_handover_requests; Type: ROW SECURITY; Schema: public; Owner: -
@@ -9241,6 +12653,149 @@ ALTER TABLE public.notification_preferences ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: organisations; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.organisations ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: organisations organisations_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY organisations_read ON public.organisations FOR SELECT USING (((hidden = false) OR (current_setting('app.global_role'::text, true) = 'PLATFORM_ADMIN'::text)));
+
+--
+-- Name: organiser_posts; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.organiser_posts ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: organiser_posts organiser_posts_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY organiser_posts_read ON public.organiser_posts FOR SELECT USING (public.is_fest_member(fest_id));
+
+--
+-- Name: payment_order_reservations own_order_finish; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY own_order_finish ON public.payment_order_reservations FOR DELETE TO nst_app USING ((EXISTS ( SELECT
+   FROM (public.payments p
+     JOIN public.event_registrations r ON ((r.id = p.registration_id)))
+  WHERE ((p.registration_id = payment_order_reservations.registration_id) AND (p.idempotency_key = payment_order_reservations.idempotency_key) AND (r.user_id = public.current_user_id())))));
+
+--
+-- Name: payment_order_reservations own_order_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY own_order_read ON public.payment_order_reservations FOR SELECT TO nst_app USING ((EXISTS ( SELECT
+   FROM public.event_registrations r
+  WHERE ((r.id = payment_order_reservations.registration_id) AND (r.user_id = public.current_user_id())))));
+
+--
+-- Name: payment_order_reservations own_order_reserve; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY own_order_reserve ON public.payment_order_reservations FOR INSERT TO nst_app WITH CHECK ((EXISTS ( SELECT
+   FROM public.event_registrations r
+  WHERE ((r.id = payment_order_reservations.registration_id) AND (r.user_id = public.current_user_id()) AND (r.registration_status = 'PENDING_PAYMENT'::public."RegistrationStatus") AND (r.deleted_at IS NULL) AND (r.price_quoted_paise = payment_order_reservations.amount_paise)))));
+
+--
+-- Name: participant_profiles; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.participant_profiles ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: participant_profiles participant_profiles_owner; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY participant_profiles_owner ON public.participant_profiles USING (((user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) OR (current_setting('app.global_role'::text, true) = 'PLATFORM_ADMIN'::text)));
+
+--
+-- Name: payment_order_reservations; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.payment_order_reservations ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: payments; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.payments ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: payments payments_fest_staff_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY payments_fest_staff_read ON public.payments FOR SELECT USING (public.is_fest_staff_global_reader(NULL::uuid));
+
+--
+-- Name: payments payments_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY payments_insert ON public.payments FOR INSERT WITH CHECK (((current_setting('app.global_role'::text, true) = 'PLATFORM_ADMIN'::text) OR (EXISTS ( SELECT 1
+   FROM public.event_registrations r
+  WHERE ((r.id = payments.registration_id) AND (r.user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid))))));
+
+--
+-- Name: payments payments_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY payments_read ON public.payments FOR SELECT USING (((EXISTS ( SELECT 1
+   FROM public.event_registrations r
+  WHERE ((r.id = payments.registration_id) AND (r.user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)))) OR (current_setting('app.global_role'::text, true) = 'PLATFORM_ADMIN'::text)));
+
+--
+-- Name: payments payments_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY payments_update ON public.payments FOR UPDATE USING (((current_setting('app.global_role'::text, true) = 'PLATFORM_ADMIN'::text) OR (EXISTS ( SELECT 1
+   FROM public.event_registrations r
+  WHERE ((r.id = payments.registration_id) AND (r.user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)))))) WITH CHECK (((current_setting('app.global_role'::text, true) = 'PLATFORM_ADMIN'::text) OR (EXISTS ( SELECT 1
+   FROM public.event_registrations r
+  WHERE ((r.id = payments.registration_id) AND (r.user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid))))));
+
+--
+-- Name: points_ledger; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.points_ledger ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: points_ledger points_ledger_checkin_participation_delete; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY points_ledger_checkin_participation_delete ON public.points_ledger FOR DELETE USING (((source = 'PARTICIPATION'::public."PointsSource") AND (EXISTS ( SELECT 1
+   FROM public.event_staff es
+  WHERE ((es.event_id = points_ledger.event_id) AND (es.user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND (es.can_checkin = true) AND (es.active = true))))));
+
+--
+-- Name: points_ledger points_ledger_checkin_participation_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY points_ledger_checkin_participation_insert ON public.points_ledger FOR INSERT WITH CHECK (((source = 'PARTICIPATION'::public."PointsSource") AND (EXISTS ( SELECT 1
+   FROM public.event_staff es
+  WHERE ((es.event_id = points_ledger.event_id) AND (es.user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND (es.can_checkin = true) AND (es.active = true))))));
+
+--
+-- Name: points_ledger points_ledger_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY points_ledger_read ON public.points_ledger FOR SELECT USING (((user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) OR (current_setting('app.global_role'::text, true) = 'PLATFORM_ADMIN'::text)));
+
+--
+-- Name: points_ledger points_ledger_src_write; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY points_ledger_src_write ON public.points_ledger USING ((EXISTS ( SELECT 1
+   FROM public.events e
+  WHERE ((e.id = points_ledger.event_id) AND public.is_src(e.fest_id))))) WITH CHECK ((EXISTS ( SELECT 1
+   FROM public.events e
+  WHERE ((e.id = points_ledger.event_id) AND public.is_src(e.fest_id)))));
 
 --
 -- Name: project_contributors; Type: ROW SECURITY; Schema: public; Owner: -
@@ -9309,6 +12864,36 @@ ALTER TABLE public.rate_limit_settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.refresh_tokens ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: registration_intents; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.registration_intents ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: registration_intents registration_intents_claim; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY registration_intents_claim ON public.registration_intents FOR UPDATE USING (((user_id IS NULL) AND (status = 'AWAITING_AUTH'::text))) WITH CHECK (((user_id IS NOT NULL) AND (current_setting('app.user_id'::text, true) = (user_id)::text)));
+
+--
+-- Name: registration_intents registration_intents_guest_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY registration_intents_guest_insert ON public.registration_intents FOR INSERT WITH CHECK ((((user_id IS NULL) AND (status = 'AWAITING_AUTH'::text)) OR ((user_id IS NOT NULL) AND (current_setting('app.user_id'::text, true) = (user_id)::text))));
+
+--
+-- Name: registration_intents registration_intents_self; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY registration_intents_self ON public.registration_intents USING ((((user_id IS NOT NULL) AND (current_setting('app.user_id'::text, true) = (user_id)::text)) OR (current_setting('app.global_role'::text, true) = 'PLATFORM_ADMIN'::text))) WITH CHECK ((((user_id IS NOT NULL) AND (current_setting('app.user_id'::text, true) = (user_id)::text)) OR (current_setting('app.global_role'::text, true) = 'PLATFORM_ADMIN'::text)));
+
+--
+-- Name: registration_intents registration_intents_unclaimed_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY registration_intents_unclaimed_select ON public.registration_intents FOR SELECT USING ((user_id IS NULL));
+
+--
 -- Name: result_audit_logs; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -9327,6 +12912,24 @@ CREATE POLICY result_audit_logs_insert_policy ON public.result_audit_logs FOR IN
 CREATE POLICY result_audit_logs_select_policy ON public.result_audit_logs FOR SELECT USING (public.is_event_results_manager(( SELECT event_result_sets.event_id
    FROM public.event_result_sets
   WHERE (event_result_sets.id = result_audit_logs.result_set_id))));
+
+--
+-- Name: fest_results result_lead_create; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY result_lead_create ON public.fest_results FOR INSERT TO nst_app WITH CHECK (((status = 'DRAFT'::public."FestResultStatus") AND public.tekron_event_lead(event_id)));
+
+--
+-- Name: fest_results result_lead_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY result_lead_read ON public.fest_results FOR SELECT TO nst_app USING (public.tekron_event_lead(event_id));
+
+--
+-- Name: fest_results result_lead_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY result_lead_update ON public.fest_results FOR UPDATE TO nst_app USING (public.tekron_event_lead(event_id)) WITH CHECK ((public.tekron_event_lead(event_id) AND ((status <> 'PUBLISHED'::public."FestResultStatus") OR (published_by = public.current_user_id()))));
 
 --
 -- Name: result_notification_outbox; Type: ROW SECURITY; Schema: public; Owner: -
@@ -9369,6 +12972,214 @@ CREATE POLICY result_reports_select_policy ON public.result_reports FOR SELECT U
 CREATE POLICY result_reports_update_policy ON public.result_reports FOR UPDATE USING (public.is_event_results_manager(( SELECT event_result_sets.event_id
    FROM public.event_result_sets
   WHERE (event_result_sets.id = result_reports.result_set_id))));
+
+--
+-- Name: schedule_items schedule_cms_write; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY schedule_cms_write ON public.schedule_items USING (public.is_cms_manager(fest_id)) WITH CHECK (public.is_cms_manager(fest_id));
+
+--
+-- Name: schedule_items; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.schedule_items ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: schedule_items schedule_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY schedule_read ON public.schedule_items FOR SELECT USING (((visible = true) OR public.is_cms_manager(fest_id)));
+
+--
+-- Name: sponsors; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sponsors ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: sponsors sponsors_cms_write; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY sponsors_cms_write ON public.sponsors USING (public.is_cms_manager(fest_id)) WITH CHECK (public.is_cms_manager(fest_id));
+
+--
+-- Name: sponsors sponsors_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY sponsors_read ON public.sponsors FOR SELECT USING (((visible = true) OR public.is_cms_manager(fest_id)));
+
+--
+-- Name: staff_incident_activity; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.staff_incident_activity ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: staff_incident_activity staff_incident_activity_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY staff_incident_activity_insert ON public.staff_incident_activity FOR INSERT WITH CHECK (((actor_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND (EXISTS ( SELECT 1
+   FROM public.staff_incidents i
+  WHERE ((i.id = staff_incident_activity.incident_id) AND public.can_view_staff_incident(i.fest_id, i.department_id, i.event_id, i.reported_by, i.assigned_to))))));
+
+--
+-- Name: staff_incident_activity staff_incident_activity_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY staff_incident_activity_select ON public.staff_incident_activity FOR SELECT USING ((EXISTS ( SELECT 1
+   FROM public.staff_incidents i
+  WHERE ((i.id = staff_incident_activity.incident_id) AND public.can_view_staff_incident(i.fest_id, i.department_id, i.event_id, i.reported_by, i.assigned_to)))));
+
+--
+-- Name: staff_incidents; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.staff_incidents ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: staff_incidents staff_incidents_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY staff_incidents_insert ON public.staff_incidents FOR INSERT WITH CHECK (((reported_by = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND public.can_report_staff_incident(fest_id, department_id, event_id)));
+
+--
+-- Name: staff_incidents staff_incidents_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY staff_incidents_select ON public.staff_incidents FOR SELECT USING (public.can_view_staff_incident(fest_id, department_id, event_id, reported_by, assigned_to));
+
+--
+-- Name: staff_incidents staff_incidents_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY staff_incidents_update ON public.staff_incidents FOR UPDATE USING (public.can_manage_staff_incident(fest_id, department_id, event_id)) WITH CHECK (public.can_manage_staff_incident(fest_id, department_id, event_id));
+
+--
+-- Name: staff_shift_attendance; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.staff_shift_attendance ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: staff_shift_attendance staff_shift_attendance_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY staff_shift_attendance_insert ON public.staff_shift_attendance FOR INSERT WITH CHECK (((recorded_by = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND (EXISTS ( SELECT 1
+   FROM public.staff_shifts s
+  WHERE ((s.id = staff_shift_attendance.shift_id) AND public.can_manage_staff_shift(s.fest_id, s.department_id))))));
+
+--
+-- Name: staff_shift_attendance staff_shift_attendance_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY staff_shift_attendance_select ON public.staff_shift_attendance FOR SELECT USING (((staff_user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) OR (EXISTS ( SELECT 1
+   FROM public.staff_shifts s
+  WHERE ((s.id = staff_shift_attendance.shift_id) AND public.can_manage_staff_shift(s.fest_id, s.department_id))))));
+
+--
+-- Name: staff_shift_attendance staff_shift_attendance_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY staff_shift_attendance_update ON public.staff_shift_attendance FOR UPDATE USING ((EXISTS ( SELECT 1
+   FROM public.staff_shifts s
+  WHERE ((s.id = staff_shift_attendance.shift_id) AND public.can_manage_staff_shift(s.fest_id, s.department_id))))) WITH CHECK (((recorded_by = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND (EXISTS ( SELECT 1
+   FROM public.staff_shifts s
+  WHERE ((s.id = staff_shift_attendance.shift_id) AND public.can_manage_staff_shift(s.fest_id, s.department_id))))));
+
+--
+-- Name: staff_shift_audit; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.staff_shift_audit ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: staff_shift_audit staff_shift_audit_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY staff_shift_audit_insert ON public.staff_shift_audit FOR INSERT WITH CHECK (((actor_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND (EXISTS ( SELECT 1
+   FROM public.staff_shifts s
+  WHERE ((s.id = staff_shift_audit.shift_id) AND public.can_view_staff_shift(s.fest_id, s.department_id, s.assigned_to, s.created_by))))));
+
+--
+-- Name: staff_shift_audit staff_shift_audit_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY staff_shift_audit_select ON public.staff_shift_audit FOR SELECT USING ((EXISTS ( SELECT 1
+   FROM public.staff_shifts s
+  WHERE ((s.id = staff_shift_audit.shift_id) AND public.can_view_staff_shift(s.fest_id, s.department_id, s.assigned_to, s.created_by)))));
+
+--
+-- Name: staff_shifts; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.staff_shifts ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: staff_shifts staff_shifts_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY staff_shifts_insert ON public.staff_shifts FOR INSERT WITH CHECK (((created_by = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND public.can_manage_staff_shift(fest_id, department_id)));
+
+--
+-- Name: staff_shifts staff_shifts_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY staff_shifts_select ON public.staff_shifts FOR SELECT USING (public.can_view_staff_shift(fest_id, department_id, assigned_to, created_by));
+
+--
+-- Name: staff_shifts staff_shifts_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY staff_shifts_update ON public.staff_shifts FOR UPDATE USING (public.can_manage_staff_shift(fest_id, department_id)) WITH CHECK (public.can_manage_staff_shift(fest_id, department_id));
+
+--
+-- Name: staff_task_activity; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.staff_task_activity ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: staff_task_activity staff_task_activity_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY staff_task_activity_insert ON public.staff_task_activity FOR INSERT WITH CHECK (((actor_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND (EXISTS ( SELECT 1
+   FROM public.staff_tasks t
+  WHERE ((t.id = staff_task_activity.task_id) AND public.can_view_staff_task(t.fest_id, t.department_id, t.assigned_to, t.created_by))))));
+
+--
+-- Name: staff_task_activity staff_task_activity_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY staff_task_activity_select ON public.staff_task_activity FOR SELECT USING ((EXISTS ( SELECT 1
+   FROM public.staff_tasks t
+  WHERE ((t.id = staff_task_activity.task_id) AND public.can_view_staff_task(t.fest_id, t.department_id, t.assigned_to, t.created_by)))));
+
+--
+-- Name: staff_tasks; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.staff_tasks ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: staff_tasks staff_tasks_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY staff_tasks_insert ON public.staff_tasks FOR INSERT WITH CHECK (((created_by = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND (public.is_src(fest_id) OR (EXISTS ( SELECT 1
+   FROM public.fest_members fm
+  WHERE ((fm.fest_id = staff_tasks.fest_id) AND (fm.user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND (fm.active = true) AND (((fm.fest_role = 'HEAD'::public."FestRole") AND (fm.department_id = staff_tasks.department_id)) OR ((fm.fest_role = 'SUBHEAD'::public."FestRole") AND (fm.can_manage_volunteers = true) AND (fm.department_id = staff_tasks.department_id)))))))));
+
+--
+-- Name: staff_tasks staff_tasks_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY staff_tasks_select ON public.staff_tasks FOR SELECT USING (public.can_view_staff_task(fest_id, department_id, assigned_to, created_by));
+
+--
+-- Name: staff_tasks staff_tasks_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY staff_tasks_update ON public.staff_tasks FOR UPDATE USING (public.can_view_staff_task(fest_id, department_id, assigned_to, created_by)) WITH CHECK (public.can_view_staff_task(fest_id, department_id, assigned_to, created_by));
 
 --
 -- Name: student_achievements; Type: ROW SECURITY; Schema: public; Owner: -
@@ -9425,6 +13236,38 @@ ALTER TABLE public.student_slug_history ENABLE ROW LEVEL SECURITY;
 CREATE POLICY student_slug_history_select_policy ON public.student_slug_history FOR SELECT USING ((((public.current_user_id() IS NOT NULL) AND (user_id = public.current_user_id())) OR (public.current_user_global_role() = ANY (ARRAY['PLATFORM_ADMIN'::text, 'FACULTY_ADMIN'::text]))));
 
 --
+-- Name: support_tickets; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.support_tickets ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: support_tickets support_tickets_create; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY support_tickets_create ON public.support_tickets FOR INSERT TO nst_app WITH CHECK (((access_token = NULLIF(current_setting('app.support_receipt'::text, true), ''::text)) AND (NOT (user_id IS DISTINCT FROM public.current_user_id())) AND (status = 'OPEN'::public."SupportTicketStatus") AND (assigned_to IS NULL) AND ((event_id IS NULL) OR (EXISTS ( SELECT 1
+   FROM public.events e
+  WHERE ((e.id = support_tickets.event_id) AND (e.fest_id = support_tickets.fest_id) AND (e.deleted_at IS NULL)))))));
+
+--
+-- Name: support_tickets support_tickets_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY support_tickets_read ON public.support_tickets FOR SELECT USING (((user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) OR public.is_fest_member(fest_id)));
+
+--
+-- Name: support_tickets support_tickets_receipt; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY support_tickets_receipt ON public.support_tickets FOR SELECT TO nst_app USING ((access_token = NULLIF(current_setting('app.support_receipt'::text, true), ''::text)));
+
+--
+-- Name: support_tickets support_tickets_staff_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY support_tickets_staff_update ON public.support_tickets FOR UPDATE USING (public.is_fest_staff_global_reader(fest_id)) WITH CHECK (public.is_fest_staff_global_reader(fest_id));
+
+--
 -- Name: system_policies; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -9467,6 +13310,12 @@ ALTER TABLE public.tekron_profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tekron_registrations ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: consumed_sse_tickets ticket_conflict_key; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY ticket_conflict_key ON public.consumed_sse_tickets FOR SELECT TO nst_app USING (true);
+
+--
 -- Name: user_academic_profiles; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -9477,6 +13326,68 @@ ALTER TABLE public.user_academic_profiles ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: audit_logs worker_audit_logs_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY worker_audit_logs_insert ON public.audit_logs FOR INSERT TO nst_worker WITH CHECK (true);
+
+--
+-- Name: email_deliveries worker_email_deliveries_all; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY worker_email_deliveries_all ON public.email_deliveries FOR SELECT TO nst_worker USING (true);
+
+--
+-- Name: email_deliveries worker_email_deliveries_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY worker_email_deliveries_insert ON public.email_deliveries FOR INSERT TO nst_worker WITH CHECK (true);
+
+--
+-- Name: email_deliveries worker_email_deliveries_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY worker_email_deliveries_update ON public.email_deliveries FOR UPDATE TO nst_worker USING (true) WITH CHECK (true);
+
+--
+-- Name: event_registrations worker_event_registrations_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY worker_event_registrations_update ON public.event_registrations FOR UPDATE TO nst_worker USING (true) WITH CHECK (true);
+
+--
+-- Name: events worker_events_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY worker_events_select ON public.events FOR SELECT TO nst_worker USING (true);
+
+--
+-- Name: payments worker_payments_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY worker_payments_select ON public.payments FOR SELECT TO nst_worker USING (true);
+
+--
+-- Name: payments worker_payments_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY worker_payments_update ON public.payments FOR UPDATE TO nst_worker USING (true) WITH CHECK (true);
+
+--
+-- Name: teams worker_teams_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY worker_teams_select ON public.teams FOR SELECT TO nst_worker USING (true);
+
+--
+-- Name: event_registrations worker_tekron_event_registrations_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY worker_tekron_event_registrations_select ON public.event_registrations FOR SELECT TO nst_worker USING ((EXISTS ( SELECT 1
+   FROM public.events e
+  WHERE ((e.id = event_registrations.event_id) AND (e.fest_id IS NOT NULL)))));
 
 --
 -- PostgreSQL database dump complete

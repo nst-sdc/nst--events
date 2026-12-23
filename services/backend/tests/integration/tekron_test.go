@@ -112,7 +112,7 @@ func (s *smtpSink) signInToken(t *testing.T, email string) string {
 	defer s.mu.Unlock()
 	msgs := s.sent[email]
 	for i := len(msgs) - 1; i >= 0; i-- {
-		if _, after, ok := strings.Cut(msgs[i], "/tekron/login#token="); ok {
+		if _, after, ok := strings.Cut(msgs[i], "/tekron-hub/login#token="); ok {
 			return strings.Fields(after)[0]
 		}
 	}
@@ -127,7 +127,7 @@ type tekronReq struct {
 }
 
 func doTekron(h http.Handler, r tekronReq) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(r.method, "/v1/tekron"+r.path, strings.NewReader(r.body))
+	req := httptest.NewRequest(r.method, "/v1/tekron-hub"+r.path, strings.NewReader(r.body))
 	req.Header.Set("X-App-Version", "1.0.0")
 	if !r.noPlatform {
 		req.Header.Set("X-Client-Platform", "web")
@@ -338,7 +338,7 @@ func TestTekronEndToEnd(t *testing.T) {
 		t.Fatalf("welcome mail to %s never sent (status %q)", email, status)
 		return ""
 	}
-	link := cfg.WebAppURL + "/tekron/login?email=" + url.QueryEscape(ext)
+	link := cfg.WebAppURL + "/tekron-hub/login?email=" + url.QueryEscape(ext)
 	if body := waitSent(ext); !strings.Contains(body, link) || !strings.Contains(body, "Hi Ext Student") {
 		t.Fatalf("welcome body = %q", body)
 	}

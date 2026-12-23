@@ -1,3 +1,4 @@
+import { limit } from '../lib/config.js';
 import { requireOptIn10k } from '../lib/config.js';
 import { browsingStep } from './02-browsing.js';
 import { registrationStep } from './03-registration.js';
@@ -73,12 +74,12 @@ export const options = {
     },
   },
   thresholds: {
-    'http_req_duration{scenario:browsing_vus}': ['p(95)<1000', 'p(99)<2500'],
-    'http_req_duration{scenario:registration_vus}': ['p(95)<1500'],
-    'http_req_duration{scenario:attendance_vus}': ['p(95)<1500'],
-    nst_registration_unexpected_error: ['rate<0.02'],
-    nst_attendance_unexpected_error: ['rate<0.02'],
-    nst_sse_hold_healthy: ['rate>0.95'],
+    'http_req_duration{scenario:browsing_vus}': [`p(95)<${limit('P95_MS', 1000)}`, `p(99)<${limit('P99_MS', 2500)}`],
+    'http_req_duration{scenario:registration_vus}': [`p(95)<${limit('P95_MS', 1500)}`],
+    'http_req_duration{scenario:attendance_vus}': [`p(95)<${limit('P95_MS', 1500)}`],
+    nst_registration_unexpected_error: [`rate<${limit('MAX_ERROR_RATE', 0.02, 1)}`],
+    nst_attendance_unexpected_error: [`rate<${limit('MAX_ERROR_RATE', 0.02, 1)}`],
+    nst_sse_hold_healthy: [`rate>${limit('MIN_SUCCESS_RATE', 0.95, 1)}`],
   },
 };
 

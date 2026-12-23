@@ -208,13 +208,38 @@ describe('Phase 1 Authentication Completion Tests', () => {
       expect(router.replace).toHaveBeenCalledWith('/(auth)');
     });
 
+    it('discards a refresh response after another account signs in', async () => {
+      await useAuthStore.getState().setSession('first', 'old', 'old-refresh');
+      mockFetch.mockImplementationOnce(async () => {
+        await useAuthStore.getState().setSession('second', 'current', 'current-refresh');
+        return { ok: true, json: async () => ({ access_token: 'late', refresh_token: 'late-refresh' }) };
+      });
+      expect(await useAuthStore.getState().refreshAccessToken()).toEqual({ status: 'TRANSIENT_ERROR' });
+      expect(mockSecureStorage.access_token).toBe('current');
+      expect(mockSecureStorage.refresh_token).toBe('current-refresh');
+      expect(useAuthStore.getState().userId).toBe('second');
+    });
+
+    it.each(['https://qa.invalid', '/(app)/../login', '/(app)/events?token=invalid'])(
+      'discards invalid persisted continuation %s',
+      async (path) => {
+        mockSecureStorage.pending_deep_link = path;
+        await useAuthStore.getState().initSession();
+        expect(useAuthStore.getState().pendingDeepLink).toBeNull();
+        expect(mockSecureStorage.pending_deep_link).toBeUndefined();
+      },
+    );
+
     it('resets refresh lock if refreshAccessToken rejects so subsequent 401s can retry', async () => {
       await useAuthStore.getState().setSession('user-uuid-789', 'expired-token', 'refresh-token');
 
       const refreshSpy = vi
         .spyOn(useAuthStore.getState(), 'refreshAccessToken')
         .mockRejectedValueOnce(new Error('Network glitch'))
-        .mockResolvedValueOnce({ status: 'SUCCESS', token: 'fresh-token' });
+        .mockImplementationOnce(async () => {
+          useAuthStore.setState({ accessToken: 'fresh-token' });
+          return { status: 'SUCCESS', token: 'fresh-token' };
+        });
 
       mockFetch
         .mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({}) })

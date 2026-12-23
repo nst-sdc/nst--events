@@ -14,6 +14,7 @@ import { useAppTheme } from '../../../src/store/theme-store';
 import { useUserProfile } from '../../../src/hooks/use-user-profile';
 import { useEvents } from '../../../src/hooks/use-events';
 import { useMyRegistrations } from '../../../src/hooks/use-registration';
+import { TekronRegistrations } from '../../../src/ui/TekronRegistrations';
 import { MobileShell } from '../../../src/ui/core/MobileShell';
 import { EventFeedRow, formatCategoryLabel } from '../../../src/ui/EventFeedRow';
 import { EventCardSkeleton } from '../../../src/ui/core/Skeleton';
@@ -242,6 +243,7 @@ export default function ExploreScreen() {
         />
       }
     >
+      <TekronRegistrations />
       {/* Search and Category Filters */}
       <View style={styles.filterContainer}>
         <View style={styles.searchRow}>

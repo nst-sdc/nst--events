@@ -77,7 +77,7 @@ export const GENDER_LABELS: Record<TekronGender, string> = {
 export async function tekronFetch<T = void>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE_URL}/v1/tekron${path}`, {
+    res = await fetch(`${API_BASE_URL}/v1/tekron-hub${path}`, {
       method: options.method ?? 'GET',
       headers: { 'Content-Type': 'application/json', 'X-Client-Platform': 'web' },
       credentials: 'include',
@@ -121,7 +121,7 @@ export function useTekronEvents() {
 export function useTekronAdminEvents(enabled: boolean) {
   return useQuery({
     queryKey: ['tekron', 'admin', 'events'],
-    queryFn: () => apiClient<{ data: TekronAdminEvent[] }>('/v1/tekron/admin/events').then((r) => r.data),
+    queryFn: () => apiClient<{ data: TekronAdminEvent[] }>('/v1/tekron-hub/admin/events').then((r) => r.data),
     enabled,
     retry: false,
   });
@@ -131,7 +131,7 @@ export function useTekronAdminEvents(enabled: boolean) {
 export function useTekronEmails(enabled: boolean) {
   return useQuery({
     queryKey: ['tekron', 'admin', 'emails'],
-    queryFn: () => apiClient<{ data: TekronEmail[] }>('/v1/tekron/admin/emails').then((r) => r.data),
+    queryFn: () => apiClient<{ data: TekronEmail[] }>('/v1/tekron-hub/admin/emails').then((r) => r.data),
     enabled,
     retry: false,
     refetchInterval: (query) => (query.state.data?.some((e) => e.status === 'queued') ? 1500 : false),

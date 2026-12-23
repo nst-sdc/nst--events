@@ -24,6 +24,12 @@ const nextConfig: NextConfig = {
           { key: 'Content-Security-Policy', value: "frame-ancestors 'none'; object-src 'none'" },
         ],
       },
+      {
+        source: '/tekron/staff/checkin',
+        headers: [
+          { key: 'Permissions-Policy', value: 'camera=(self), microphone=(), geolocation=()' },
+        ],
+      },
     ];
   },
   async rewrites() {

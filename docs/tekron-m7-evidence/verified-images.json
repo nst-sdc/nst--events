@@ -1,0 +1,72 @@
+{
+  "api": {
+    "local_index": "sha256:1f3e7ed0c3d066626e15421b48d0a5f94a6f310039c0e118064781e00a41d2a6",
+    "linux_amd64_manifest": "sha256:e1220139292df725bbd7c45e6267ebf7eb6b23587258c89ec422b22d7fd8f1bb",
+    "config": "sha256:753dc247773ca4acb9d1e88e3b2f62958551b9445108ecbdac788acd4e7000ac",
+    "verified_layers": 15,
+    "revision": "LOCAL-ONLY-M7.3-UNAPPROVED",
+    "attestation_manifest": "sha256:f67b62843c54bd336db611f129d43816fff4be812603dbd02bebf2367b2d10ac",
+    "statement": "sha256:7da9eaaca51feacd5e801d113e605be017e353cbfc7483e8babdc1631f5437dd",
+    "predicate": "https://slsa.dev/provenance/v0.2",
+    "subjects": [],
+    "base_sha256": [
+      "5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d",
+      "afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab"
+    ],
+    "context_sha256": "11526a3b450c8bba7c3e12a78a3f196d00b6dd0f378cf24530367f3599471fc2",
+    "frontend_sha256": "572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183",
+    "spdx_packages": 45
+  },
+  "worker": {
+    "local_index": "sha256:687eff1dd006cc13dc6bf0ef5ec1565721328ea7db373e07e9ea24c03b6cb610",
+    "linux_amd64_manifest": "sha256:4e6e670c420b7815532df672a89c585432e011c54f18f1d47cffe6504c05deaa",
+    "config": "sha256:98e742d0c713702bc211ac6a6babd2fa97d5b492d4488cc72a338f43c2012bf8",
+    "verified_layers": 15,
+    "revision": "LOCAL-ONLY-M7.3-UNAPPROVED",
+    "attestation_manifest": "sha256:cfaf192e18f4f9eea61d3e90a630d5c2e6ac52a17ab57611552b0f9250e88b6f",
+    "statement": "sha256:2a12afc015a8ba2e66e33a38eabc75e59a180c5eec1ce9dae2aa69591f0394ba",
+    "predicate": "https://slsa.dev/provenance/v0.2",
+    "subjects": [],
+    "base_sha256": [
+      "5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d",
+      "afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab"
+    ],
+    "context_sha256": "11526a3b450c8bba7c3e12a78a3f196d00b6dd0f378cf24530367f3599471fc2",
+    "frontend_sha256": "572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183",
+    "spdx_packages": 60
+  },
+  "migrate": {
+    "local_index": "sha256:0165353d75a0c80d3848fd63e855acf798ba533e0f53b274d2db0a876bd290cb",
+    "linux_amd64_manifest": "sha256:dc2a803ae494b18777cfd50a062dcd7ebc743ad090e6be7a67f1d6a79464d78d",
+    "config": "sha256:a27dd5f0704c7d5b8c98a5b8a2824a77633538d7a5403d3c1e3ab6ac426fb259",
+    "verified_layers": 11,
+    "revision": "LOCAL-ONLY-M7.3-UNAPPROVED",
+    "attestation_manifest": "sha256:8bcf3780bddbed8b5be9bfe4fb2ef84b9bb24cb2079b563c1b2f5c49b6dd7a18",
+    "statement": "sha256:76539ec5f7097a8cc54ba4f3add04881f4920f96041149f7372b12bda6d620b3",
+    "predicate": "https://slsa.dev/provenance/v0.2",
+    "subjects": [],
+    "base_sha256": [
+      "83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400"
+    ],
+    "context_sha256": "11526a3b450c8bba7c3e12a78a3f196d00b6dd0f378cf24530367f3599471fc2",
+    "frontend_sha256": "572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183",
+    "spdx_packages": 264
+  },
+  "dashboard": {
+    "local_index": "sha256:4c0e2dc2ea2dc552f8f13f86396af9f7a734f9d20210893c2209cd381217e401",
+    "linux_amd64_manifest": "sha256:be2d62f38f2a158e78567be82723c74cd2f050d9840e88e44cd472b624a940f2",
+    "config": "sha256:2b6d7a9d3ee330aeb730e53b3d500391f7fb13e108555174467ae8744407ac68",
+    "verified_layers": 8,
+    "revision": "LOCAL-ONLY-M7.2-UNAPPROVED",
+    "attestation_manifest": "sha256:312ba8b36bd848a14e284067831facbfbafbce1e576cb18c9a1be21708f4a900",
+    "statement": "sha256:d24f3bfc6f41ab27b0d6b7ff6a1d72876c8b5ef5943c5f50672f4a721df5b93d",
+    "predicate": "https://slsa.dev/provenance/v0.2",
+    "subjects": [],
+    "base_sha256": [
+      "83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400"
+    ],
+    "context_sha256": "11526a3b450c8bba7c3e12a78a3f196d00b6dd0f378cf24530367f3599471fc2",
+    "frontend_sha256": "572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183",
+    "spdx_packages": 239
+  }
+}

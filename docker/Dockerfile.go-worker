@@ -5,8 +5,6 @@ FROM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897
 
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
-ARG GIT_COMMIT=unknown
-ARG BUILD_DATE=unknown
 
 WORKDIR /src/services/backend
 
@@ -21,12 +19,12 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath \
-      -ldflags="-s -w -X main.commit=${GIT_COMMIT} -X main.buildDate=${BUILD_DATE}" \
+      -ldflags="-s -w" \
       -o /out/nst-worker ./cmd/worker
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab AS runner
 
-ARG GIT_COMMIT=unknown
+ARG GIT_COMMIT
 
 LABEL org.opencontainers.image.title="nst-worker" \
       org.opencontainers.image.description="NST-Events Go background notification and maintenance worker" \

@@ -1,3 +1,4 @@
+import Image from 'next/image';
 import React from 'react';
 import { Metadata } from 'next';
 import { notFound, permanentRedirect } from 'next/navigation';
@@ -307,9 +308,9 @@ export default async function PublicProjectDetailPage({ params }: PageProps) {
                   >
                     <div className="w-10 h-10 rounded-none bg-black dark:bg-[#12131a] border-2 border-black/30 dark:border-white/30 flex items-center justify-center text-white font-black font-['Syne',sans-serif] text-sm overflow-hidden shrink-0 shadow-[2px_2px_0px_#0057FF]">
                       {project.author?.avatar_url ? (
-                        <img
+                        <Image width={40} height={40} unoptimized
                           src={project.author.avatar_url}
-                          alt={project.author.name}
+                          alt=""
                           className="w-full h-full object-cover"
                         />
                       ) : (
@@ -328,9 +329,9 @@ export default async function PublicProjectDetailPage({ params }: PageProps) {
                   <div className="flex items-center space-x-3">
                     <div className="w-10 h-10 rounded-none bg-black dark:bg-[#12131a] border-2 border-black/30 dark:border-white/30 flex items-center justify-center text-white font-black font-['Syne',sans-serif] text-sm overflow-hidden shrink-0 shadow-[2px_2px_0px_#0057FF]">
                       {project.author?.avatar_url ? (
-                        <img
+                        <Image width={40} height={40} unoptimized
                           src={project.author.avatar_url}
-                          alt={project.author.name}
+                          alt=""
                           className="w-full h-full object-cover"
                         />
                       ) : (
@@ -484,9 +485,9 @@ export default async function PublicProjectDetailPage({ params }: PageProps) {
                   <div className="flex items-start gap-4 mb-4">
                     <div className="w-14 h-14 rounded-none bg-black dark:bg-[#12131a] border-2 border-black/30 dark:border-white/30 flex items-center justify-center text-white font-black font-['Syne',sans-serif] text-xl overflow-hidden shrink-0 shadow-[4px_4px_0px_#0057FF]">
                       {project.author?.avatar_url ? (
-                        <img
+                        <Image width={56} height={56} unoptimized
                           src={project.author.avatar_url}
-                          alt={project.author.name}
+                          alt=""
                           className="w-full h-full object-cover"
                         />
                       ) : (
@@ -542,7 +543,7 @@ export default async function PublicProjectDetailPage({ params }: PageProps) {
                       >
                         <div className="w-8 h-8 rounded-none bg-[#0057FF] flex items-center justify-center text-white font-black font-['Syne',sans-serif] text-xs overflow-hidden shrink-0 border border-black/20">
                           {project.author?.avatar_url ? (
-                            <img src={project.author.avatar_url} alt={project.author.name} className="w-full h-full object-cover" />
+                            <Image width={32} height={32} unoptimized src={project.author.avatar_url} alt="" className="w-full h-full object-cover" />
                           ) : (
                             creatorInitial
                           )}
@@ -573,7 +574,7 @@ export default async function PublicProjectDetailPage({ params }: PageProps) {
                           <>
                             <div className="w-8 h-8 rounded-none bg-zinc-200 dark:bg-zinc-800 border border-black/20 dark:border-white/20 flex items-center justify-center text-zinc-700 dark:text-zinc-300 font-black font-['Syne',sans-serif] text-xs overflow-hidden shrink-0">
                               {c.avatar_url ? (
-                                <img src={c.avatar_url} alt={c.name} className="w-full h-full object-cover" />
+                                <Image width={32} height={32} unoptimized src={c.avatar_url} alt="" className="w-full h-full object-cover" />
                               ) : (
                                 c.name ? c.name.charAt(0).toUpperCase() : 'C'
                               )}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -42,26 +43,58 @@ func Enqueue(ctx context.Context, tx pgx.Tx, p EnqueueParams) error {
 		metaJSON = string(raw)
 	}
 
-	return pgx.BeginFunc(ctx, tx, func(inner pgx.Tx) error {
-		var originalUID string
-		if err := inner.QueryRow(ctx, "SELECT COALESCE(current_setting('app.user_id', true), '')").Scan(&originalUID); err != nil {
-			return fmt.Errorf("read caller: %w", err)
-		}
-		if err := enqueueRecipient(ctx, inner, p, metaJSON); err != nil {
-			return err
-		}
-		if _, err := inner.Exec(ctx, "SELECT set_config('app.user_id', $1, true)", originalUID); err != nil {
-			return fmt.Errorf("restore caller: %w", err)
-		}
-		return nil
+	return withRecipient(ctx, tx, p.UserID, func() error {
+		return insertNotification(ctx, tx, p, metaJSON)
 	})
 }
 
-func enqueueRecipient(ctx context.Context, tx pgx.Tx, p EnqueueParams, metaJSON string) error {
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.user_id', $1, true)", p.UserID.String()); err != nil {
+// Restore before releasing the savepoint. PostgreSQL also rolls back SET LOCAL
+// on failure, even when the recipient statement aborted the subtransaction.
+func withRecipient(ctx context.Context, tx pgx.Tx, recipient uuid.UUID, fn func() error) (err error) {
+	var caller string
+	if err := tx.QueryRow(ctx, "SELECT coalesce(current_setting('app.user_id', true), '')").Scan(&caller); err != nil {
+		return fmt.Errorf("notifications: capture caller: %w", err)
+	}
+	if _, err := tx.Exec(ctx, "SAVEPOINT nst_enqueue_notif"); err != nil {
+		return fmt.Errorf("notifications: save caller context: %w", err)
+	}
+	released := false
+	defer func() {
+		if released {
+			return
+		}
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		if _, rbErr := tx.Exec(cleanup, "ROLLBACK TO SAVEPOINT nst_enqueue_notif"); rbErr != nil {
+			err = errors.Join(err, fmt.Errorf("notifications: rollback recipient: %w", rbErr))
+			// Do not allow continued use with an unknown effective identity.
+			if closeErr := tx.Conn().Close(cleanup); closeErr != nil {
+				err = errors.Join(err, fmt.Errorf("notifications: discard connection: %w", closeErr))
+			}
+			return
+		}
+		if _, releaseErr := tx.Exec(cleanup, "RELEASE SAVEPOINT nst_enqueue_notif"); releaseErr != nil {
+			err = errors.Join(err, fmt.Errorf("notifications: release rolled-back savepoint: %w", releaseErr))
+		}
+	}()
+	const setIdentity = "SELECT set_config('app.user_id', $1, true)"
+	if _, err := tx.Exec(ctx, setIdentity, recipient.String()); err != nil {
+		return fmt.Errorf("notifications: set recipient: %w", err)
+	}
+	if err := fn(); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(ctx, setIdentity, caller); err != nil {
+		return fmt.Errorf("notifications: restore caller: %w", err)
+	}
+	if _, err := tx.Exec(ctx, "RELEASE SAVEPOINT nst_enqueue_notif"); err != nil {
+		return fmt.Errorf("notifications: release recipient savepoint: %w", err)
+	}
+	released = true
+	return nil
+}
 
+func insertNotification(ctx context.Context, tx pgx.Tx, p EnqueueParams, metaJSON string) error {
 	pushEnabled := true
 	if p.PreferenceGate != "bypass" && p.PreferenceGate != "" {
 		var pEnabled, eRem, cAnn, aAlt bool
@@ -86,7 +119,7 @@ func enqueueRecipient(ctx context.Context, tx pgx.Tx, p EnqueueParams, metaJSON 
 				}
 			}
 		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return err
+			return fmt.Errorf("notifications: read preferences: %w", err)
 		}
 	}
 
@@ -105,7 +138,7 @@ func enqueueRecipient(ctx context.Context, tx pgx.Tx, p EnqueueParams, metaJSON 
 		RETURNING id
 	`, p.UserID, p.Title, p.Body, p.Type, metaJSON, idemKey).Scan(&notifID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return err
+		return fmt.Errorf("notifications: insert: %w", err)
 	}
 
 	if notifID != uuid.Nil {
@@ -122,7 +155,7 @@ func enqueueRecipient(ctx context.Context, tx pgx.Tx, p EnqueueParams, metaJSON 
 			ON CONFLICT (idempotency_key) DO NOTHING
 		`, p.Priority, notifID.String(), "job:"+idemKey, p.UserID.String(), p.Title, p.Body, metaJSON, p.Type)
 		if jErr != nil {
-			return jErr
+			return fmt.Errorf("notifications: enqueue push: %w", jErr)
 		}
 	}
 

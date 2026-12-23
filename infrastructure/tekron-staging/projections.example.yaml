@@ -1,0 +1,36 @@
+# Key contract only. Never apply, populate here or pass to the renderer.
+# Provision separately. No extra keys in envFrom Secrets.
+nst-api-secrets:
+  DATABASE_URL: "<nst_app-pooled-tls-dsn>"
+  DIRECT_DATABASE_URL: "<nst_app-direct-tls-dsn>"
+  JWT_SECRET: "<independent-signing-key>"
+  COOKIE_SECRET: "<independent-cookie-key>"
+  AUTH_EVENTS_IP_PEPPER: "<independent-telemetry-key>"
+  METRICS_TOKEN: "<independent-scraper-token>"
+  GOOGLE_CLIENT_ID: "<isolated-web-client-id>"
+  GOOGLE_CLIENT_SECRET: "<isolated-web-client-secret>"
+  GOOGLE_CALLBACK_URL: "<staging-origin>/auth/google/callback"
+nst-worker-secrets:
+  WORKER_DATABASE_URL: "<nst_worker-pooled-tls-dsn>"
+  EXPO_ACCESS_TOKEN: "<scoped-staging-push-token>"
+nst-db-admin-secrets:
+  DATABASE_URL: "<direct-tls-migration-owner-dsn>"
+ghcr-pull-secret:
+  .dockerconfigjson: "<staging-pull-only-reference>"
+ingressTLS:
+  tls.crt: "<staging-certificate-chain>"
+  tls.key: "<matching-private-key-reference>"
+dashboardBuild:
+  NODE_IMAGE: "<approved-node-alpine-reference-with-digest>"
+  GIT_COMMIT: "<approved-source-revision>"
+  API_INTERNAL_URL: "<same-internal-origin-as-render>"
+  NEXT_PUBLIC_API_URL: "<staging-origin>"
+  NEXT_PUBLIC_APP_URL: "<staging-origin>"
+mobileBuild:
+  EXPO_PUBLIC_API_URL: "<staging-origin>"
+  EXPO_PUBLIC_WEB_APP_URL: "<staging-origin>"
+  EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: "<same-web-audience-as-api>"
+  EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID: "<staging-ios-client>"
+  EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID: "<staging-android-client>"
+  EXPO_PUBLIC_SUPPORT_EMAIL: "<approved-support-contact>"
+  EXPO_PUBLIC_PRIVACY_POLICY_URL: "<approved-policy-link>"

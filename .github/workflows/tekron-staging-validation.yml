@@ -1,0 +1,56 @@
+name: Tekron staging build validation
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  local-images:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/tekron'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      KUBECONFIG: /dev/null
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Reproduce only the reviewed image context
+        run: |
+          (cd docs/tekron-m7-evidence && sha256sum -c SHA256SUMS)
+          python3 -m venv "$RUNNER_TEMP/m7"
+          "$RUNNER_TEMP/m7/bin/python" -m pip install --disable-pip-version-check PyYAML==6.0.5
+          "$RUNNER_TEMP/m7/bin/python" scripts/tekron_staging.py --context "$RUNNER_TEMP/context.tar"
+      - name: Build ephemeral candidates with synthetic origins
+        shell: bash
+        run: |
+          set -euo pipefail
+          for component in go-api go-worker migrate dashboard; do
+            args=()
+            if [[ "$component" == dashboard ]]; then
+              args+=(--build-arg NODE_IMAGE=node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
+                     --build-arg API_INTERNAL_URL=http://api-internal.m72.invalid
+                     --build-arg NEXT_PUBLIC_API_URL=https://api.m72.invalid
+                     --build-arg NEXT_PUBLIC_APP_URL=https://dashboard.m72.invalid)
+            fi
+            docker buildx build --load --platform linux/amd64 --iidfile "$RUNNER_TEMP/$component.id" \
+              --build-arg GIT_COMMIT=STAGING-VALIDATION-ONLY-UNAPPROVED "${args[@]}" \
+              -f "docker/Dockerfile.$component" - < "$RUNNER_TEMP/context.tar"
+            image=$(cat "$RUNNER_TEMP/$component.id")
+            test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = STAGING-VALIDATION-ONLY-UNAPPROVED
+            echo "$component $image"
+          done
+      - name: Inspect unstarted binaries and validate synthetic staging fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          export M7_BIN_DIR="$RUNNER_TEMP/commands"
+          mkdir "$M7_BIN_DIR"
+          for role in api worker; do
+            cid=$(docker create --pull=never --network none "$(cat "$RUNNER_TEMP/go-$role.id")")
+            docker cp "$cid:/usr/local/bin/nst-$role" "$M7_BIN_DIR/$role"
+            docker rm "$cid"
+          done
+          "$RUNNER_TEMP/m7/bin/python" -m unittest scripts.ci.tekron_staging_test

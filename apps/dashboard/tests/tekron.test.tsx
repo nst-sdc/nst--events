@@ -5,8 +5,8 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import TekronHubPage from '../app/tekron/page';
-import TekronLoginPage from '../app/tekron/login/page';
+import TekronHubPage from '../app/tekron-hub/page';
+import TekronLoginPage from '../app/tekron-hub/login/page';
 import { ProfileForm } from '../components/tekron/ProfileForm';
 import { formatRange, type TekronEvent, type TekronMe } from '../lib/tekron';
 
@@ -45,7 +45,7 @@ beforeEach(() => {
   calls.length = 0;
   router.replace.mockClear();
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
-    const path = String(url).split('/v1/tekron')[1];
+    const path = String(url).split('/v1/tekron-hub')[1];
     calls.push({ path, method: init.method!, credentials: init.credentials, body: init.body ? JSON.parse(String(init.body)) : undefined });
     if (path === '/me') return me ? Response.json(me) : Response.json({ detail: 'Sign in' }, { status: 401 });
     if (path === '/events') return Response.json({ data: [event({}), forum] });
@@ -78,7 +78,7 @@ describe('Tekron hub', () => {
   it('keeps signed-out visitors on the page instead of the campus login', async () => {
     me = null;
     show(<TekronHubPage />);
-    expect(await screen.findByRole('link', { name: 'Sign in with email' })).toHaveAttribute('href', '/tekron/login');
+    expect(await screen.findByRole('link', { name: 'Sign in with email' })).toHaveAttribute('href', '/tekron-hub/login');
     expect(await screen.findByText('Futures Forum')).toBeInTheDocument();
     expect(router.replace).not.toHaveBeenCalled();
   });
@@ -86,7 +86,7 @@ describe('Tekron hub', () => {
   it('sends a student without a profile to onboarding', async () => {
     me = student({ is_onboarded: false });
     show(<TekronHubPage />);
-    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/tekron/onboarding'));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/tekron-hub/onboarding'));
   });
 });
 

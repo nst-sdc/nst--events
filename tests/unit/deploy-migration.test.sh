@@ -11,6 +11,13 @@ SCRIPT="${REPO_ROOT}/scripts/deploy-migration.sh"
 RECOVER_SCRIPT="${REPO_ROOT}/scripts/recover-migration-lease.sh"
 
 
+# Include every pre-existing migration, even files outside Git's index.
+# A fixed count cannot detect replacement and breaks on a clean checkout.
+migration_snapshot() {
+  (cd "${REPO_ROOT}/packages/database/prisma/migrations" && shasum -a 256 */migration.sql)
+}
+MIGRATIONS_BEFORE=$(migration_snapshot)
+
 TEST_COUNT=0
 PASS_COUNT=0
 FAIL_COUNT=0
@@ -1268,11 +1275,11 @@ else
   fail "Prisma migration diff check" "Unexpected modified migration files: ${MIGRATION_MODIFIED}"
 fi
 
-UNTRACKED_MIGRATION_COUNT=$(git status --porcelain "${REPO_ROOT}/packages/database/prisma/migrations" | grep -c '^\?\?' || true)
-if [ "${UNTRACKED_MIGRATION_COUNT}" -eq 11 ]; then
-  pass "All 11 untracked migration folders from prior workstreams and forward RLS reconciliation are preserved intact"
+MIGRATIONS_AFTER=$(migration_snapshot)
+if [ "${MIGRATIONS_BEFORE}" = "${MIGRATIONS_AFTER}" ]; then
+  pass "Tracked and untracked migration paths and contents are unchanged"
 else
-  fail "Untracked migrations check" "Expected 11 untracked migrations, found: ${UNTRACKED_MIGRATION_COUNT}"
+  fail "Migration preservation" "Migration SQL was added, removed or changed during the suite"
 fi
 
 STAGED_DIFF=$(git diff --cached --name-only)

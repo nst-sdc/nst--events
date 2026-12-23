@@ -4938,7 +4938,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
-  /v1/tekron/events:
+  /v1/tekron-hub/events:
     get:
       operationId: listTekronEvents
       summary: List published Tekron events
@@ -4954,7 +4954,7 @@ paths:
         '400':
           $ref: '#/components/responses/BadRequest'
 
-  /v1/tekron/auth/request-link:
+  /v1/tekron-hub/auth/request-link:
     post:
       operationId: requestTekronSignInLink
       summary: Email a single-use Tekron sign-in link
@@ -4976,7 +4976,7 @@ paths:
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
-  /v1/tekron/auth/verify:
+  /v1/tekron-hub/auth/verify:
     post:
       operationId: verifyTekronSignInLink
       summary: Exchange a sign-in link token for a tekron_session cookie
@@ -4996,7 +4996,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
-  /v1/tekron/auth/logout:
+  /v1/tekron-hub/auth/logout:
     post:
       operationId: logoutTekron
       summary: End the Tekron session
@@ -5008,7 +5008,7 @@ paths:
         '400':
           $ref: '#/components/responses/BadRequest'
 
-  /v1/tekron/me:
+  /v1/tekron-hub/me:
     get:
       operationId: getTekronMe
       summary: Get the signed-in student profile and registrations
@@ -5027,7 +5027,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
-  /v1/tekron/profile:
+  /v1/tekron-hub/profile:
     put:
       operationId: saveTekronProfile
       summary: Complete or update the Tekron profile
@@ -5039,7 +5039,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/TekronProfileInput'
+              $ref: '#/components/schemas/TekronHubProfileInput'
       responses:
         '204':
           description: Success
@@ -5048,7 +5048,140 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
-  /v1/tekron/events/{id}/register:
+  /v1/app-config:
+    get:
+      operationId: getV1AppConfig
+      security: []
+      summary: Get remote app-config (tekronMode, theme, minAppVersion)
+      responses:
+        '200':
+          description: App configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TekronAppConfig'
+
+  /v1/fests/{slug}:
+    get:
+      operationId: getV1FestsBySlug
+      security: []
+      summary: Get fest details, departments, sponsors, schedule, and FAQs
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Fest payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/fests/{slug}/events:
+    get:
+      operationId: getV1FestsBySlugEvents
+      security: []
+      summary: List published events for a fest
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Fest events
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/fests/{slug}/events/{eventSlug}:
+    get:
+      operationId: getV1FestsBySlugEventsByEventSlug
+      security: []
+      summary: Get a single fest event by slug
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+        - name: eventSlug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Fest event
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/tekron/events/{id}/live:
+    get:
+      operationId: getV1TekronEventsByIdLive
+      security: []
+      summary: Get live seat counts and registration state for an event
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Live status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/organisations:
+    get:
+      operationId: getV1Organisations
+      security: []
+      summary: Search organisations for participant onboarding
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Organisation suggestions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/me/profile:
+    get:
+      operationId: getV1MeProfile
+      summary: Get current participant profile
+      responses:
+        '200':
+          description: Participant profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    patch:
+      operationId: patchV1MeProfile
+      summary: Create or update participant profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TekronProfileInput' }
+      responses:
+        '200':
+          description: Updated profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/tekron-hub/events/{id}/register:
     post:
       operationId: registerForTekronEvent
       summary: Register, or mark interest when registration happens on Unstop
@@ -5069,7 +5202,7 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
 
-  /v1/tekron/admin/dev-login:
+  /v1/tekron-hub/admin/dev-login:
     post:
       operationId: devLoginTekronAdmin
       summary: Local development only. Sign in the seeded admin
@@ -5087,7 +5220,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
-  /v1/tekron/admin/events:
+  /v1/tekron-hub/admin/events:
     get:
       operationId: listTekronAdminEvents
       summary: List all Tekron events with registration counts
@@ -5106,7 +5239,7 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
 
-  /v1/tekron/admin/emails:
+  /v1/tekron-hub/admin/emails:
     get:
       operationId: listTekronEmails
       summary: List recent welcome emails
@@ -5125,7 +5258,7 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
 
-  /v1/tekron/admin/events/{id}/import:
+  /v1/tekron-hub/admin/events/{id}/import:
     post:
       operationId: importTekronRegistrations
       summary: Import an Unstop registrations CSV
@@ -5154,8 +5287,1700 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /v1/me/terms:
+    post:
+      operationId: postV1MeTerms
+      summary: Accept current terms version
+      responses:
+        '200':
+          description: Terms accepted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/me:
+    delete:
+      operationId: deleteV1Me
+      summary: Delete current user account and anonymize PII
+      responses:
+        '200':
+          description: Account deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/tekron/events/{id}/register:
+    post:
+      operationId: postV1TekronEventsByIdRegister
+      summary: Solo register for a Tekron event
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Registration created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TekronBooking'
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v1/tekron/events/{id}/teams:
+    post:
+      operationId: postV1TekronEventsByIdTeams
+      summary: Create a team and register leader
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TekronTeam' }
+      responses:
+        '201':
+          description: Team created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TekronBooking'
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v1/tekron/events/{id}/teams/join-by-code:
+    post:
+      operationId: postV1TekronEventsByIdTeamsJoinByCode
+      summary: Join a team using 6-character join code
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TekronJoin' }
+      responses:
+        '201':
+          description: Joined team
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TekronBooking'
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v1/tekron/registrations/{id}:
+    delete:
+      operationId: deleteV1TekronRegistrationsById
+      summary: Cancel Tekron registration before check-in
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Cancelled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TekronCancellation'
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v1/tekron/me/registrations:
+    get:
+      operationId: getV1TekronMeRegistrations
+      summary: List current user's Tekron registrations
+      responses:
+        '200':
+          description: Registrations
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TekronRegistrationList'
+
+  /v1/registrations/{id}/payments:
+    post:
+      operationId: postV1RegistrationsByIdPayments
+      summary: Create payment gateway order for pending registration
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        '201':
+          description: Order created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TekronOrder'
+        '409': { $ref: '#/components/responses/Conflict' }
+        '200':
+          description: Replay of the original order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TekronOrder' }
+        '502':
+          description: ORDER_UNCERTAIN. Reconcile the durable receipt before another attempt. A pending reservation returns 409 ORDER_PENDING.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetails' }
+
+  /v1/payments/{id}/confirm:
+    post:
+      operationId: postV1PaymentsByIdConfirm
+      summary: Confirm client payment against gateway
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TekronConfirmation' }
+      responses:
+        '200':
+          description: Confirmed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TekronPaymentState'
+        '409': { $ref: '#/components/responses/Conflict' }
+        '502':
+          description: PAYMENT_UNVERIFIED. The provider could not confirm the payment.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetails' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/webhooks/payments:
+    post:
+      operationId: postV1WebhooksPayments
+      security:
+        - razorpaySignature: []
+        - gatewaySignature: []
+      description: Verify the raw signed JSON body before applying an event. The gateway header is a fallback when the Razorpay header is absent.
+      parameters:
+        - name: X-Razorpay-Event-Id
+          in: header
+          schema: { type: string }
+      summary: Handle payment gateway webhook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GenericObject' }
+      responses:
+        '200':
+          description: Acknowledged
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TekronWebhookAck'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v1/me/tickets/{regId}/secret:
+    get:
+      operationId: getV1MeTicketsByRegIdSecret
+      summary: Get owner-only ticket material or a short-lived mobile pass
+      parameters:
+        - name: regId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: format
+          in: query
+          schema: { type: string, enum: [qr] }
+          description: Use qr to receive only a rotating pass. Omit for the legacy response.
+      responses:
+        '200':
+          description: Confirmed ticket, private and no-store
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/TekronRotatingPass'
+                  - $ref: '#/components/schemas/TekronTicketMaterial'
+        '409': { $ref: '#/components/responses/Conflict' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /v1/events/{id}/check-ins:
+    post:
+      operationId: postV1EventsByIdCheckIns
+      summary: Perform QR or manual check-in
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TekronCheckIn' }
+      responses:
+        '201':
+          description: Checked in
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TekronCheckInReceipt'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v1/events/{id}/check-ins/search:
+    get:
+      operationId: getV1EventsByIdCheckInsSearch
+      summary: Search registrations for manual check-in
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: q
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Search results
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/events/{id}/check-in-stats:
+    get:
+      operationId: getV1EventsByIdCheckInStats
+      summary: Live check-in stats for an event
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Stats
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/events/{id}/swag-claim:
+    post:
+      operationId: postV1EventsByIdSwagClaim
+      summary: Claim event swag by registration ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TekronRegistrationReference' }
+      responses:
+        '200':
+          description: Claimed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v1/check-ins/{id}:
+    delete:
+      operationId: deleteV1CheckInsById
+      summary: Undo a check-in with written reason
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: reason
+          in: query
+          required: true
+          schema: { type: string, minLength: 3, maxLength: 500 }
+      responses:
+        '200':
+          description: Undone
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v1/fests/{slug}/leaderboard/people:
+    get:
+      operationId: getV1FestsBySlugLeaderboardPeople
+      security: []
+      summary: Fest people leaderboard
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Leaderboard
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/fests/{slug}/leaderboard/colleges:
+    get:
+      operationId: getV1FestsBySlugLeaderboardColleges
+      security: []
+      summary: Fest colleges leaderboard
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Colleges leaderboard
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/me/points:
+    get:
+      operationId: getV1MePoints
+      summary: Get current user's points breakdown
+      responses:
+        '200':
+          description: Points breakdown
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/verify/{id}:
+    get:
+      operationId: getV1VerifyById
+      security: []
+      summary: Verify a Tekron certificate publicly
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Verification status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/me/certificates:
+    get:
+      operationId: getV1MeCertificates
+      summary: List current user's certificates
+      responses:
+        '200':
+          description: Certificates
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/me/certificates/{id}/download:
+    get:
+      operationId: getV1MeCertificatesByIdDownload
+      summary: Download on-demand PDF certificate
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: PDF binary
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v1/support/tickets:
+    post:
+      operationId: postV1SupportTickets
+      security: [{}, { bearerAuth: [] }]
+      summary: Create a support ticket
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/support/tickets/{token}:
+    get:
+      operationId: getV1SupportTicketsByToken
+      security: []
+      summary: View support ticket by access token
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Ticket
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/me/roles:
+    get:
+      operationId: getV1StaffMeRoles
+      summary: List current user's fest roles
+      responses:
+        '200':
+          description: Fest roles
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/roster:
+    get:
+      operationId: getV1StaffRoster
+      summary: List CC roster
+      responses:
+        '200':
+          description: Roster
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: postV1StaffRoster
+      summary: Add or update CC roster member
+      responses:
+        '200':
+          description: Roster member
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/roster/{id}:
+    delete:
+      operationId: deleteV1StaffRosterById
+      summary: Remove CC roster member
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Removed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/departments:
+    get:
+      operationId: getV1StaffDepartments
+      summary: List fest departments
+      responses:
+        '200':
+          description: Departments
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: postV1StaffDepartments
+      summary: Create fest department
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/events:
+    get:
+      operationId: getV1StaffEvents
+      summary: List staff-scoped fest events
+      responses:
+        '200':
+          description: Events
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: postV1StaffEvents
+      summary: Reserved operation denied by current fest policy
+      responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/staff/events/{id}:
+    get:
+      operationId: getV1StaffEventsById
+      summary: Get Tekron event configuration and live stats
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Event and stats
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    patch:
+      operationId: patchV1StaffEventsById
+      summary: Reserved operation denied by current fest policy
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/staff/fests/{slug}/cms:
+    get:
+      operationId: getV1StaffFestsBySlugCms
+      summary: List all sponsors, schedule items, and FAQs for staff CMS
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: CMS items
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/fests/{slug}/sponsors:
+    post:
+      operationId: postV1StaffFestsBySlugSponsors
+      summary: Create fest sponsor
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '201':
+          description: Created sponsor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/sponsors/{id}:
+    patch:
+      operationId: patchV1StaffSponsorsById
+      summary: Update fest sponsor
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    delete:
+      operationId: deleteV1StaffSponsorsById
+      summary: Delete fest sponsor
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/fests/{slug}/schedule:
+    post:
+      operationId: postV1StaffFestsBySlugSchedule
+      summary: Create fest schedule item
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '201':
+          description: Created schedule item
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/schedule/{id}:
+    patch:
+      operationId: patchV1StaffScheduleById
+      summary: Update fest schedule item
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    delete:
+      operationId: deleteV1StaffScheduleById
+      summary: Delete fest schedule item
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/fests/{slug}/faqs:
+    post:
+      operationId: postV1StaffFestsBySlugFaqs
+      summary: Create fest FAQ item
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '201':
+          description: Created FAQ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/faqs/{id}:
+    patch:
+      operationId: patchV1StaffFaqsById
+      summary: Update fest FAQ item
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    delete:
+      operationId: deleteV1StaffFaqsById
+      summary: Delete fest FAQ item
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/events/{id}/staff:
+    get:
+      operationId: getV1StaffEventsByIdStaff
+      summary: List assigned event staff and eligible fest members
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Event staff list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: postV1StaffEventsByIdStaff
+      summary: Assign or update event staff check-in permission
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Assignment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/events/{id}/staff/{userId}:
+    delete:
+      operationId: deleteV1StaffEventsByIdStaffByUserId
+      summary: Revoke event staff permission
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Revoked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/events/{id}/publish:
+    post:
+      operationId: postV1StaffEventsByIdPublish
+      summary: Reserved operation denied by current fest policy
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/staff/events/{id}/unpublish:
+    post:
+      operationId: postV1StaffEventsByIdUnpublish
+      summary: Reserved operation denied by current fest policy
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/staff/events/{id}/end:
+    post:
+      operationId: postV1StaffEventsByIdEnd
+      summary: Reserved operation denied by current fest policy
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/staff/events/{id}/cancel:
+    post:
+      operationId: postV1StaffEventsByIdCancel
+      summary: Reserved operation denied by current fest policy
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/staff/events/{id}/results/{kind}:
+    put:
+      operationId: putV1StaffEventsByIdResultsByKind
+      summary: Save draft fest result
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: kind
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Draft saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/events/{id}/results/{kind}/publish:
+    post:
+      operationId: postV1StaffEventsByIdResultsByKindPublish
+      summary: Publish fest result and award points
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: kind
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Published
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/events/{id}/certificates/issue:
+    post:
+      operationId: postV1StaffEventsByIdCertificatesIssue
+      summary: Issue certificates for checked-in attendees
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/points/adjust:
+    post:
+      operationId: postV1StaffPointsAdjust
+      summary: Adjust points for a user (SRC only)
+      responses:
+        '200':
+          description: Adjusted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/payments:
+    get:
+      operationId: getV1StaffPayments
+      summary: List fest payments (SRC only)
+      responses:
+        '200':
+          description: Payments
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/payments/{id}/refund:
+    post:
+      operationId: postV1StaffPaymentsByIdRefund
+      summary: Reserved operation denied by current fest policy
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/staff/support/tickets:
+    get:
+      operationId: getV1StaffSupportTickets
+      summary: List fest support tickets
+      responses:
+        '200':
+          description: Tickets
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/support/tickets/{id}:
+    patch:
+      operationId: patchV1StaffSupportTicketsById
+      summary: Update support ticket status or assignee
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/registration-intents:
+    post:
+      operationId: postV1RegistrationIntents
+      security: []
+      summary: Create a guest or authenticated Tekron registration intent (does not reserve a seat)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TekronIntentInput' }
+      responses:
+        '201':
+          description: Intent created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/me/registration-intents/{id}:
+    get:
+      operationId: getV1MeRegistrationIntentsById
+      summary: Get registration intent with authoritative event and recovery state
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Intent details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    patch:
+      operationId: patchV1MeRegistrationIntentsById
+      summary: Update draft team name on a CREATE_TEAM registration intent
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TekronTeam' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    delete:
+      operationId: deleteV1MeRegistrationIntentsById
+      summary: Cancel an active registration intent
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Cancelled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/me/registration-intents/{id}/claim:
+    post:
+      operationId: postV1MeRegistrationIntentsByIdClaim
+      summary: Claim an unclaimed registration intent idempotently after authentication
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Claimed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/me/registration-intents/{id}/complete:
+    post:
+      operationId: postV1MeRegistrationIntentsByIdComplete
+      summary: Mark a registration intent completed for a verified matching registration
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TekronRegistrationReference' }
+      responses:
+        '200':
+          description: Completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/fests/{slug}/events/{eventSlug}/results:
+    get:
+      operationId: getV1FestsBySlugEventsByEventSlugResults
+      security: []
+      summary: List published results for a public Tekron event
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+        - name: eventSlug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Published results
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/events/{id}/results:
+    get:
+      operationId: getV1StaffEventsByIdResults
+      summary: List staff result drafts, published versions, and checked-in eligible participants
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Staff results payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/events/{id}/results/{kind}/withdraw:
+    post:
+      operationId: postV1StaffEventsByIdResultsByKindWithdraw
+      summary: Withdraw published results, reversing points and revoking winner certificates for FINAL
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: kind
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Withdrawn
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/events/{id}/timings:
+    patch:
+      operationId: patchV1StaffEventsByIdTimings
+      summary: Update only event timings (SRC_2YR/SRC_1YR all events, HEAD own department)
+      description: Start or end changes enqueue participant and staff notices in the audited transaction.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TekronTimingChange' }
+      responses:
+        '200':
+          description: Event timings updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/tasks/overview:
+    get:
+      operationId: getV1StaffTasksOverview
+      summary: Scoped task overview metrics for authenticated staff member
+      responses:
+        '200':
+          description: Task overview metrics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/tasks:
+    get:
+      operationId: getV1StaffTasks
+      summary: List tasks within authenticated staff member's scope
+      responses:
+        '200':
+          description: Task list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: postV1StaffTasks
+      summary: Create and assign a staff task within caller authority
+      responses:
+        '201':
+          description: Task created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/tasks/{id}:
+    get:
+      operationId: getV1StaffTasksById
+      summary: Get task details within caller scope
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Task details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    patch:
+      operationId: patchV1StaffTasksById
+      summary: Update task metadata (managers only, optimistic concurrency)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TekronTaskEdit' }
+      responses:
+        '200':
+          description: Task updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v1/staff/tasks/{id}/assign:
+    post:
+      operationId: postV1StaffTasksByIdAssign
+      summary: Reassign task owner (managers only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TekronTaskAssignment' }
+      responses:
+        '200':
+          description: Task reassigned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v1/staff/tasks/{id}/status:
+    post:
+      operationId: postV1StaffTasksByIdStatus
+      summary: Update task status (owner or authorised manager; cancel is manager-only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TekronTaskStatus' }
+      responses:
+        '200':
+          description: Task status updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v1/staff/tasks/{id}/activity:
+    get:
+      operationId: getV1StaffTasksByIdActivity
+      summary: Read immutable task activity history
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Task activity entries
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/shifts/overview:
+    get:
+      operationId: getV1StaffShiftsOverview
+      summary: Aggregated shift and staff attendance overview scoped to caller role
+      responses:
+        '200':
+          description: Shift overview metrics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/shifts/attendance/my:
+    get:
+      operationId: getV1StaffShiftsAttendanceMy
+      summary: List caller's own staff attendance history
+      responses:
+        '200':
+          description: Own attendance history
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/shifts:
+    get:
+      operationId: getV1StaffShifts
+      summary: List staff shifts visible to caller with optional filters
+      responses:
+        '200':
+          description: Shift list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: postV1StaffShifts
+      summary: Create and assign a staff shift with overlap prevention
+      responses:
+        '201':
+          description: Shift created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/shifts/{id}:
+    get:
+      operationId: getV1StaffShiftsById
+      summary: Get shift detail with attendance history
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Shift detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    patch:
+      operationId: patchV1StaffShiftsById
+      summary: Update shift schedule, instructions, or status
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Shift updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/shifts/{id}/assign:
+    post:
+      operationId: postV1StaffShiftsByIdAssign
+      summary: Reassign a staff shift while preserving attendance history
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Shift reassigned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/shifts/{id}/attendance:
+    post:
+      operationId: postV1StaffShiftsByIdAttendance
+      summary: Record staff shift check-in, check-out, or audited correction
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Staff attendance updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/shifts/{id}/audit:
+    get:
+      operationId: getV1StaffShiftsByIdAudit
+      summary: Read immutable shift and attendance audit history
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Shift audit entries
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/incidents/overview:
+    get:
+      operationId: getV1StaffIncidentsOverview
+      summary: Aggregated operational incident overview scoped to caller role
+      responses:
+        '200':
+          description: Incident overview metrics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/incidents:
+    get:
+      operationId: getV1StaffIncidents
+      summary: List operational incidents visible to caller
+      responses:
+        '200':
+          description: Incident list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: postV1StaffIncidents
+      summary: Report an operational incident within authorised scope
+      responses:
+        '201':
+          description: Incident reported
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/incidents/{id}:
+    get:
+      operationId: getV1StaffIncidentsById
+      summary: Get operational incident detail
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Incident detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    patch:
+      operationId: patchV1StaffIncidentsById
+      summary: Update incident status, severity, escalation, or resolution
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Incident updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/incidents/{id}/assign:
+    post:
+      operationId: postV1StaffIncidentsByIdAssign
+      summary: Assign or reassign incident owner
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Incident assigned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/incidents/{id}/activity:
+    get:
+      operationId: getV1StaffIncidentsByIdActivity
+      summary: Read immutable incident timeline
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Incident timeline entries
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/volunteer/overview:
+    get:
+      operationId: getV1StaffVolunteerOverview
+      summary: Mobile-first Volunteer Workspace overview (active event_staff assignments only)
+      responses:
+        '200':
+          description: Volunteer assignments overview
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/subhead/overview:
+    get:
+      operationId: getV1StaffSubheadOverview
+      summary: Aggregated SUBHEAD Operations Workbench overview (delegation-aware + global exceptions)
+      responses:
+        '200':
+          description: SUBHEAD operational overview
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/head/overview:
+    get:
+      operationId: getV1StaffHeadOverview
+      summary: Aggregated HEAD Department Console overview (own department only + global exceptions)
+      responses:
+        '200':
+          description: HEAD department operational overview
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/src/overview:
+    get:
+      operationId: getV1StaffSrcOverview
+      summary: Aggregated SRC Command Centre overview (SRC_2YR and SRC_1YR only)
+      responses:
+        '200':
+          description: SRC operational overview
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/audit-logs:
+    get:
+      operationId: getV1StaffAuditLogs
+      summary: List global audit logs (read-only for SRC_2YR, SRC_1YR, HEAD, SUBHEAD)
+      responses:
+        '200':
+          description: Audit log list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/refunds:
+    get:
+      operationId: getV1StaffRefunds
+      summary: List global refund history (read-only for SRC_2YR, SRC_1YR, HEAD, SUBHEAD)
+      responses:
+        '200':
+          description: Refund history list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/events/{id}/results/entries/{entryId}/handover:
+    patch:
+      operationId: patchV1StaffEventsByIdResultsEntriesByEntryIdHandover
+      summary: Update prize handover status for a result entry
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: entryId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Handover updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
+  /v1/me/feedback/{eventId}:
+    get:
+      operationId: getV1MeFeedbackByEventId
+      summary: Get current participant feedback status for an event
+      parameters:
+        - name: eventId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Feedback status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: postV1MeFeedbackByEventId
+      summary: Submit post-event feedback (1-5 rating) for a checked-in registered event
+      parameters:
+        - name: eventId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Feedback submitted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+
 components:
   securitySchemes:
+    razorpaySignature:
+      type: apiKey
+      in: header
+      name: X-Razorpay-Signature
+    gatewaySignature:
+      type: apiKey
+      in: header
+      name: X-Gateway-Signature
     bearerAuth:
       type: http
       scheme: bearer
@@ -5226,6 +7051,205 @@ components:
             $ref: '#/components/schemas/ProblemDetails'
 
   schemas:
+    TekronAppConfig:
+      type: object
+      additionalProperties: true
+      properties:
+        tekronMode: { type: boolean }
+        festSlug: { type: string }
+        minAppVersion: { type: string }
+        paymentsMode: { type: string }
+        termsVersion: { type: integer }
+        theme: { $ref: '#/components/schemas/GenericObject' }
+    TekronWebhookAck:
+      type: object
+      required: [received, duplicate]
+      properties:
+        received: { type: boolean }
+        duplicate: { type: boolean }
+    TekronRegistrationReference:
+      type: object
+      required: [registrationId]
+      properties:
+        registrationId: { type: string, format: uuid }
+    TekronIntentInput:
+      type: object
+      required: [eventId, action]
+      properties:
+        eventId: { type: string, format: uuid }
+        action: { type: string, enum: [INDIVIDUAL, CREATE_TEAM, JOIN_TEAM] }
+        teamName: { type: [string, "null"], description: Optional for CREATE_TEAM. Nonempty trimmed names must be 3–40 bytes. }
+    TekronCheckIn:
+      type: object
+      required: [method]
+      description: QR requires token. MANUAL requires registrationId.
+      properties:
+        method: { type: string, enum: [QR, MANUAL] }
+        registrationId: { type: string, format: uuid }
+        token: { type: string }
+        note: { type: [string, "null"] }
+        deviceId: { type: [string, "null"] }
+    TekronCheckInReceipt:
+      type: object
+      required: [checkInId, name, organisation, method, serverTime]
+      properties:
+        checkInId: { type: string, format: uuid }
+        name: { type: string }
+        organisation: { type: string }
+        teamName: { type: [string, "null"] }
+        method: { type: string }
+        serverTime: { type: string, format: date-time }
+    TekronTaskEdit:
+      type: object
+      properties:
+        version: { type: integer, description: Optional for older clients. A stale supplied version returns 409. }
+        title: { type: string }
+        description: { type: string }
+        priority: { type: string }
+        location: { type: string }
+        dueAt: { type: string, format: date-time }
+    TekronTaskAssignment:
+      type: object
+      required: [assignedTo]
+      properties:
+        version: { type: integer, description: Optional for older clients. A stale supplied version returns 409. }
+        assignedTo: { type: string, format: uuid }
+        note: { type: string }
+    TekronTaskStatus:
+      type: object
+      required: [status]
+      properties:
+        version: { type: integer, description: Optional for older clients. A stale supplied version returns 409. }
+        status: { type: string }
+        note: { type: string }
+    TekronTimingChange:
+      type: object
+      required: [reason]
+      properties:
+        startTime: { type: string, format: date-time }
+        endTime: { type: string, format: date-time }
+        registrationStartTime: { type: string, format: date-time }
+        registrationEndTime: { type: string, format: date-time }
+        reason: { type: string }
+    TekronProfileInput:
+      type: object
+      required: [fullName, acceptTerms]
+      properties:
+        fullName: { type: string }
+        phone: { type: string }
+        organisationName: { type: string }
+        organisationId: { type: [string, "null"], format: uuid }
+        yearOrRole: { type: [string, "null"] }
+        acceptTerms: { type: boolean }
+    TekronJoin:
+      type: object
+      required: [joinCode]
+      properties:
+        joinCode: { type: string, minLength: 6, maxLength: 6 }
+    TekronTeam:
+      type: object
+      required: [teamName]
+      properties:
+        teamName: { type: string }
+    TekronBooking:
+      type: object
+      required: [registrationId, status]
+      properties:
+        registrationId: { type: string, format: uuid }
+        holdExpiresAt: { type: [string, "null"], format: date-time }
+        clashes: { type: array, items: { type: object } }
+        status: { type: string, description: Only REGISTERED grants admission. WAITLISTED and PENDING_PAYMENT do not. }
+        ticketCode: { type: [string, "null"] }
+        teamName: { type: [string, "null"] }
+        teamId: { type: [string, "null"], format: uuid }
+        joinCode: { type: [string, "null"] }
+    TekronParticipantRegistration:
+      type: object
+      required: [id, eventId, eventTitle, startTime, status]
+      properties:
+        id: { type: string, format: uuid }
+        eventId: { type: string, format: uuid }
+        eventTitle: { type: string }
+        eventSlug: { type: string }
+        registrationType: { type: string }
+        startTime: { type: string, format: date-time }
+        locationName: { type: [string, "null"] }
+        checkedInAt: { type: [string, "null"], format: date-time }
+        status: { type: string, description: Only REGISTERED grants admission. WAITLISTED and PENDING_PAYMENT do not. }
+        ticketCode: { type: [string, "null"] }
+        teamName: { type: [string, "null"] }
+        teamId: { type: [string, "null"], format: uuid }
+        joinCode: { type: [string, "null"] }
+    TekronRegistrationList:
+      type: object
+      required: [registrations]
+      properties:
+        registrations: { type: array, items: { $ref: '#/components/schemas/TekronParticipantRegistration' } }
+    TekronCancellation:
+      type: object
+      required: [cancelled, refundQueued]
+      properties:
+        cancelled: { type: boolean }
+        refundQueued: { type: boolean, description: A queue receipt does not confirm settlement. }
+    TekronTicketMaterial:
+      type: object
+      required: [registrationId, ticketSecret, ticketCode, serverTime]
+      properties:
+        registrationId: { type: string, format: uuid }
+        ticketSecret: { type: string }
+        ticketCode: { type: string }
+        serverTime: { type: string, format: date-time }
+    TekronRotatingPass:
+      type: object
+      required: [token, refreshInMs]
+      properties:
+        token: { type: string }
+        refreshInMs: { type: integer, minimum: 1, maximum: 30000 }
+    TekronConfirmation:
+      type: object
+      required: [gatewayPaymentId, signature]
+      properties:
+        gatewayPaymentId: { type: string }
+        signature: { type: string }
+    TekronPaymentStatus:
+      type: string
+      enum: [CREATED, PAID, FAILED, MISMATCH, DISPUTED, REFUND_PENDING, REFUNDED]
+      description: PAID confirms capture. REFUND_PENDING awaits settlement and REFUNDED indicates settlement.
+    TekronPaymentRecord:
+      type: object
+      required: [id, registration_id, gateway, gateway_order_id, amount_paise, is_test, status, idempotency_key, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        registration_id: { type: string, format: uuid }
+        gateway: { type: string }
+        gateway_order_id: { type: string }
+        gateway_payment_id: { type: [string, "null"] }
+        amount_paise: { type: integer, format: int64 }
+        is_test: { type: boolean }
+        status: { $ref: '#/components/schemas/TekronPaymentStatus' }
+        idempotency_key: { type: string }
+        created_at: { type: string, format: date-time }
+    TekronGatewayOrder:
+      type: object
+      required: [gateway, gatewayOrderId, amountPaise, currency, checkoutPayload]
+      properties:
+        gateway: { type: string }
+        gatewayOrderId: { type: string }
+        amountPaise: { type: integer, format: int64 }
+        currency: { type: string }
+        checkoutPayload: { $ref: '#/components/schemas/GenericObject' }
+    TekronPaymentState:
+      type: object
+      required: [paymentId, status]
+      properties:
+        paymentId: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/TekronPaymentStatus' }
+    TekronOrder:
+      type: object
+      required: [payment, order]
+      properties:
+        payment: { $ref: '#/components/schemas/TekronPaymentRecord' }
+        order: { $ref: '#/components/schemas/TekronGatewayOrder' }
     ProblemDetails:
       type: object
       description: RFC 7807 Problem Details envelope emitted by Go and Node backends
@@ -5717,7 +7741,7 @@ components:
         is_onboarded:
           type: boolean
 
-    TekronProfileInput:
+    TekronHubProfileInput:
       type: object
       required: [name, age, gender, college, phone]
       properties:

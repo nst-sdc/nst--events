@@ -1,7 +1,8 @@
 'use client';
 /* eslint-disable react-hooks/set-state-in-effect, @typescript-eslint/no-explicit-any */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useTransition } from 'react';
+import Link from 'next/link';
 import { Layout, Menu, Avatar, Space, Dropdown, Typography, theme as antdTheme } from 'antd';
 import { 
   DashboardOutlined, 
@@ -25,6 +26,7 @@ import {
   FileProtectOutlined,
   SlidersOutlined,
   SecurityScanOutlined,
+  LoadingOutlined,
 } from '@ant-design/icons';
 import { useRouter, usePathname } from 'next/navigation';
 import { useTheme } from 'next-themes';
@@ -101,6 +103,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { token } = useToken();
   const [mounted, setMounted] = useState(false);
   const [isCreditsOpen, setIsCreditsOpen] = useState(false);
+  const [pendingPath, setPendingPath] = useState<string | null>(null);
+  const [isNavigating, startTransition] = useTransition();
   const { data: currentUser } = useCurrentUser();
 
   // Initialize global real-time notifications
@@ -109,6 +113,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  useEffect(() => {
+    setPendingPath(null);
+  }, [pathname]);
 
   const isDark = mounted && (resolvedTheme === 'dark' || (!resolvedTheme && theme === 'dark'));
 
@@ -196,6 +204,73 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   if (pathname.startsWith('/admin/rate-limits')) selectedKeys = ['/admin/rate-limits'];
   if (pathname.startsWith('/admin/traffic-security')) selectedKeys = ['/admin/traffic-security'];
 
+  // Prefetch sidebar routes after mount so tab switches feel instant
+  useEffect(() => {
+    const routes = new Set<string>(['/dashboard', '/events', '/clubs']);
+
+    if (isPlatformAdmin) {
+      [
+        '/admin',
+        '/admin/rate-limits',
+        '/admin/traffic-security',
+        '/admin/privacy-policy',
+        '/admin/audit-logs',
+        '/admin/queues',
+      ].forEach((route) => routes.add(route));
+    }
+    if (isAdmin) routes.add('/admin/analytics');
+    if (canApprove) routes.add('/admin/approvals');
+    if (canViewStudentDirectory(currentUser)) routes.add('/admin/users');
+    if (canViewAcademicCatalog(currentUser)) {
+      routes.add('/admin/academic-programs');
+      routes.add('/admin/academic-batches');
+    }
+
+    routes.forEach((route) => {
+      if (route !== pathname) router.prefetch?.(route);
+    });
+  }, [router, pathname, isPlatformAdmin, isAdmin, canApprove, currentUser]);
+
+  const prefetchRoute = (href: string) => {
+    if (href !== pathname) router.prefetch?.(href);
+  };
+
+  const handleMenuClick = ({ key }: { key: string }) => {
+    if (key === pathname) return;
+    prefetchRoute(key);
+    setPendingPath(key);
+    startTransition(() => {
+      router.push(key);
+    });
+  };
+
+  const isPendingNavigation = isNavigating || (!!pendingPath && pendingPath !== pathname);
+  const activeSelectedKeys = pendingPath && pendingPath !== pathname ? [pendingPath] : selectedKeys;
+
+  const decoratedMenuItems = menuItems.map((group: any) => {
+    if (group.type === 'group' && Array.isArray(group.children)) {
+      return {
+        ...group,
+        children: group.children.map((item: any) => ({
+          ...item,
+          label: (
+            <span
+              onMouseEnter={() => prefetchRoute(item.key)}
+              onFocus={() => prefetchRoute(item.key)}
+            >
+              {item.label}
+            </span>
+          ),
+          icon:
+            pendingPath && pendingPath !== pathname && pendingPath === item.key
+              ? <LoadingOutlined spin />
+              : item.icon,
+        })),
+      };
+    }
+    return group;
+  });
+
   const themeMenu = mounted ? [
     {
       key: 'theme-group',
@@ -243,16 +318,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           backgroundColor: token.colorBgContainer
         }}
       >
-        <div style={{ 
-          height: 60, 
-          display: 'flex', 
-          alignItems: 'center', 
-          gap: 10, 
-          padding: '0 16px', 
-          borderBottom: `1px solid ${token.colorBorderSecondary}`, 
-          flexShrink: 0,
-          backgroundColor: token.colorBgContainer
-        }}>
+        <Link
+          href="/dashboard"
+          aria-label="NST Events Dashboard"
+          style={{
+            height: 60,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            padding: '0 16px',
+            borderBottom: `1px solid ${token.colorBorderSecondary}`,
+            flexShrink: 0,
+            backgroundColor: token.colorBgContainer,
+            textDecoration: 'none',
+            cursor: 'pointer',
+          }}
+        >
           <div style={{ width: 32, height: 32, borderRadius: 10, background: 'linear-gradient(135deg, #2563EB, #0047FF)', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 4px 12px rgba(0, 87, 255, 0.35)', flexShrink: 0 }}>
             <NstLogoMark size={16} color="#FFFFFF" />
           </div>
@@ -261,18 +342,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <span style={{ color: token.colorText, fontWeight: 800, fontSize: 15, letterSpacing: '-0.02em', fontFamily: 'var(--font-sans), Inter, sans-serif' }}>NST</span>
               <span style={{ color: isDark ? '#7AA2FF' : '#0057FF', fontWeight: 800, fontSize: 15, letterSpacing: '-0.02em', fontFamily: 'var(--font-sans), Inter, sans-serif' }}>EVENTS</span>
             </div>
-            <span style={{ fontSize: 9, fontWeight: 600, letterSpacing: '0.1em', textTransform: 'uppercase', color: token.colorTextSecondary, marginTop: 3, fontFamily: 'var(--font-mono), monospace' }}>
+            <span style={{ fontSize: 9, fontWeight: 600, letterSpacing: '0.1em', textTransform: 'uppercase', color: token.colorTextSecondary, marginTop: 3, fontFamily: 'var(--font-mono), monospace', whiteSpace: 'nowrap' }}>
               STUDENT DEVELOPER CLUB
             </span>
           </div>
-        </div>
+        </Link>
         <div style={{ flex: 1, overflowY: 'auto' }}>
           <Menu 
             theme={isDark ? 'dark' : 'light'} 
             mode="inline" 
-            selectedKeys={selectedKeys}
-            onClick={({ key }) => router.push(key)}
-            items={menuItems}
+            selectedKeys={activeSelectedKeys}
+            onClick={handleMenuClick}
+            items={decoratedMenuItems}
             style={{ padding: '8px 4px', borderRight: 0, background: 'transparent' }}
           />
         </div>
@@ -286,7 +367,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             variant={isDark ? "terminal" : "compact"}
             size="sm"
             onClick={() => setIsCreditsOpen(true)}
-            className="w-full justify-center"
+            className="w-full justify-center whitespace-nowrap px-1.5 text-[9px] tracking-wide"
           />
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 6, fontSize: 10, color: token.colorTextSecondary, fontFamily: 'monospace' }}>
             <span>v{DASHBOARD_APP_VERSION}</span>
@@ -312,8 +393,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           lineHeight: '48px',
           background: token.colorBgContainer
         }}>
-          <div style={{ color: token.colorText, fontWeight: 500, fontSize: 14 }}>
-            {getPageTitle(pathname)}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: token.colorText, fontWeight: 500, fontSize: 14 }}>
+            {getPageTitle(pendingPath && pendingPath !== pathname ? pendingPath : pathname)}
+            {isPendingNavigation && <LoadingOutlined spin aria-label="Loading page" />}
           </div>
           <Space size="middle">
             <NotificationPopover />
@@ -377,7 +459,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </Dropdown>
           </Space>
         </Header>
-        <Content id="main-content" style={{ padding: '16px', overflow: 'auto' }}>
+        <Content id="main-content" aria-busy={isPendingNavigation} style={{ padding: '16px', overflow: 'auto', position: 'relative' }}>
+          {isPendingNavigation && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="sticky top-0 z-20 -mx-4 -mt-4 mb-3 h-0.5 animate-pulse bg-[#0057FF]"
+            >
+              <span className="sr-only">Loading page...</span>
+            </div>
+          )}
           {children}
         </Content>
       </Layout>

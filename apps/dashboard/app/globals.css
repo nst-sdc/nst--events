@@ -167,4 +167,35 @@ a:focus-visible {
   outline-offset: 2px;
 }
 
+/* Light-mode runtime contrast refinements (keeps :root tokens intact for theme tests) */
+html.light {
+  --surface-canvas: #F4F6FA;
+  --surface-sunken: #E8EDF4;
+  --text-primary: #090C12;
+  --text-secondary: #344054;
+  --text-muted: #475467;
+  --border-subtle: #CBD5E1;
+  --border-default: #98A2B3;
+
+  /* Darken default slate text utilities in light mode only */
+  --color-slate-400: #64748B;
+  --color-slate-500: #475467;
+  --color-slate-600: #344054;
+}
+
+/* Ant Design dropdowns and inputs: clearer borders and elevation in light mode */
+html.light .ant-dropdown-menu,
+html.light .ant-select-dropdown,
+html.light .ant-picker-dropdown .ant-picker-panel-container {
+  border: 1px solid #CBD5E1 !important;
+  box-shadow: 0 14px 36px -10px rgba(15, 23, 42, 0.22) !important;
+}
+
+html.light .ant-input,
+html.light .ant-input-affix-wrapper,
+html.light .ant-select-selector,
+html.light .ant-picker {
+  border-color: #CBD5E1 !important;
+}
+
 

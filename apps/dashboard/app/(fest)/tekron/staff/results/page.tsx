@@ -1,0 +1,611 @@
+'use client';
+
+import Link from 'next/link';
+import React, { useCallback, useEffect, useState } from 'react';
+import { tekronFetch } from '../../../../../lib/tekron-fetch';
+
+interface StaffEvent {
+  id: string;
+  title: string;
+  registrationType?: string;
+  festVisibility?: string;
+  departmentName?: string | null;
+}
+
+interface ResultEntry {
+  id?: string;
+  placement: number | null;
+  label: string;
+  userId: string;
+  userName?: string | null;
+  teamId: string;
+  teamName?: string | null;
+  points: number;
+  prizeNote: string;
+  prizeHandedOver?: boolean;
+  handoverNote?: string | null;
+}
+
+interface ResultGroup {
+  id: string;
+  kind: 'SHORTLIST' | 'FINAL';
+  status: string;
+  version: number;
+  publishedAt?: string | null;
+  entries: Array<{
+    id: string;
+    placement: number | null;
+    label?: string | null;
+    userId?: string | null;
+    userName?: string | null;
+    teamId?: string | null;
+    teamName?: string | null;
+    points: number;
+    prizeNote?: string | null;
+    prizeHandedOver: boolean;
+    handoverNote?: string | null;
+  }>;
+}
+
+interface EligiblePerson {
+  userId: string;
+  fullName: string;
+  email: string;
+}
+
+interface EligibleTeam {
+  teamId: string;
+  teamName: string;
+  joinCode: string;
+}
+
+export default function TekronStaffResultsPage() {
+  const [events, setEvents] = useState<StaffEvent[]>([]);
+  const [selectedEventId, setSelectedEventId] = useState('');
+  const [kind, setKind] = useState<'SHORTLIST' | 'FINAL'>('SHORTLIST');
+
+  const [results, setResults] = useState<ResultGroup[]>([]);
+  const [people, setPeople] = useState<EligiblePerson[]>([]);
+  const [teams, setTeams] = useState<EligibleTeam[]>([]);
+  const [draftEntries, setDraftEntries] = useState<ResultEntry[]>([]);
+
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [confirmWithdraw, setConfirmWithdraw] = useState(false);
+  const [withdrawReason, setWithdrawReason] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    tekronFetch('/v1/fests/tekron')
+      .then(async (res) => {
+        const festId = res.ok ? (await res.json())?.fest?.id : null;
+        if (!active || !festId) throw new Error('Fest unavailable');
+        return tekronFetch(`/v1/staff/events?festId=${encodeURIComponent(festId)}`);
+      })
+      .then(async (res) => {
+        if (!active) return;
+        if (!res.ok) {
+          setError('Unable to load authorized staff events.');
+          return;
+        }
+        const data = await res.json();
+        const list: StaffEvent[] = Array.isArray(data?.events) ? data.events : [];
+        setEvents(list);
+        if (list.length > 0) setSelectedEventId(list[0].id);
+      })
+      .catch(() => {
+        if (active) setError('Network error while loading events.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const [reloadTick, setReloadTick] = useState(0);
+
+  const fetchEventResults = useCallback(() => {
+    setReloadTick((t) => t + 1);
+  }, []);
+
+  const changeEvent = (id: string) => {
+    setSelectedEventId(id);
+    setResults([]);
+    setDraftEntries([]);
+    setPeople([]);
+    setTeams([]);
+    setNotice(null);
+    setConfirmWithdraw(false);
+    setWithdrawReason('');
+  };
+
+  useEffect(() => {
+    if (!selectedEventId) return;
+    let active = true;
+    tekronFetch(`/v1/staff/events/${selectedEventId}/results`)
+      .then(async (res) => {
+        if (!active) return;
+        const data = await res.json();
+        if (!active) return;
+        if (!res.ok) {
+          setError(data?.detail || data?.title || 'Failed to load results.');
+          return;
+        }
+        setError(null);
+        const groups: ResultGroup[] = Array.isArray(data?.results) ? data.results : [];
+        setResults(groups);
+        setPeople(Array.isArray(data?.eligiblePeople) ? data.eligiblePeople : []);
+        setTeams(Array.isArray(data?.eligibleTeams) ? data.eligibleTeams : []);
+        const activeGroup = groups.find((g) => g.kind === kind);
+        setDraftEntries(
+          activeGroup
+            ? activeGroup.entries.map((e) => ({
+                id: e.id,
+                placement: e.placement,
+                label: e.label ?? '',
+                userId: e.userId ?? '',
+                userName: e.userName,
+                teamId: e.teamId ?? '',
+                teamName: e.teamName,
+                points: e.points,
+                prizeNote: e.prizeNote ?? '',
+                prizeHandedOver: e.prizeHandedOver,
+                handoverNote: e.handoverNote,
+              }))
+            : []
+        );
+      })
+      .catch(() => {
+        if (active) setError('Network error while loading event results.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedEventId, kind, reloadTick]);
+
+  const activeGroup = results.find((g) => g.kind === kind);
+  const addEntry = () => {
+    setDraftEntries((prev) => [
+      ...prev,
+      {
+        placement: prev.length + 1,
+        label: prev.length === 0 ? '1st Place' : prev.length === 1 ? '2nd Place' : `${prev.length + 1}th Place`,
+        userId: '',
+        teamId: '',
+        points: kind === 'FINAL' ? Math.max(0, 100 - prev.length * 25) : 0,
+        prizeNote: '',
+      },
+    ]);
+  };
+
+  const handleSaveDraft = async () => {
+    if (!selectedEventId || busy) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const payload = {
+        entries: draftEntries.map((e) => ({
+          placement: e.placement,
+          label: e.label.trim() || null,
+          userId: e.userId || null,
+          teamId: e.teamId || null,
+          points: Number(e.points) || 0,
+          prizeNote: e.prizeNote.trim() || null,
+        })),
+      };
+      const res = await tekronFetch(`/v1/staff/events/${selectedEventId}/results/${kind}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data?.detail || data?.title || 'Failed to save draft.');
+        return;
+      }
+      setNotice(`${kind} draft saved.`);
+      await fetchEventResults();
+    } catch {
+      setError('Network error while saving draft.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePublish = async () => {
+    if (!selectedEventId || busy) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await tekronFetch(`/v1/staff/events/${selectedEventId}/results/${kind}/publish`, {
+        method: 'POST',
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data?.detail || data?.title || 'Failed to publish results.');
+        return;
+      }
+      setNotice(
+        kind === 'FINAL'
+          ? 'FINAL results published! Points awarded and WINNER certificates issued.'
+          : 'SHORTLIST results published.'
+      );
+      await fetchEventResults();
+    } catch {
+      setError('Network error while publishing results.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleWithdraw = async () => {
+    if (!selectedEventId || busy) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await tekronFetch(`/v1/staff/events/${selectedEventId}/results/${kind}/withdraw`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: withdrawReason.trim() || 'Withdrawn by event staff' }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data?.detail || data?.title || 'Failed to withdraw results.');
+        return;
+      }
+      setConfirmWithdraw(false);
+      setWithdrawReason('');
+      setNotice(`${kind} results withdrawn. Associated result points and winner certificates updated.`);
+      await fetchEventResults();
+    } catch {
+      setError('Network error while withdrawing results.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleIssueParticipationCerts = async () => {
+    if (!selectedEventId || busy) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await tekronFetch(`/v1/staff/events/${selectedEventId}/certificates/issue`, {
+        method: 'POST',
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data?.detail || data?.title || 'Failed to issue participation certificates.');
+        return;
+      }
+      setNotice(`Issued ${data?.issued ?? 0} new participation certificates to checked-in attendees.`);
+    } catch {
+      setError('Network error while issuing certificates.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleHandover = async (entryId: string, nextValue: boolean) => {
+    if (!selectedEventId || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await tekronFetch(
+        `/v1/staff/events/${selectedEventId}/results/entries/${entryId}/handover`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prizeHandedOver: nextValue,
+            note: nextValue ? 'Handed over at event desk' : 'Marked pending',
+          }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data?.detail || data?.title || 'Failed to update prize handover.');
+        return;
+      }
+      setNotice(nextValue ? 'Prize marked as handed over.' : 'Prize reset to pending.');
+      await fetchEventResults();
+    } catch {
+      setError('Network error while updating prize handover.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main className="min-h-screen bg-zinc-950 px-6 py-10 text-zinc-100">
+      <div className="mx-auto max-w-6xl space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800 pb-5">
+          <div>
+            <Link href="/tekron/staff" className="text-xs font-medium text-blue-400 hover:underline">
+              ← Back to Staff Portal
+            </Link>
+            <h1 className="mt-1 text-2xl font-extrabold text-white">Results, Certificates &amp; Prizes</h1>
+            <p className="mt-1 text-xs text-zinc-400">
+              Publish SHORTLIST/FINAL results from checked-in participants, award points, issue certificates, and track prize handovers.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={busy || !selectedEventId}
+            onClick={() => void handleIssueParticipationCerts()}
+            className="rounded-lg border border-blue-500/40 bg-blue-600/15 px-3.5 py-2 text-xs font-semibold text-blue-300 hover:bg-blue-600/25 disabled:opacity-50"
+          >
+            Issue Participation Certificates
+          </button>
+        </div>
+
+        {error && (
+          <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">{error}</div>
+        )}
+        {notice && (
+          <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">{notice}</div>
+        )}
+
+        {loading ? (
+          <p className="text-sm text-zinc-400">Loading authorized events…</p>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-3">
+              <select
+                aria-label="Select event"
+                value={selectedEventId}
+                disabled={busy}
+                onChange={(e) => changeEvent(e.target.value)}
+                className="min-w-[260px] rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm text-white"
+              >
+                {events.map((ev) => (
+                  <option key={ev.id} value={ev.id}>
+                    {ev.title} {ev.departmentName ? `(${ev.departmentName})` : ''}
+                  </option>
+                ))}
+              </select>
+
+              <div className="flex rounded-lg bg-zinc-900 p-1">
+                {(['SHORTLIST', 'FINAL'] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      if (kind !== tab) {
+                        setDraftEntries([]);
+                        setNotice(null);
+                        setKind(tab);
+                      }
+                    }}
+                    className={`rounded-md px-3.5 py-1.5 text-xs font-semibold ${
+                      kind === tab ? 'bg-blue-600 text-white' : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {tab}
+                  </button>
+                ))}
+              </div>
+
+              {activeGroup && (
+                <span className="rounded-full bg-zinc-800 px-3 py-1 text-xs font-semibold text-zinc-200">
+                  Status: {activeGroup.status} (v{activeGroup.version})
+                </span>
+              )}
+              <span className="text-xs text-zinc-500">
+                Checked-in eligible: {people.length} participants • {teams.length} teams
+              </span>
+            </div>
+
+            <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-white">{kind} Result Entries</h2>
+                <button
+                  type="button"
+                  onClick={addEntry}
+                  className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
+                >
+                  + Add Row
+                </button>
+              </div>
+
+              {draftEntries.length === 0 ? (
+                <p className="text-xs text-zinc-400">No entries yet. Click “+ Add Row” to add checked-in participants or teams.</p>
+              ) : (
+                <div className="space-y-3">
+                  {draftEntries.map((entry, idx) => (
+                    <div key={entry.id ?? `new-${idx}`} className="grid gap-2 rounded-lg border border-zinc-800 bg-zinc-950 p-3 md:grid-cols-6">
+                      <input
+                        type="number"
+                        min={1}
+                        aria-label={`Rank row ${idx + 1}`}
+                        value={entry.placement ?? ''}
+                        onChange={(e) => {
+                          const val = e.target.value ? Number(e.target.value) : null;
+                          setDraftEntries((prev) => prev.map((r, i) => (i === idx ? { ...r, placement: val } : r)));
+                        }}
+                        placeholder="Rank"
+                        className="rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-white"
+                      />
+                      <input
+                        type="text"
+                        value={entry.label}
+                        onChange={(e) =>
+                          setDraftEntries((prev) => prev.map((r, i) => (i === idx ? { ...r, label: e.target.value } : r)))
+                        }
+                        placeholder="Award Label"
+                        className="rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-white"
+                      />
+                      <select
+                        aria-label={`Participant row ${idx + 1}`}
+                        value={entry.userId}
+                        onChange={(e) =>
+                          setDraftEntries((prev) => prev.map((r, i) => (i === idx ? { ...r, userId: e.target.value, teamId: '' } : r)))
+                        }
+                        className="rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-white"
+                      >
+                        <option value="">Participant (optional)</option>
+                        {people.map((p) => (
+                          <option key={p.userId} value={p.userId}>
+                            {p.fullName}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        aria-label={`Team row ${idx + 1}`}
+                        value={entry.teamId}
+                        onChange={(e) =>
+                          setDraftEntries((prev) => prev.map((r, i) => (i === idx ? { ...r, teamId: e.target.value, userId: '' } : r)))
+                        }
+                        className="rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-white"
+                      >
+                        <option value="">Team (optional)</option>
+                        {teams.map((t) => (
+                          <option key={t.teamId} value={t.teamId}>
+                            {t.teamName} ({t.joinCode})
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="number"
+                        min={0}
+                        value={entry.points}
+                        onChange={(e) =>
+                          setDraftEntries((prev) => prev.map((r, i) => (i === idx ? { ...r, points: Number(e.target.value) } : r)))
+                        }
+                        placeholder="Points"
+                        className="rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-white"
+                      />
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={entry.prizeNote}
+                          onChange={(e) =>
+                            setDraftEntries((prev) => prev.map((r, i) => (i === idx ? { ...r, prizeNote: e.target.value } : r)))
+                          }
+                          placeholder="Prize note"
+                          className="min-w-0 flex-1 rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setDraftEntries((prev) => prev.filter((_, i) => i !== idx))}
+                          className="text-xs text-red-400 hover:underline"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-3 pt-2">
+                <button
+                  type="button"
+                  disabled={busy || activeGroup?.status === 'PUBLISHED'}
+                  onClick={() => void handleSaveDraft()}
+                  className="rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-700 disabled:opacity-50"
+                >
+                  Save Draft
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || activeGroup?.status !== 'DRAFT'}
+                  onClick={() => void handlePublish()}
+                  className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                >
+                  Publish {kind}
+                </button>
+                {activeGroup?.status === 'PUBLISHED' && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setConfirmWithdraw(true)}
+                    className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2 text-xs font-semibold text-red-300 hover:bg-red-500/20 disabled:opacity-50"
+                  >
+                    Withdraw {kind}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {activeGroup?.status === 'PUBLISHED' && activeGroup.entries.length > 0 && (
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-5">
+                <h2 className="text-sm font-bold text-white">Prize Handover Checklist ({kind})</h2>
+                <div className="mt-3 divide-y divide-zinc-800 text-xs">
+                  {activeGroup.entries.map((e) => (
+                    <div key={e.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                      <div>
+                        <p className="font-semibold text-white">
+                          {e.label || `Rank #${e.placement ?? '-'}`} — {e.userName || e.teamName || 'Entry'}
+                        </p>
+                        <p className="text-zinc-400">
+                          {e.prizeNote || 'No prize note'} • {e.points} pts
+                          {e.handoverNote ? ` • ${e.handoverNote}` : ''}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void toggleHandover(e.id, !e.prizeHandedOver)}
+                        className={`rounded-md px-3 py-1.5 font-semibold ${
+                          e.prizeHandedOver
+                            ? 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
+                            : 'border border-zinc-700 text-zinc-200 hover:bg-zinc-800'
+                        }`}
+                      >
+                        {e.prizeHandedOver ? 'Handed Over ✓' : 'Mark Handed Over'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {confirmWithdraw && (
+          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+            <div className="w-full max-w-md rounded-2xl border border-zinc-700 bg-zinc-900 p-6">
+              <h2 className="text-lg font-bold text-white">Withdraw {kind} Results?</h2>
+              <p className="mt-2 text-xs text-zinc-400">
+                Withdrawing FINAL results reverses awarded RESULT points and revokes associated WINNER certificates.
+              </p>
+              <input
+                type="text"
+                value={withdrawReason}
+                onChange={(e) => setWithdrawReason(e.target.value)}
+                placeholder="Reason for withdrawal"
+                className="mt-4 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
+              />
+              <div className="mt-5 flex justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setConfirmWithdraw(false)}
+                  className="rounded-lg border border-zinc-700 px-4 py-2 text-xs font-semibold text-zinc-300"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleWithdraw()}
+                  className="rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-500"
+                >
+                  Confirm Withdraw
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </main>
+  );
+}

@@ -22,31 +22,31 @@ export function TekronHeader() {
   const pathname = usePathname();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const isAdmin = pathname === '/tekron/admin';
+  const isAdmin = pathname === '/tekron-hub/admin';
   const { data: me } = useTekronMe();
 
   const signOut = async () => {
     await tekronFetch('/auth/logout', { method: 'POST' }).catch(() => undefined);
     await queryClient.invalidateQueries({ queryKey: ['tekron', 'me'] });
-    router.push('/tekron');
+    router.push('/tekron-hub');
   };
 
   return (
     <header className="tk-header">
-      <Link href="/tekron" className="tk-lockup" aria-label="Tekron 3.0 home">
+      <Link href="/tekron-hub" className="tk-lockup" aria-label="Tekron 3.0 home">
         <Emblem />
         <span className="tk-wordmark">TEKRON 3.0</span>
       </Link>
       <nav className="tk-nav" aria-label="Tekron">
-        <Link href="/tekron" aria-current={pathname === '/tekron' ? 'page' : undefined}>Events</Link>
+        <Link href="/tekron-hub" aria-current={pathname === '/tekron-hub' ? 'page' : undefined}>Events</Link>
         {me && (
           <>
-            <Link href="/tekron/profile" aria-current={pathname === '/tekron/profile' ? 'page' : undefined}>Profile</Link>
+            <Link href="/tekron-hub/profile" aria-current={pathname === '/tekron-hub/profile' ? 'page' : undefined}>Profile</Link>
             <button type="button" onClick={signOut}>Sign out</button>
           </>
         )}
-        {me === null && !isAdmin && pathname !== '/tekron/login' && (
-          <Link href="/tekron/login" className="tk-btn">Sign in</Link>
+        {me === null && !isAdmin && pathname !== '/tekron-hub/login' && (
+          <Link href="/tekron-hub/login" className="tk-btn">Sign in</Link>
         )}
       </nav>
     </header>

@@ -33,6 +33,7 @@
     "react-native-safe-area-context": "^5.9.1",
     "react-native-sse": "1.2.1",
     "react-native-web": "~0.21.0",
+    "toqr": "0.1.1",
     "zustand": "5.0.15"
   },
   "devDependencies": {

@@ -20,6 +20,9 @@ func RunFormReleaseSweep(ctx context.Context, qtxFactory func(context.Context, f
 			return err
 		}
 		for _, form := range forms {
+			if _, err := tx.Exec(ctx, `SELECT set_config('app.worker_claim','form/' || $1::uuid::text,true)`, form.EventID); err != nil {
+				return fmt.Errorf("scope released form: %w", err)
+			}
 			users, uErr := q.ListRegisteredUsersForEvent(ctx, form.EventID)
 			if uErr != nil {
 				return uErr

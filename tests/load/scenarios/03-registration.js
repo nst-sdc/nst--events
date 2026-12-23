@@ -1,3 +1,4 @@
+import { limit } from '../lib/config.js';
 import http from 'k6/http';
 import { check } from 'k6';
 import { Counter, Rate } from 'k6/metrics';
@@ -20,8 +21,8 @@ export const options = {
   ],
   gracefulRampDown: '10s',
   thresholds: {
-    nst_registration_unexpected_error: ['rate<0.02'],
-    http_req_duration: ['p(95)<1000'],
+    nst_registration_unexpected_error: [`rate<${limit('MAX_ERROR_RATE', 0.02, 1)}`],
+    http_req_duration: [`p(95)<${limit('P95_MS', 1000)}`],
   },
 };
 

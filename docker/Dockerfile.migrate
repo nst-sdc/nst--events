@@ -30,6 +30,9 @@ COPY --from=builder --chown=node:node /app/packages/database/package.json ./pack
 COPY --from=builder --chown=node:node /app/packages/database/node_modules ./packages/database/node_modules
 COPY --from=builder --chown=node:node /app/packages/database/prisma ./packages/database/prisma
 
+ARG GIT_COMMIT
+LABEL org.opencontainers.image.revision="${GIT_COMMIT}"
+
 USER node
 CMD ["node", "packages/database/node_modules/prisma/build/index.js", "migrate", "deploy", "--schema=packages/database/prisma/schema.prisma"]
 

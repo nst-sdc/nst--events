@@ -150,7 +150,7 @@ TEST_PORT=""
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   TEST_PORT="54328"
   POSTGRES_TEST_IMAGE="${CI_POSTGRES_IMAGE:-postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5}"
-  TEST_CONTAINER=$(docker run --rm -d -p "${TEST_PORT}:5432" -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=nst_events "${POSTGRES_TEST_IMAGE}")
+  TEST_CONTAINER=$(docker run --rm -d -p "127.0.0.1:${TEST_PORT}:5432" -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=nst_events "${POSTGRES_TEST_IMAGE}")
   echo "  Started isolated disposable container: ${TEST_CONTAINER:0:12} on port ${TEST_PORT}"
   
   # Wait for readiness

@@ -270,6 +270,90 @@ func (ns NullAwardType) Value() (driver.Value, error) {
 	return string(ns.AwardType), nil
 }
 
+type CertificateKind string
+
+const (
+	CertificateKindPARTICIPATION CertificateKind = "PARTICIPATION"
+	CertificateKindWINNER        CertificateKind = "WINNER"
+)
+
+func (e *CertificateKind) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = CertificateKind(s)
+	case string:
+		*e = CertificateKind(s)
+	default:
+		return fmt.Errorf("unsupported scan type for CertificateKind: %T", src)
+	}
+	return nil
+}
+
+type NullCertificateKind struct {
+	CertificateKind CertificateKind `json:"CertificateKind"`
+	Valid           bool            `json:"valid"` // Valid is true if CertificateKind is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullCertificateKind) Scan(value interface{}) error {
+	if value == nil {
+		ns.CertificateKind, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.CertificateKind.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullCertificateKind) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.CertificateKind), nil
+}
+
+type CheckInMethod string
+
+const (
+	CheckInMethodQR     CheckInMethod = "QR"
+	CheckInMethodMANUAL CheckInMethod = "MANUAL"
+)
+
+func (e *CheckInMethod) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = CheckInMethod(s)
+	case string:
+		*e = CheckInMethod(s)
+	default:
+		return fmt.Errorf("unsupported scan type for CheckInMethod: %T", src)
+	}
+	return nil
+}
+
+type NullCheckInMethod struct {
+	CheckInMethod CheckInMethod `json:"CheckInMethod"`
+	Valid         bool          `json:"valid"` // Valid is true if CheckInMethod is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullCheckInMethod) Scan(value interface{}) error {
+	if value == nil {
+		ns.CheckInMethod, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.CheckInMethod.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullCheckInMethod) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.CheckInMethod), nil
+}
+
 type ClubRole string
 
 const (
@@ -708,6 +792,180 @@ func (ns NullEventVisibility) Value() (driver.Value, error) {
 	return string(ns.EventVisibility), nil
 }
 
+type FestResultKind string
+
+const (
+	FestResultKindSHORTLIST FestResultKind = "SHORTLIST"
+	FestResultKindFINAL     FestResultKind = "FINAL"
+)
+
+func (e *FestResultKind) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = FestResultKind(s)
+	case string:
+		*e = FestResultKind(s)
+	default:
+		return fmt.Errorf("unsupported scan type for FestResultKind: %T", src)
+	}
+	return nil
+}
+
+type NullFestResultKind struct {
+	FestResultKind FestResultKind `json:"FestResultKind"`
+	Valid          bool           `json:"valid"` // Valid is true if FestResultKind is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullFestResultKind) Scan(value interface{}) error {
+	if value == nil {
+		ns.FestResultKind, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.FestResultKind.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullFestResultKind) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.FestResultKind), nil
+}
+
+type FestResultStatus string
+
+const (
+	FestResultStatusDRAFT     FestResultStatus = "DRAFT"
+	FestResultStatusPUBLISHED FestResultStatus = "PUBLISHED"
+	FestResultStatusWITHDRAWN FestResultStatus = "WITHDRAWN"
+)
+
+func (e *FestResultStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = FestResultStatus(s)
+	case string:
+		*e = FestResultStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for FestResultStatus: %T", src)
+	}
+	return nil
+}
+
+type NullFestResultStatus struct {
+	FestResultStatus FestResultStatus `json:"FestResultStatus"`
+	Valid            bool             `json:"valid"` // Valid is true if FestResultStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullFestResultStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.FestResultStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.FestResultStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullFestResultStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.FestResultStatus), nil
+}
+
+type FestRole string
+
+const (
+	FestRoleSRC       FestRole = "SRC"
+	FestRoleHEAD      FestRole = "HEAD"
+	FestRoleSUBHEAD   FestRole = "SUBHEAD"
+	FestRoleVOLUNTEER FestRole = "VOLUNTEER"
+	FestRoleSRC2YR    FestRole = "SRC_2YR"
+	FestRoleSRC1YR    FestRole = "SRC_1YR"
+)
+
+func (e *FestRole) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = FestRole(s)
+	case string:
+		*e = FestRole(s)
+	default:
+		return fmt.Errorf("unsupported scan type for FestRole: %T", src)
+	}
+	return nil
+}
+
+type NullFestRole struct {
+	FestRole FestRole `json:"FestRole"`
+	Valid    bool     `json:"valid"` // Valid is true if FestRole is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullFestRole) Scan(value interface{}) error {
+	if value == nil {
+		ns.FestRole, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.FestRole.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullFestRole) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.FestRole), nil
+}
+
+type FestStatus string
+
+const (
+	FestStatusDRAFT     FestStatus = "DRAFT"
+	FestStatusPUBLISHED FestStatus = "PUBLISHED"
+	FestStatusARCHIVED  FestStatus = "ARCHIVED"
+)
+
+func (e *FestStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = FestStatus(s)
+	case string:
+		*e = FestStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for FestStatus: %T", src)
+	}
+	return nil
+}
+
+type NullFestStatus struct {
+	FestStatus FestStatus `json:"FestStatus"`
+	Valid      bool       `json:"valid"` // Valid is true if FestStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullFestStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.FestStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.FestStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullFestStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.FestStatus), nil
+}
+
 type FieldType string
 
 const (
@@ -807,6 +1065,7 @@ const (
 	GlobalRoleFACULTYADMIN  GlobalRole = "FACULTY_ADMIN"
 	GlobalRolePLATFORMADMIN GlobalRole = "PLATFORM_ADMIN"
 	GlobalRoleFACULTYMENTOR GlobalRole = "FACULTY_MENTOR"
+	GlobalRolePARTICIPANT   GlobalRole = "PARTICIPANT"
 )
 
 func (e *GlobalRole) Scan(src interface{}) error {
@@ -885,6 +1144,50 @@ func (ns NullHandoverStatus) Value() (driver.Value, error) {
 		return nil, nil
 	}
 	return string(ns.HandoverStatus), nil
+}
+
+type JobStatus string
+
+const (
+	JobStatusPENDING JobStatus = "PENDING"
+	JobStatusRUNNING JobStatus = "RUNNING"
+	JobStatusDONE    JobStatus = "DONE"
+	JobStatusFAILED  JobStatus = "FAILED"
+)
+
+func (e *JobStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = JobStatus(s)
+	case string:
+		*e = JobStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for JobStatus: %T", src)
+	}
+	return nil
+}
+
+type NullJobStatus struct {
+	JobStatus JobStatus `json:"JobStatus"`
+	Valid     bool      `json:"valid"` // Valid is true if JobStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullJobStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.JobStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.JobStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullJobStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.JobStatus), nil
 }
 
 type ModerationActionType string
@@ -1023,6 +1326,96 @@ func (ns NullParticipationRole) Value() (driver.Value, error) {
 		return nil, nil
 	}
 	return string(ns.ParticipationRole), nil
+}
+
+type PaymentStatus string
+
+const (
+	PaymentStatusCREATED       PaymentStatus = "CREATED"
+	PaymentStatusPAID          PaymentStatus = "PAID"
+	PaymentStatusFAILED        PaymentStatus = "FAILED"
+	PaymentStatusMISMATCH      PaymentStatus = "MISMATCH"
+	PaymentStatusDISPUTED      PaymentStatus = "DISPUTED"
+	PaymentStatusREFUNDPENDING PaymentStatus = "REFUND_PENDING"
+	PaymentStatusREFUNDED      PaymentStatus = "REFUNDED"
+)
+
+func (e *PaymentStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = PaymentStatus(s)
+	case string:
+		*e = PaymentStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for PaymentStatus: %T", src)
+	}
+	return nil
+}
+
+type NullPaymentStatus struct {
+	PaymentStatus PaymentStatus `json:"PaymentStatus"`
+	Valid         bool          `json:"valid"` // Valid is true if PaymentStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullPaymentStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.PaymentStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.PaymentStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullPaymentStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.PaymentStatus), nil
+}
+
+type PointsSource string
+
+const (
+	PointsSourcePARTICIPATION PointsSource = "PARTICIPATION"
+	PointsSourceRESULT        PointsSource = "RESULT"
+	PointsSourceADJUSTMENT    PointsSource = "ADJUSTMENT"
+)
+
+func (e *PointsSource) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = PointsSource(s)
+	case string:
+		*e = PointsSource(s)
+	default:
+		return fmt.Errorf("unsupported scan type for PointsSource: %T", src)
+	}
+	return nil
+}
+
+type NullPointsSource struct {
+	PointsSource PointsSource `json:"PointsSource"`
+	Valid        bool         `json:"valid"` // Valid is true if PointsSource is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullPointsSource) Scan(value interface{}) error {
+	if value == nil {
+		ns.PointsSource, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.PointsSource.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullPointsSource) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.PointsSource), nil
 }
 
 type ProfileItemType string
@@ -1297,9 +1690,11 @@ func (ns NullRegistrationMode) Value() (driver.Value, error) {
 type RegistrationStatus string
 
 const (
-	RegistrationStatusREGISTERED RegistrationStatus = "REGISTERED"
-	RegistrationStatusWAITLISTED RegistrationStatus = "WAITLISTED"
-	RegistrationStatusCANCELLED  RegistrationStatus = "CANCELLED"
+	RegistrationStatusREGISTERED     RegistrationStatus = "REGISTERED"
+	RegistrationStatusWAITLISTED     RegistrationStatus = "WAITLISTED"
+	RegistrationStatusCANCELLED      RegistrationStatus = "CANCELLED"
+	RegistrationStatusPENDINGPAYMENT RegistrationStatus = "PENDING_PAYMENT"
+	RegistrationStatusEXPIRED        RegistrationStatus = "EXPIRED"
 )
 
 func (e *RegistrationStatus) Scan(src interface{}) error {
@@ -1689,6 +2084,50 @@ func (ns NullResultRevisionStatus) Value() (driver.Value, error) {
 	return string(ns.ResultRevisionStatus), nil
 }
 
+type SupportTicketStatus string
+
+const (
+	SupportTicketStatusOPEN        SupportTicketStatus = "OPEN"
+	SupportTicketStatusINPROGRESS  SupportTicketStatus = "IN_PROGRESS"
+	SupportTicketStatusWAITINGUSER SupportTicketStatus = "WAITING_USER"
+	SupportTicketStatusRESOLVED    SupportTicketStatus = "RESOLVED"
+)
+
+func (e *SupportTicketStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = SupportTicketStatus(s)
+	case string:
+		*e = SupportTicketStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for SupportTicketStatus: %T", src)
+	}
+	return nil
+}
+
+type NullSupportTicketStatus struct {
+	SupportTicketStatus SupportTicketStatus `json:"SupportTicketStatus"`
+	Valid               bool                `json:"valid"` // Valid is true if SupportTicketStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullSupportTicketStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.SupportTicketStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.SupportTicketStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullSupportTicketStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.SupportTicketStatus), nil
+}
+
 type TeamStatus string
 
 const (
@@ -1731,6 +2170,93 @@ func (ns NullTeamStatus) Value() (driver.Value, error) {
 		return nil, nil
 	}
 	return string(ns.TeamStatus), nil
+}
+
+type TekronEventVisibility string
+
+const (
+	TekronEventVisibilityHIDDEN    TekronEventVisibility = "HIDDEN"
+	TekronEventVisibilityPUBLISHED TekronEventVisibility = "PUBLISHED"
+	TekronEventVisibilityENDED     TekronEventVisibility = "ENDED"
+	TekronEventVisibilityCANCELLED TekronEventVisibility = "CANCELLED"
+)
+
+func (e *TekronEventVisibility) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = TekronEventVisibility(s)
+	case string:
+		*e = TekronEventVisibility(s)
+	default:
+		return fmt.Errorf("unsupported scan type for TekronEventVisibility: %T", src)
+	}
+	return nil
+}
+
+type NullTekronEventVisibility struct {
+	TekronEventVisibility TekronEventVisibility `json:"TekronEventVisibility"`
+	Valid                 bool                  `json:"valid"` // Valid is true if TekronEventVisibility is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullTekronEventVisibility) Scan(value interface{}) error {
+	if value == nil {
+		ns.TekronEventVisibility, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.TekronEventVisibility.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullTekronEventVisibility) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.TekronEventVisibility), nil
+}
+
+type TekronRegState string
+
+const (
+	TekronRegStateOPEN      TekronRegState = "OPEN"
+	TekronRegStateCLOSED    TekronRegState = "CLOSED"
+	TekronRegStateSCHEDULED TekronRegState = "SCHEDULED"
+)
+
+func (e *TekronRegState) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = TekronRegState(s)
+	case string:
+		*e = TekronRegState(s)
+	default:
+		return fmt.Errorf("unsupported scan type for TekronRegState: %T", src)
+	}
+	return nil
+}
+
+type NullTekronRegState struct {
+	TekronRegState TekronRegState `json:"TekronRegState"`
+	Valid          bool           `json:"valid"` // Valid is true if TekronRegState is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullTekronRegState) Scan(value interface{}) error {
+	if value == nil {
+		ns.TekronRegState, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.TekronRegState.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullTekronRegState) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.TekronRegState), nil
 }
 
 type TieRankingType string
@@ -1799,6 +2325,12 @@ type Announcement struct {
 	Content   string      `json:"content"`
 	CreatedBy uuid.UUID   `json:"created_by"`
 	CreatedAt time.Time   `json:"created_at"`
+}
+
+type AppConfig struct {
+	Key       string    `json:"key"`
+	Value     []byte    `json:"value"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type AttendanceAttempt struct {
@@ -1940,6 +2472,33 @@ type AwardRecipientMember struct {
 	CreatedAt             time.Time   `json:"created_at"`
 }
 
+type Certificate struct {
+	ID             uuid.UUID          `json:"id"`
+	EventID        uuid.UUID          `json:"event_id"`
+	UserID         uuid.UUID          `json:"user_id"`
+	Kind           CertificateKind    `json:"kind"`
+	PlacementLabel pgtype.Text        `json:"placement_label"`
+	NameSnapshot   string             `json:"name_snapshot"`
+	IssuedAt       time.Time          `json:"issued_at"`
+	RevokedAt      pgtype.Timestamptz `json:"revoked_at"`
+	RevokedBy      pgtype.UUID        `json:"revoked_by"`
+	RevokeReason   pgtype.Text        `json:"revoke_reason"`
+}
+
+type CheckIn struct {
+	ID             uuid.UUID          `json:"id"`
+	EventID        uuid.UUID          `json:"event_id"`
+	UserID         uuid.UUID          `json:"user_id"`
+	RegistrationID uuid.UUID          `json:"registration_id"`
+	Method         CheckInMethod      `json:"method"`
+	ByUserID       uuid.UUID          `json:"by_user_id"`
+	DeviceID       pgtype.Text        `json:"device_id"`
+	ClientTime     pgtype.Timestamptz `json:"client_time"`
+	ServerTime     time.Time          `json:"server_time"`
+	Note           pgtype.Text        `json:"note"`
+	CreatedAt      time.Time          `json:"created_at"`
+}
+
 type Club struct {
 	ID          uuid.UUID          `json:"id"`
 	Name        string             `json:"name"`
@@ -1969,34 +2528,79 @@ type ConsumedSseTicket struct {
 	ConsumedAt time.Time `json:"consumed_at"`
 }
 
+type Department struct {
+	ID        uuid.UUID `json:"id"`
+	FestID    uuid.UUID `json:"fest_id"`
+	Name      string    `json:"name"`
+	Slug      string    `json:"slug"`
+	Archived  bool      `json:"archived"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type EmailDelivery struct {
+	ID                uuid.UUID          `json:"id"`
+	IdempotencyKey    string             `json:"idempotency_key"`
+	Category          string             `json:"category"`
+	RecipientEmail    string             `json:"recipient_email"`
+	Subject           string             `json:"subject"`
+	EventID           pgtype.UUID        `json:"event_id"`
+	RegistrationID    pgtype.UUID        `json:"registration_id"`
+	PaymentID         pgtype.UUID        `json:"payment_id"`
+	Status            string             `json:"status"`
+	Attempts          int32              `json:"attempts"`
+	ProviderMessageID pgtype.Text        `json:"provider_message_id"`
+	LastError         pgtype.Text        `json:"last_error"`
+	SentAt            pgtype.Timestamptz `json:"sent_at"`
+	CreatedAt         time.Time          `json:"created_at"`
+	UpdatedAt         time.Time          `json:"updated_at"`
+}
+
 type Event struct {
-	ID                    uuid.UUID           `json:"id"`
-	Title                 string              `json:"title"`
-	Description           pgtype.Text         `json:"description"`
-	StartTime             time.Time           `json:"start_time"`
-	EndTime               time.Time           `json:"end_time"`
-	LocationName          pgtype.Text         `json:"location_name"`
-	LocationGeofence      interface{}         `json:"location_geofence"`
-	EventType             EventType           `json:"event_type"`
-	State                 EventState          `json:"state"`
-	Visibility            NullEventVisibility `json:"visibility"`
-	RegistrationType      RegistrationType    `json:"registration_type"`
-	AttendanceType        AttendanceType      `json:"attendance_type"`
-	IsLocked              bool                `json:"is_locked"`
-	MaxCapacity           pgtype.Int4         `json:"max_capacity"`
-	RegistrationCount     int32               `json:"registration_count"`
-	Metadata              []byte              `json:"metadata"`
-	CreatedBy             uuid.UUID           `json:"created_by"`
-	CreatedAt             time.Time           `json:"created_at"`
-	UpdatedAt             pgtype.Timestamptz  `json:"updated_at"`
-	DeletedAt             pgtype.Timestamptz  `json:"deleted_at"`
-	SearchVector          interface{}         `json:"search_vector"`
-	Audience              EventAudience       `json:"audience"`
-	RegistrationStartTime pgtype.Timestamptz  `json:"registration_start_time"`
-	RegistrationEndTime   pgtype.Timestamptz  `json:"registration_end_time"`
-	MaxParticipants       pgtype.Int4         `json:"max_participants"`
-	Slug                  pgtype.Text         `json:"slug"`
-	RegistrationMode      RegistrationMode    `json:"registration_mode"`
+	ID                       uuid.UUID                 `json:"id"`
+	Title                    string                    `json:"title"`
+	Description              pgtype.Text               `json:"description"`
+	StartTime                time.Time                 `json:"start_time"`
+	EndTime                  time.Time                 `json:"end_time"`
+	LocationName             pgtype.Text               `json:"location_name"`
+	LocationGeofence         interface{}               `json:"location_geofence"`
+	EventType                EventType                 `json:"event_type"`
+	State                    EventState                `json:"state"`
+	Visibility               NullEventVisibility       `json:"visibility"`
+	RegistrationType         RegistrationType          `json:"registration_type"`
+	AttendanceType           AttendanceType            `json:"attendance_type"`
+	IsLocked                 bool                      `json:"is_locked"`
+	MaxCapacity              pgtype.Int4               `json:"max_capacity"`
+	RegistrationCount        int32                     `json:"registration_count"`
+	Metadata                 []byte                    `json:"metadata"`
+	CreatedBy                uuid.UUID                 `json:"created_by"`
+	CreatedAt                time.Time                 `json:"created_at"`
+	UpdatedAt                pgtype.Timestamptz        `json:"updated_at"`
+	DeletedAt                pgtype.Timestamptz        `json:"deleted_at"`
+	SearchVector             interface{}               `json:"search_vector"`
+	Audience                 EventAudience             `json:"audience"`
+	RegistrationStartTime    pgtype.Timestamptz        `json:"registration_start_time"`
+	RegistrationEndTime      pgtype.Timestamptz        `json:"registration_end_time"`
+	MaxParticipants          pgtype.Int4               `json:"max_participants"`
+	Slug                     pgtype.Text               `json:"slug"`
+	RegistrationMode         RegistrationMode          `json:"registration_mode"`
+	FestID                   pgtype.UUID               `json:"fest_id"`
+	DepartmentID             pgtype.UUID               `json:"department_id"`
+	FestVisibility           NullTekronEventVisibility `json:"fest_visibility"`
+	IsPaid                   bool                      `json:"is_paid"`
+	PricePaise               int64                     `json:"price_paise"`
+	Currency                 string                    `json:"currency"`
+	RefundCutoffAt           pgtype.Timestamptz        `json:"refund_cutoff_at"`
+	WaitlistEnabled          bool                      `json:"waitlist_enabled"`
+	RegistrationState        TekronRegState            `json:"registration_state"`
+	TeamMin                  pgtype.Int4               `json:"team_min"`
+	TeamMax                  pgtype.Int4               `json:"team_max"`
+	HasResults               bool                      `json:"has_results"`
+	CertEnabled              bool                      `json:"cert_enabled"`
+	PointsConfig             []byte                    `json:"points_config"`
+	AwardParticipationPoints bool                      `json:"award_participation_points"`
+	Content                  []byte                    `json:"content"`
+	Version                  int32                     `json:"version"`
 }
 
 type EventAudienceBatch struct {
@@ -2025,6 +2629,16 @@ type EventClub struct {
 	EventID   uuid.UUID `json:"event_id"`
 	ClubID    uuid.UUID `json:"club_id"`
 	IsPrimary bool      `json:"is_primary"`
+}
+
+type EventFeedback struct {
+	ID        uuid.UUID   `json:"id"`
+	EventID   uuid.UUID   `json:"event_id"`
+	UserID    uuid.UUID   `json:"user_id"`
+	Rating    int32       `json:"rating"`
+	Comment   pgtype.Text `json:"comment"`
+	CreatedAt time.Time   `json:"created_at"`
+	UpdatedAt time.Time   `json:"updated_at"`
 }
 
 type EventForm struct {
@@ -2059,6 +2673,13 @@ type EventRegistration struct {
 	DeletedAt                pgtype.Timestamptz `json:"deleted_at"`
 	EligibilityScopeSnapshot NullEventAudience  `json:"eligibility_scope_snapshot"`
 	AcademicBatchIDSnapshot  pgtype.UUID        `json:"academic_batch_id_snapshot"`
+	PriceQuotedPaise         int64              `json:"price_quoted_paise"`
+	WaitlistPosition         pgtype.Int4        `json:"waitlist_position"`
+	HoldExpiresAt            pgtype.Timestamptz `json:"hold_expires_at"`
+	TicketCode               pgtype.Text        `json:"ticket_code"`
+	TicketSecret             pgtype.Text        `json:"ticket_secret"`
+	CheckedInAt              pgtype.Timestamptz `json:"checked_in_at"`
+	SwagClaimedAt            pgtype.Timestamptz `json:"swag_claimed_at"`
 }
 
 type EventRegistrationResponse struct {
@@ -2115,6 +2736,89 @@ type EventSlugHistory struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+type EventStaff struct {
+	ID         uuid.UUID `json:"id"`
+	EventID    uuid.UUID `json:"event_id"`
+	UserID     uuid.UUID `json:"user_id"`
+	AddedBy    uuid.UUID `json:"added_by"`
+	CanCheckin bool      `json:"can_checkin"`
+	Active     bool      `json:"active"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+	CanSwag    bool      `json:"can_swag"`
+}
+
+type FaqItem struct {
+	ID        uuid.UUID `json:"id"`
+	FestID    uuid.UUID `json:"fest_id"`
+	Question  string    `json:"question"`
+	Answer    string    `json:"answer"`
+	SortOrder int32     `json:"sort_order"`
+	Visible   bool      `json:"visible"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type Fest struct {
+	ID           uuid.UUID   `json:"id"`
+	Slug         string      `json:"slug"`
+	Name         string      `json:"name"`
+	StartsAt     time.Time   `json:"starts_at"`
+	EndsAt       time.Time   `json:"ends_at"`
+	Venue        string      `json:"venue"`
+	Status       FestStatus  `json:"status"`
+	Theme        []byte      `json:"theme"`
+	About        pgtype.Text `json:"about"`
+	ContactEmail pgtype.Text `json:"contact_email"`
+	ContactPhone pgtype.Text `json:"contact_phone"`
+	CreatedAt    time.Time   `json:"created_at"`
+	UpdatedAt    time.Time   `json:"updated_at"`
+}
+
+type FestMember struct {
+	ID                  uuid.UUID   `json:"id"`
+	FestID              uuid.UUID   `json:"fest_id"`
+	Email               string      `json:"email"`
+	UserID              pgtype.UUID `json:"user_id"`
+	FestRole            FestRole    `json:"fest_role"`
+	DepartmentID        pgtype.UUID `json:"department_id"`
+	PhoneVisible        bool        `json:"phone_visible"`
+	Active              bool        `json:"active"`
+	CreatedAt           time.Time   `json:"created_at"`
+	UpdatedAt           time.Time   `json:"updated_at"`
+	CanManageVolunteers bool        `json:"can_manage_volunteers"`
+	CanCheckinDept      bool        `json:"can_checkin_dept"`
+	CanSwagDept         bool        `json:"can_swag_dept"`
+}
+
+type FestResult struct {
+	ID          uuid.UUID          `json:"id"`
+	EventID     uuid.UUID          `json:"event_id"`
+	Kind        FestResultKind     `json:"kind"`
+	Status      FestResultStatus   `json:"status"`
+	Version     int32              `json:"version"`
+	PublishedBy pgtype.UUID        `json:"published_by"`
+	PublishedAt pgtype.Timestamptz `json:"published_at"`
+	CreatedAt   time.Time          `json:"created_at"`
+	UpdatedAt   time.Time          `json:"updated_at"`
+}
+
+type FestResultEntry struct {
+	ID              uuid.UUID          `json:"id"`
+	ResultID        uuid.UUID          `json:"result_id"`
+	Placement       pgtype.Int4        `json:"placement"`
+	Label           pgtype.Text        `json:"label"`
+	UserID          pgtype.UUID        `json:"user_id"`
+	TeamID          pgtype.UUID        `json:"team_id"`
+	PointsAwarded   int32              `json:"points_awarded"`
+	PrizeNote       pgtype.Text        `json:"prize_note"`
+	PrizeHandedOver bool               `json:"prize_handed_over"`
+	CreatedAt       time.Time          `json:"created_at"`
+	HandoverAt      pgtype.Timestamptz `json:"handover_at"`
+	HandoverBy      pgtype.UUID        `json:"handover_by"`
+	HandoverNote    pgtype.Text        `json:"handover_note"`
+}
+
 type FieldDefinition struct {
 	ID              uuid.UUID   `json:"id"`
 	Key             string      `json:"key"`
@@ -2124,6 +2828,31 @@ type FieldDefinition struct {
 	IsReusable      bool        `json:"is_reusable"`
 	CreatedByClubID pgtype.UUID `json:"created_by_club_id"`
 	CreatedAt       time.Time   `json:"created_at"`
+}
+
+type IssueReport struct {
+	ID           uuid.UUID   `json:"id"`
+	EventID      uuid.UUID   `json:"event_id"`
+	ReporterID   uuid.UUID   `json:"reporter_id"`
+	DepartmentID pgtype.UUID `json:"department_id"`
+	Body         string      `json:"body"`
+	Status       string      `json:"status"`
+	CreatedAt    time.Time   `json:"created_at"`
+	UpdatedAt    time.Time   `json:"updated_at"`
+}
+
+type Job struct {
+	ID         uuid.UUID          `json:"id"`
+	Kind       string             `json:"kind"`
+	Payload    []byte             `json:"payload"`
+	RunAt      time.Time          `json:"run_at"`
+	Attempts   int32              `json:"attempts"`
+	LockedAt   pgtype.Timestamptz `json:"locked_at"`
+	Status     JobStatus          `json:"status"`
+	LastError  pgtype.Text        `json:"last_error"`
+	CreatedAt  time.Time          `json:"created_at"`
+	UpdatedAt  time.Time          `json:"updated_at"`
+	LeaseToken pgtype.UUID        `json:"-"`
 }
 
 type LeadershipHandoverRequest struct {
@@ -2185,6 +2914,82 @@ type NotificationPreference struct {
 	EventReminders    bool      `json:"event_reminders"`
 	ClubAnnouncements bool      `json:"club_announcements"`
 	AttendanceAlerts  bool      `json:"attendance_alerts"`
+}
+
+type Organisation struct {
+	ID             uuid.UUID   `json:"id"`
+	Name           string      `json:"name"`
+	NormalizedName string      `json:"normalized_name"`
+	AliasOfID      pgtype.UUID `json:"alias_of_id"`
+	Hidden         bool        `json:"hidden"`
+	UseCount       int32       `json:"use_count"`
+	CreatedBy      pgtype.UUID `json:"created_by"`
+	CreatedAt      time.Time   `json:"created_at"`
+	UpdatedAt      time.Time   `json:"updated_at"`
+}
+
+type OrganiserPost struct {
+	ID        uuid.UUID `json:"id"`
+	FestID    uuid.UUID `json:"fest_id"`
+	AuthorID  uuid.UUID `json:"author_id"`
+	Body      string    `json:"body"`
+	Pinned    bool      `json:"pinned"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type ParticipantProfile struct {
+	ID              uuid.UUID          `json:"id"`
+	UserID          uuid.UUID          `json:"user_id"`
+	OrganisationID  pgtype.UUID        `json:"organisation_id"`
+	OrganisationRaw pgtype.Text        `json:"organisation_raw"`
+	Phone           string             `json:"phone"`
+	YearOrRole      pgtype.Text        `json:"year_or_role"`
+	TermsVersion    int32              `json:"terms_version"`
+	TermsAcceptedAt pgtype.Timestamptz `json:"terms_accepted_at"`
+	IsInternal      bool               `json:"is_internal"`
+	CreatedAt       time.Time          `json:"created_at"`
+	UpdatedAt       time.Time          `json:"updated_at"`
+}
+
+type Payment struct {
+	ID               uuid.UUID     `json:"id"`
+	RegistrationID   uuid.UUID     `json:"registration_id"`
+	Gateway          string        `json:"gateway"`
+	GatewayOrderID   string        `json:"gateway_order_id"`
+	GatewayPaymentID pgtype.Text   `json:"gateway_payment_id"`
+	AmountPaise      int64         `json:"amount_paise"`
+	IsTest           bool          `json:"is_test"`
+	Status           PaymentStatus `json:"status"`
+	IdempotencyKey   string        `json:"idempotency_key"`
+	WebhookEventIds  []byte        `json:"webhook_event_ids"`
+	Raw              []byte        `json:"raw"`
+	CreatedAt        time.Time     `json:"created_at"`
+	UpdatedAt        time.Time     `json:"updated_at"`
+	GatewayRefundID  pgtype.Text   `json:"gateway_refund_id"`
+	RefundReason     pgtype.Text   `json:"refund_reason"`
+	RefundError      pgtype.Text   `json:"refund_error"`
+}
+
+type PaymentOrderReservation struct {
+	RegistrationID uuid.UUID `json:"registration_id"`
+	Receipt        uuid.UUID `json:"receipt"`
+	IdempotencyKey string    `json:"idempotency_key"`
+	AmountPaise    int64     `json:"amount_paise"`
+	Gateway        string    `json:"gateway"`
+	IsTest         bool      `json:"is_test"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+type PointsLedger struct {
+	ID        uuid.UUID    `json:"id"`
+	EventID   uuid.UUID    `json:"event_id"`
+	UserID    uuid.UUID    `json:"user_id"`
+	Source    PointsSource `json:"source"`
+	Points    int32        `json:"points"`
+	ResultID  pgtype.UUID  `json:"result_id"`
+	Reason    pgtype.Text  `json:"reason"`
+	CreatedAt time.Time    `json:"created_at"`
 }
 
 type Project struct {
@@ -2348,6 +3153,22 @@ type RefreshToken struct {
 	CreatedAt time.Time          `json:"created_at"`
 }
 
+type RegistrationIntent struct {
+	ID               uuid.UUID          `json:"id"`
+	EventID          uuid.UUID          `json:"event_id"`
+	UserID           pgtype.UUID        `json:"user_id"`
+	Action           string             `json:"action"`
+	RegistrationType RegistrationType   `json:"registration_type"`
+	Status           string             `json:"status"`
+	TeamName         pgtype.Text        `json:"team_name"`
+	RegistrationID   pgtype.UUID        `json:"registration_id"`
+	ExpiresAt        time.Time          `json:"expires_at"`
+	ClaimedAt        pgtype.Timestamptz `json:"claimed_at"`
+	ConsumedAt       pgtype.Timestamptz `json:"consumed_at"`
+	CreatedAt        time.Time          `json:"created_at"`
+	UpdatedAt        time.Time          `json:"updated_at"`
+}
+
 type ResultAuditLog struct {
 	ID          uuid.UUID   `json:"id"`
 	ResultSetID uuid.UUID   `json:"result_set_id"`
@@ -2389,6 +3210,150 @@ type ResultReport struct {
 	ResolvedByID    pgtype.UUID        `json:"resolved_by_id"`
 	ResolvedAt      pgtype.Timestamptz `json:"resolved_at"`
 	CreatedAt       time.Time          `json:"created_at"`
+}
+
+type ScheduleItem struct {
+	ID        uuid.UUID   `json:"id"`
+	FestID    uuid.UUID   `json:"fest_id"`
+	EventID   pgtype.UUID `json:"event_id"`
+	Title     string      `json:"title"`
+	StartsAt  time.Time   `json:"starts_at"`
+	EndsAt    time.Time   `json:"ends_at"`
+	Venue     pgtype.Text `json:"venue"`
+	SortOrder int32       `json:"sort_order"`
+	Visible   bool        `json:"visible"`
+	CreatedAt time.Time   `json:"created_at"`
+	UpdatedAt time.Time   `json:"updated_at"`
+}
+
+type Sponsor struct {
+	ID        uuid.UUID   `json:"id"`
+	FestID    uuid.UUID   `json:"fest_id"`
+	Name      string      `json:"name"`
+	LogoUrl   string      `json:"logo_url"`
+	Link      pgtype.Text `json:"link"`
+	Tier      string      `json:"tier"`
+	SortOrder int32       `json:"sort_order"`
+	Visible   bool        `json:"visible"`
+	CreatedAt time.Time   `json:"created_at"`
+	UpdatedAt time.Time   `json:"updated_at"`
+}
+
+type StaffIncident struct {
+	ID                      uuid.UUID          `json:"id"`
+	FestID                  uuid.UUID          `json:"fest_id"`
+	DepartmentID            uuid.UUID          `json:"department_id"`
+	EventID                 pgtype.UUID        `json:"event_id"`
+	ReportedBy              uuid.UUID          `json:"reported_by"`
+	AssignedTo              pgtype.UUID        `json:"assigned_to"`
+	Title                   string             `json:"title"`
+	Description             string             `json:"description"`
+	Category                string             `json:"category"`
+	Severity                string             `json:"severity"`
+	Status                  string             `json:"status"`
+	Location                pgtype.Text        `json:"location"`
+	ResolutionNotes         pgtype.Text        `json:"resolution_notes"`
+	ResolvedAt              pgtype.Timestamptz `json:"resolved_at"`
+	EscalatedToRole         pgtype.Text        `json:"escalated_to_role"`
+	EscalatedAt             pgtype.Timestamptz `json:"escalated_at"`
+	CriticalNotifiedAt      pgtype.Timestamptz `json:"critical_notified_at"`
+	CriticalNotificationKey pgtype.Text        `json:"critical_notification_key"`
+	Version                 int32              `json:"version"`
+	CreatedAt               time.Time          `json:"created_at"`
+	UpdatedAt               time.Time          `json:"updated_at"`
+}
+
+type StaffIncidentActivity struct {
+	ID            uuid.UUID   `json:"id"`
+	IncidentID    uuid.UUID   `json:"incident_id"`
+	ActorID       uuid.UUID   `json:"actor_id"`
+	ActorRole     string      `json:"actor_role"`
+	Action        string      `json:"action"`
+	PreviousValue []byte      `json:"previous_value"`
+	NewValue      []byte      `json:"new_value"`
+	Note          pgtype.Text `json:"note"`
+	CreatedAt     time.Time   `json:"created_at"`
+}
+
+type StaffShift struct {
+	ID           uuid.UUID   `json:"id"`
+	FestID       uuid.UUID   `json:"fest_id"`
+	DepartmentID uuid.UUID   `json:"department_id"`
+	EventID      pgtype.UUID `json:"event_id"`
+	AssignedTo   uuid.UUID   `json:"assigned_to"`
+	CreatedBy    uuid.UUID   `json:"created_by"`
+	Title        string      `json:"title"`
+	Description  string      `json:"description"`
+	Venue        pgtype.Text `json:"venue"`
+	Instructions string      `json:"instructions"`
+	StartsAt     time.Time   `json:"starts_at"`
+	EndsAt       time.Time   `json:"ends_at"`
+	Status       string      `json:"status"`
+	Version      int32       `json:"version"`
+	CreatedAt    time.Time   `json:"created_at"`
+	UpdatedAt    time.Time   `json:"updated_at"`
+}
+
+type StaffShiftAttendance struct {
+	ID            uuid.UUID          `json:"id"`
+	ShiftID       uuid.UUID          `json:"shift_id"`
+	FestID        uuid.UUID          `json:"fest_id"`
+	StaffUserID   uuid.UUID          `json:"staff_user_id"`
+	ExpectedStart time.Time          `json:"expected_start"`
+	ExpectedEnd   time.Time          `json:"expected_end"`
+	CheckInAt     pgtype.Timestamptz `json:"check_in_at"`
+	CheckOutAt    pgtype.Timestamptz `json:"check_out_at"`
+	Status        string             `json:"status"`
+	RecordedBy    uuid.UUID          `json:"recorded_by"`
+	Notes         pgtype.Text        `json:"notes"`
+	Version       int32              `json:"version"`
+	CreatedAt     time.Time          `json:"created_at"`
+	UpdatedAt     time.Time          `json:"updated_at"`
+}
+
+type StaffShiftAudit struct {
+	ID            uuid.UUID   `json:"id"`
+	ShiftID       uuid.UUID   `json:"shift_id"`
+	AttendanceID  pgtype.UUID `json:"attendance_id"`
+	ActorID       uuid.UUID   `json:"actor_id"`
+	ActorRole     string      `json:"actor_role"`
+	Action        string      `json:"action"`
+	PreviousValue []byte      `json:"previous_value"`
+	NewValue      []byte      `json:"new_value"`
+	Note          pgtype.Text `json:"note"`
+	CreatedAt     time.Time   `json:"created_at"`
+}
+
+type StaffTask struct {
+	ID             uuid.UUID          `json:"id"`
+	FestID         uuid.UUID          `json:"fest_id"`
+	Title          string             `json:"title"`
+	Description    string             `json:"description"`
+	Status         string             `json:"status"`
+	Priority       string             `json:"priority"`
+	CreatedBy      uuid.UUID          `json:"created_by"`
+	AssignedTo     uuid.UUID          `json:"assigned_to"`
+	DepartmentID   pgtype.UUID        `json:"department_id"`
+	EventID        pgtype.UUID        `json:"event_id"`
+	Location       pgtype.Text        `json:"location"`
+	DueAt          pgtype.Timestamptz `json:"due_at"`
+	CompletedAt    pgtype.Timestamptz `json:"completed_at"`
+	CompletionNote pgtype.Text        `json:"completion_note"`
+	Version        int32              `json:"version"`
+	CreatedAt      time.Time          `json:"created_at"`
+	UpdatedAt      time.Time          `json:"updated_at"`
+}
+
+type StaffTaskActivity struct {
+	ID            uuid.UUID   `json:"id"`
+	TaskID        uuid.UUID   `json:"task_id"`
+	ActorID       uuid.UUID   `json:"actor_id"`
+	ActorRole     string      `json:"actor_role"`
+	Action        string      `json:"action"`
+	PreviousValue []byte      `json:"previous_value"`
+	NewValue      []byte      `json:"new_value"`
+	Note          pgtype.Text `json:"note"`
+	CreatedAt     time.Time   `json:"created_at"`
 }
 
 type StudentAchievement struct {
@@ -2456,6 +3421,24 @@ type StudentSlugHistory struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+type SupportTicket struct {
+	ID          uuid.UUID           `json:"id"`
+	FestID      uuid.UUID           `json:"fest_id"`
+	UserID      pgtype.UUID         `json:"user_id"`
+	EventID     pgtype.UUID         `json:"event_id"`
+	Email       string              `json:"email"`
+	Phone       pgtype.Text         `json:"phone"`
+	Category    string              `json:"category"`
+	Subject     string              `json:"subject"`
+	Body        string              `json:"body"`
+	Status      SupportTicketStatus `json:"status"`
+	AssignedTo  pgtype.UUID         `json:"assigned_to"`
+	AccessToken string              `json:"access_token"`
+	Thread      []byte              `json:"thread"`
+	CreatedAt   time.Time           `json:"created_at"`
+	UpdatedAt   time.Time           `json:"updated_at"`
+}
+
 type SystemPolicy struct {
 	Slug                string             `json:"slug"`
 	Title               string             `json:"title"`
@@ -2477,6 +3460,7 @@ type Team struct {
 	DeletedAt      pgtype.Timestamptz `json:"deleted_at"`
 	Status         TeamStatus         `json:"status"`
 	NormalizedName string             `json:"normalized_name"`
+	JoinCode       pgtype.Text        `json:"join_code"`
 }
 
 type TekronAuthToken struct {

@@ -101,6 +101,17 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("connect AppPool: %w", err)
 	}
+	if cfg.NodeEnv == "production" {
+		if _, err := appPool.AssertLeastPrivilegeRole(ctx, "api"); err != nil {
+			appPool.Close()
+			return err
+		}
+	}
+
+	if err := appPool.RequireClubSessionGuard(ctx); err != nil {
+		appPool.Close()
+		return fmt.Errorf("verify club session guard (requires migrations 204 and 205): %w", err)
+	}
 
 	rlCache := middleware.NewRateLimitSettingsCache(
 		appRateLimitRepo{pool: appPool},

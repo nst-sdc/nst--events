@@ -15,7 +15,7 @@ import { useUpdateEvent, UpdateEventInput } from '../../../../../hooks/useUpdate
 import { useEventLifecycle } from '../../../../../hooks/useEventLifecycle';
 import { useSlugValidation, slugifyEventTitle } from '../../../../../hooks/useSlugValidation';
 import { FormStudio } from '../../../../../components/forms/FormStudio';
-import { ApiError, API_BASE_URL } from '../../../../../lib/api';
+import { ApiError } from '../../../../../lib/api';
 import { EVENT_TYPES } from '@nst/shared';
 
 const { Title, Text } = Typography;
@@ -38,7 +38,7 @@ export default function EditEventPage({ params }: { params: Promise<{ id: string
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isDirty, setIsDirty] = useState(false);
 
-  const { slugValidation, setSlugValidation, validateSlugLive } = useSlugValidation(eventId);
+  const { slugValidation, validateSlugLive } = useSlugValidation(eventId);
   const slugify = slugifyEventTitle;
 
   useEffect(() => {

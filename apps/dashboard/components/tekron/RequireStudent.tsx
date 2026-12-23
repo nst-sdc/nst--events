@@ -19,7 +19,7 @@ export function RequireStudent({ children }: { children: (me: TekronMe) => React
   const { data: me, error, refetch } = useTekronMe();
 
   useEffect(() => {
-    if (me === null) router.replace('/tekron/login');
+    if (me === null) router.replace('/tekron-hub/login');
   }, [me, router]);
 
   if (error) return <LoadError message={error.message} onRetry={refetch} />;

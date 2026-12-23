@@ -127,7 +127,7 @@ func (m *Mailer) sendNext(ctx context.Context) (bool, error) {
 		}
 		text, sendErr := m.sendTemplate(ctx, "tekron_welcome", email, welcomeSubject, map[string]string{
 			"{{name}}":            greeting,
-			"{{onboarding_link}}": m.webAppURL + "/tekron/login?email=" + url.QueryEscape(email),
+			"{{onboarding_link}}": m.webAppURL + "/tekron-hub/login?email=" + url.QueryEscape(email),
 		})
 		if sendErr != nil {
 			m.logger.WarnContext(ctx, "tekron_email_send_failed", slog.String("email_log_id", id), slog.String("error", sendErr.Error()))

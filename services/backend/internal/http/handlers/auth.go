@@ -78,6 +78,13 @@ func (h *AuthHandler) handleGoogleInit(w http.ResponseWriter, r *http.Request) {
 
 	http.SetCookie(w, h.cookies.NewOAuthStateCookie(auth.OAuthStateCookieName, statePayload))
 	http.SetCookie(w, h.cookies.NewOAuthStateCookie(auth.OAuthNonceCookieName, nonce))
+	if platform == "web" {
+		if returnTo := sanitizeReturnTo(r.URL.Query().Get("returnTo")); returnTo != "" {
+			http.SetCookie(w, h.cookies.NewOAuthStateCookie(auth.OAuthReturnToCookieName, returnTo))
+		} else {
+			http.SetCookie(w, h.cookies.ClearOAuthStateCookie(auth.OAuthReturnToCookieName))
+		}
+	}
 
 	authURL := h.svc.Google().AuthCodeURL(statePayload, nonce)
 	http.Redirect(w, r, authURL, http.StatusFound)
@@ -95,6 +102,7 @@ func (h *AuthHandler) handleGoogleCallback(w http.ResponseWriter, r *http.Reques
 		})
 		http.SetCookie(w, h.cookies.ClearOAuthStateCookie(auth.OAuthStateCookieName))
 		http.SetCookie(w, h.cookies.ClearOAuthStateCookie(auth.OAuthNonceCookieName))
+		http.SetCookie(w, h.cookies.ClearOAuthStateCookie(auth.OAuthReturnToCookieName))
 
 		if strings.Contains(r.Header.Get("Accept"), "application/json") {
 			if h.logger != nil {
@@ -161,9 +169,17 @@ func (h *AuthHandler) handleGoogleCallback(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Clear one-time state & nonce cookies immediately to prevent replay even on concurrent callbacks.
+	var returnTo string
+	if retCookie, rErr := r.Cookie(auth.OAuthReturnToCookieName); rErr == nil {
+		if unsigned, uOK := h.cookies.UnsignCookieValue(retCookie.Value); uOK {
+			returnTo = sanitizeReturnTo(unsigned)
+		}
+	}
+
+	// Clear one-time state, nonce & returnTo cookies immediately to prevent replay even on concurrent callbacks.
 	http.SetCookie(w, h.cookies.ClearOAuthStateCookie(auth.OAuthStateCookieName))
 	http.SetCookie(w, h.cookies.ClearOAuthStateCookie(auth.OAuthNonceCookieName))
+	http.SetCookie(w, h.cookies.ClearOAuthStateCookie(auth.OAuthReturnToCookieName))
 
 	idToken, err := h.svc.Google().ExchangeCodeForIDToken(r.Context(), code)
 	if err != nil {
@@ -208,11 +224,53 @@ func (h *AuthHandler) handleGoogleCallback(w http.ResponseWriter, r *http.Reques
 	if res.User != nil && res.User.GlobalRole != "" {
 		http.SetCookie(w, h.cookies.NewUserRoleCookie(res.User.GlobalRole))
 	}
-	target := strings.TrimRight(h.cfg.WebAppURL, "/") + "/dashboard"
-	if res.User != nil && res.User.GlobalRole == "STUDENT" {
-		target = strings.TrimRight(h.cfg.WebAppURL, "/") + "/student/home"
-	}
+	target := resolvePostLoginRedirect(h.cfg.WebAppURL, returnTo, res.User)
 	http.Redirect(w, r, target, http.StatusSeeOther)
+}
+
+// sanitizeReturnTo accepts only safe, same-origin relative application paths and rejects
+// external domains, protocol-relative URLs, backslashes, control characters, and auth loops.
+func sanitizeReturnTo(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > 256 {
+		return ""
+	}
+	if !strings.HasPrefix(s, "/") || strings.HasPrefix(s, "//") || strings.Contains(s, "\\") {
+		return ""
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return ""
+		}
+	}
+	parsed, err := url.Parse(s)
+	if err != nil || parsed.Scheme != "" || parsed.Host != "" || parsed.Opaque != "" {
+		return ""
+	}
+	if !strings.HasPrefix(parsed.Path, "/") || strings.HasPrefix(parsed.Path, "//") {
+		return ""
+	}
+	if parsed.Path == "/login" || strings.HasPrefix(parsed.Path, "/auth/") {
+		return ""
+	}
+	if parsed.RawQuery != "" {
+		return parsed.Path + "?" + parsed.RawQuery
+	}
+	return parsed.Path
+}
+
+func resolvePostLoginRedirect(webAppURL, returnTo string, user *auth.UserSummary) string {
+	base := strings.TrimRight(webAppURL, "/")
+	if safe := sanitizeReturnTo(returnTo); safe != "" {
+		return base + safe
+	}
+	if user != nil && user.GlobalRole == "PARTICIPANT" {
+		return base + "/tekron/me"
+	}
+	if user != nil && user.GlobalRole == "STUDENT" {
+		return base + "/student/home"
+	}
+	return base + "/dashboard"
 }
 
 func (h *AuthHandler) handleMobileLoginIDToken(w http.ResponseWriter, r *http.Request) {

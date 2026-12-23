@@ -1,0 +1,238 @@
+'use client';
+
+import Link from 'next/link';
+import React, { useCallback, useEffect, useState } from 'react';
+import { API_BASE_URL } from '../../../../../lib/api';
+import { tekronFetch } from '../../../../../lib/tekron-fetch';
+
+interface StaffPaymentRow {
+  id: string;
+  registrationId: string;
+  participantName: string;
+  participantEmail: string;
+  eventId: string;
+  eventTitle: string;
+  gateway: string;
+  gatewayOrderId: string;
+  gatewayPaymentId?: string | null;
+  gatewayRefundId?: string | null;
+  refundReason?: string | null;
+  refundError?: string | null;
+  amountPaise: number;
+  isTest: boolean;
+  status: string;
+  createdAt: string;
+}
+
+function formatINR(paise: number): string {
+  const major = paise / 100;
+  return `₹${paise % 100 === 0 ? major.toFixed(0) : major.toFixed(2)}`;
+}
+
+export default function TekronStaffPaymentsPage() {
+  const [payments, setPayments] = useState<StaffPaymentRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [forbidden, setForbidden] = useState(false);
+  const [unauthenticated, setUnauthenticated] = useState(false);
+
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [reloadTick, setReloadTick] = useState(0);
+
+  const loadPayments = useCallback(() => {
+    setLoading(true);
+    setReloadTick((t) => t + 1);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const params = new URLSearchParams();
+    if (statusFilter) params.set('status', statusFilter);
+    if (search.trim()) params.set('q', search.trim());
+    const qs = params.toString();
+    tekronFetch(`/v1/staff/payments${qs ? `?${qs}` : ''}`)
+      .then(async (res) => {
+        if (!active) return;
+        if (res.status === 401) {
+          setUnauthenticated(true);
+          return;
+        }
+        if (res.status === 403) {
+          setForbidden(true);
+          return;
+        }
+        const data = await res.json();
+        if (!active) return;
+        if (!res.ok) {
+          setError(data?.detail || data?.title || 'Failed to load payments');
+          return;
+        }
+        setUnauthenticated(false);
+        setForbidden(false);
+        setError(null);
+        setPayments(Array.isArray(data?.payments) ? data.payments : []);
+      })
+      .catch(() => {
+        if (active) setError('Network error while loading payments.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [search, statusFilter, reloadTick]);
+
+  const paidTotalPaise = payments
+    .filter((p) => p.status === 'PAID')
+    .reduce((acc, p) => acc + p.amountPaise, 0);
+  const pendingRefundCount = payments.filter((p) => p.status === 'REFUND_PENDING').length;
+
+  return (
+    <main className="min-h-screen bg-zinc-950 px-6 py-10 text-zinc-100">
+      <div className="mx-auto max-w-6xl space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800 pb-5">
+          <div>
+            <Link href="/tekron/staff" className="text-xs font-medium text-blue-400 hover:underline">
+              ← Back to Staff Portal
+            </Link>
+            <h1 className="mt-1 text-2xl font-extrabold text-white">
+              Tekron Payments &amp; Refunds
+            </h1>
+            <p className="mt-1 text-xs text-zinc-400">
+              Read-only payment status and refund history for your events.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadPayments()}
+            className="rounded-lg border border-zinc-700 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
+          >
+            Refresh
+          </button>
+        </div>
+
+        {unauthenticated ? (
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-8 text-center">
+            <p className="text-sm text-zinc-300">Sign in with your staff Google account to view payments.</p>
+            <a
+              href={`${API_BASE_URL}/auth/google?returnTo=${encodeURIComponent('/tekron/staff/payments')}`}
+              className="mt-4 inline-block rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white"
+            >
+              Sign in with Google
+            </a>
+          </div>
+        ) : forbidden ? (
+          <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-6 text-sm text-red-200">
+            Access denied. Payment history requires an SRC or department head role.
+          </div>
+        ) : (
+          <>
+            {error && (
+              <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+                {error}
+              </div>
+            )}
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-4">
+                <p className="text-xs text-zinc-400">Visible Transactions</p>
+                <p className="mt-1 text-2xl font-bold text-white">{payments.length}</p>
+              </div>
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-4">
+                <p className="text-xs text-zinc-400">Captured (PAID)</p>
+                <p className="mt-1 text-2xl font-bold text-emerald-400">
+                  {formatINR(paidTotalPaise)}
+                </p>
+              </div>
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-4">
+                <p className="text-xs text-zinc-400">Refunds Pending</p>
+                <p className="mt-1 text-2xl font-bold text-amber-400">{pendingRefundCount}</p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-3">
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search participant name, email, or order ID…"
+                className="min-w-[240px] flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm text-white"
+              />
+              <select
+                aria-label="Filter by payment status"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm text-white"
+              >
+                <option value="">All Statuses</option>
+                <option value="CREATED">CREATED</option>
+                <option value="PAID">PAID</option>
+                <option value="FAILED">FAILED</option>
+                <option value="REFUND_PENDING">REFUND_PENDING</option>
+                <option value="REFUNDED">REFUNDED</option>
+              </select>
+            </div>
+
+            {loading ? (
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-8 text-center text-sm text-zinc-400">
+                Loading payments…
+              </div>
+            ) : payments.length === 0 ? (
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-8 text-center text-sm text-zinc-400">
+                No payment records match the current filters.
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-zinc-800 bg-zinc-900/60">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-zinc-800 bg-zinc-900 text-zinc-400">
+                    <tr>
+                      <th className="px-4 py-3">Participant</th>
+                      <th className="px-4 py-3">Event</th>
+                      <th className="px-4 py-3">Gateway / Order</th>
+                      <th className="px-4 py-3">Amount</th>
+                      <th className="px-4 py-3">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-800">
+                    {payments.map((p) => (
+                      <tr key={p.id} className="hover:bg-zinc-900/80">
+                        <td className="px-4 py-3">
+                          <p className="font-semibold text-white">{p.participantName}</p>
+                          <p className="text-zinc-400">{p.participantEmail}</p>
+                        </td>
+                        <td className="px-4 py-3 text-zinc-200">{p.eventTitle}</td>
+                        <td className="px-4 py-3 font-mono text-zinc-300">
+                          <p>
+                            {p.gateway}
+                            {p.isTest ? ' (test)' : ''}
+                          </p>
+                          <p className="text-zinc-500">{p.gatewayOrderId}</p>
+                          {p.gatewayRefundId && (
+                            <p className="text-amber-300">Refund: {p.gatewayRefundId}</p>
+                          )}
+                          {p.refundError && (
+                            <p className="text-red-400">Error: {p.refundError}</p>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 font-semibold text-white">
+                          {formatINR(p.amountPaise)}
+                        </td>
+                        <td className="px-4 py-3">
+                          <span className="rounded-full bg-zinc-800 px-2.5 py-0.5 font-semibold text-zinc-200">
+                            {p.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
+        )}
+
+      </div>
+    </main>
+  );
+}
