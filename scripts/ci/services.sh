@@ -46,8 +46,8 @@ wait_postgres() {
 }
 
 wait_pgbouncer() {
-  for _ in $(seq 1 30); do
-    if pg_exec pg_isready -h pgbouncer -p 6432 -U nst_app -d nst_events_test >/dev/null 2>&1; then
+  for _ in $(seq 1 45); do
+    if pg_exec env PGPASSWORD="${CI_NST_APP_PW}" psql -h pgbouncer -p 6432 -U nst_app -d nst_events_test -c "SELECT 1;" >/dev/null 2>&1; then
       return 0
     fi
     sleep 1
