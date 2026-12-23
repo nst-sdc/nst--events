@@ -1,8 +1,10 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
+	"net/mail"
 	"net/url"
 	"os"
 	"strconv"
@@ -36,6 +38,9 @@ type WorkerConfig struct {
 	RazorpayKeyID                  string
 	RazorpayKeySecret              string
 	MailerMode                     string
+	AllowNoopMailerInProd          bool
+	SMTPAddr                       string
+	SMTPFrom                       *mail.Address
 	AWSRegion                      string
 	AWSSESFromEmail                string
 }
@@ -185,9 +190,25 @@ func LoadWorkerFromEnv(getenv func(string) string) (WorkerConfig, error) {
 	}
 
 	mailerMode := defaultStr(strings.ToLower(strings.TrimSpace(getenv("EMAIL_MODE"))), defaultStr(strings.ToLower(strings.TrimSpace(getenv("MAILER_MODE"))), "noop"))
+	allowNoopMailerInProd := parseBool(getenv("ALLOW_NOOP_MAILER_IN_PROD"), false)
+	if nodeEnv == "production" && mailerMode == "noop" && !allowNoopMailerInProd {
+		return WorkerConfig{}, errors.New("config: [STARTUP_VALIDATION_FAILED] EMAIL_MODE=noop is not permitted in production without ALLOW_NOOP_MAILER_IN_PROD=true")
+	}
 	awsSESFrom := strings.TrimSpace(getenv("AWS_SES_FROM_EMAIL"))
 	if nodeEnv == "production" && mailerMode == "ses" && awsSESFrom == "" {
 		return WorkerConfig{}, fmt.Errorf("config: AWS_SES_FROM_EMAIL is required when EMAIL_MODE=ses in production")
+	}
+	smtpAddr := strings.TrimSpace(getenv("SMTP_ADDR"))
+	if smtpAddr == "" && nodeEnv == "development" {
+		smtpAddr = "localhost:1025"
+	}
+	rawSMTPFrom := strings.TrimSpace(getenv("SMTP_FROM"))
+	if rawSMTPFrom == "" {
+		rawSMTPFrom = "Tekron 3.0 <tekron@localhost>"
+	}
+	smtpFrom, err := mail.ParseAddress(rawSMTPFrom)
+	if err != nil {
+		return WorkerConfig{}, fmt.Errorf("config: invalid SMTP_FROM: %w", err)
 	}
 
 	web := strings.TrimRight(strings.TrimSpace(getenv("WEB_APP_URL")), "/")
@@ -230,6 +251,9 @@ func LoadWorkerFromEnv(getenv func(string) string) (WorkerConfig, error) {
 		RazorpayKeyID:                  razorpayKeyID,
 		RazorpayKeySecret:              razorpayKeySecret,
 		MailerMode:                     mailerMode,
+		AllowNoopMailerInProd:          allowNoopMailerInProd,
+		SMTPAddr:                       smtpAddr,
+		SMTPFrom:                       smtpFrom,
 		AWSRegion:                      defaultStr(strings.TrimSpace(getenv("AWS_REGION")), "ap-south-1"),
 		AWSSESFromEmail:                awsSESFrom,
 	}, nil

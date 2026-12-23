@@ -112,7 +112,7 @@ func (s *smtpSink) signInToken(t *testing.T, email string) string {
 	defer s.mu.Unlock()
 	msgs := s.sent[email]
 	for i := len(msgs) - 1; i >= 0; i-- {
-		if _, after, ok := strings.Cut(msgs[i], "/tekron-hub/login#token="); ok {
+		if _, after, ok := strings.Cut(msgs[i], "/tekron/sign-in#token="); ok {
 			return strings.Fields(after)[0]
 		}
 	}
@@ -338,7 +338,7 @@ func TestTekronEndToEnd(t *testing.T) {
 		t.Fatalf("welcome mail to %s never sent (status %q)", email, status)
 		return ""
 	}
-	link := cfg.WebAppURL + "/tekron-hub/login?email=" + url.QueryEscape(ext)
+	link := cfg.WebAppURL + "/tekron/sign-in?email=" + url.QueryEscape(ext)
 	if body := waitSent(ext); !strings.Contains(body, link) || !strings.Contains(body, "Hi Ext Student") {
 		t.Fatalf("welcome body = %q", body)
 	}

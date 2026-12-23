@@ -64,6 +64,7 @@ type Config struct {
 	RazorpayKeySecret            string
 	RazorpayWebhookSecret        string
 	MailerMode                   string
+	AllowNoopMailerInProd        bool
 	AWSRegion                    string
 	AWSSESFromEmail              string
 	TekronModeDefault            bool
@@ -258,6 +259,7 @@ func LoadFromEnv(getenv func(string) string) (Config, error) {
 		RazorpayKeySecret:            strings.TrimSpace(getenv("RAZORPAY_KEY_SECRET")),
 		RazorpayWebhookSecret:        defaultStr(strings.TrimSpace(getenv("RAZORPAY_WEBHOOK_SECRET")), strings.TrimSpace(getenv("PAYMENT_WEBHOOK_SECRET"))),
 		MailerMode:                   defaultStr(strings.ToLower(strings.TrimSpace(getenv("EMAIL_MODE"))), defaultStr(strings.ToLower(strings.TrimSpace(getenv("MAILER_MODE"))), "noop")),
+		AllowNoopMailerInProd:        parseBool(getenv("ALLOW_NOOP_MAILER_IN_PROD"), false),
 		AWSRegion:                    defaultStr(strings.TrimSpace(getenv("AWS_REGION")), "ap-south-1"),
 		AWSSESFromEmail:              strings.TrimSpace(getenv("AWS_SES_FROM_EMAIL")),
 		TekronModeDefault:            parseBool(getenv("TEKRON_MODE_DEFAULT"), true),
@@ -339,6 +341,9 @@ func AssertProductionConfig(cfg Config) error {
 		if strings.HasPrefix(cfg.RazorpayKeyID, "rzp_test_") {
 			return errors.New("config: [STARTUP_VALIDATION_FAILED] rzp_test_ key is not permitted when PAYMENTS_MODE=live")
 		}
+	}
+	if cfg.MailerMode == "noop" && !cfg.AllowNoopMailerInProd {
+		return errors.New("config: [STARTUP_VALIDATION_FAILED] EMAIL_MODE=noop is not permitted in production without ALLOW_NOOP_MAILER_IN_PROD=true")
 	}
 	if cfg.MailerMode == "ses" && strings.TrimSpace(cfg.AWSSESFromEmail) == "" {
 		return errors.New("config: [STARTUP_VALIDATION_FAILED] AWS_SES_FROM_EMAIL is required when EMAIL_MODE=ses in production")

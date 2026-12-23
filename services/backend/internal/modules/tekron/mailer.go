@@ -21,14 +21,16 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nst-sdc/nst--events/services/backend/internal/config"
 	"github.com/nst-sdc/nst--events/services/backend/internal/database"
 	"github.com/nst-sdc/nst--events/services/backend/internal/database/sqlc"
 )
 
 const (
-	welcomeSubject = "Complete your Tekron 3.0 profile"
-	signInSubject  = "Your Tekron 3.0 sign-in link"
+	welcomeSubject   = "Complete your Tekron 3.0 profile"
+	signInSubject    = "Your Tekron 3.0 sign-in link"
+	maxEmailAttempts = 3
 
 	smtpDialTimeout = 2 * time.Second
 	smtpSendTimeout = 10 * time.Second
@@ -45,6 +47,7 @@ var templates embed.FS
 // server (such as Mailpit) is reachable.
 type Mailer struct {
 	pool            *database.AppPool
+	withSystemTx    func(ctx context.Context, fn func(pgx.Tx) error) error
 	logger          *slog.Logger
 	webAppURL       string
 	addr            string
@@ -54,9 +57,9 @@ type Mailer struct {
 	wake            chan struct{}
 }
 
-// NewMailer constructs a Mailer from validated config.
+// NewMailer constructs a Mailer from validated API config.
 func NewMailer(pool *database.AppPool, cfg config.Config, logger *slog.Logger) *Mailer {
-	return &Mailer{
+	m := &Mailer{
 		pool:            pool,
 		logger:          logger,
 		webAppURL:       cfg.WebAppURL,
@@ -66,6 +69,34 @@ func NewMailer(pool *database.AppPool, cfg config.Config, logger *slog.Logger) *
 		console:         os.Stdout,
 		wake:            make(chan struct{}, 1),
 	}
+	m.withSystemTx = func(ctx context.Context, fn func(pgx.Tx) error) error {
+		return database.WithSystemTx(ctx, m.pool, func(tx pgx.Tx, _ *sqlc.Queries) error {
+			return fn(tx)
+		})
+	}
+	return m
+}
+
+// NewWorkerMailer constructs a Mailer backed by the worker pool (nst_worker role).
+func NewWorkerMailer(pool *pgxpool.Pool, cfg config.WorkerConfig, logger *slog.Logger) *Mailer {
+	m := &Mailer{
+		logger:          logger,
+		webAppURL:       cfg.WebAppURL,
+		addr:            cfg.SMTPAddr,
+		from:            cfg.SMTPFrom,
+		consoleFallback: cfg.NodeEnv != "production",
+		console:         os.Stdout,
+		wake:            make(chan struct{}, 1),
+	}
+	m.withSystemTx = func(ctx context.Context, fn func(pgx.Tx) error) error {
+		return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, "SELECT set_config('app.tekron_system', 'true', true)"); err != nil {
+				return err
+			}
+			return fn(tx)
+		})
+	}
+	return m
 }
 
 // Notify wakes the queue loop after new emails are committed.
@@ -99,49 +130,88 @@ func (m *Mailer) Run(ctx context.Context) {
 	}
 }
 
-// sendNext sends one queued welcome email. The row stays locked while sending so two API replicas
-// never send the same message.
+// sendNext claims one queued welcome email in a short transaction, sends it over SMTP
+// with no database transaction or lock held, and writes the outcome in a second short transaction.
 func (m *Mailer) sendNext(ctx context.Context) (bool, error) {
+	var id, email string
+	var name *string
+	var attempts int
 	found := false
-	err := database.WithSystemTx(ctx, m.pool, func(tx pgx.Tx, _ *sqlc.Queries) error {
-		var id, email string
-		var name *string
+
+	// Phase 1: short claim transaction (commits before any network I/O).
+	if err := m.withSystemTx(ctx, func(tx pgx.Tx) error {
 		qErr := tx.QueryRow(ctx, `
-			SELECT id, recipient_email, recipient_name FROM tekron_email_logs
-			WHERE status = 'queued'
+			SELECT id, recipient_email, recipient_name, attempts FROM tekron_email_logs
+			WHERE status = 'queued' AND attempts < $1
 			ORDER BY created_at
 			LIMIT 1
 			FOR UPDATE SKIP LOCKED
-		`).Scan(&id, &email, &name)
+		`, maxEmailAttempts).Scan(&id, &email, &name, &attempts)
 		if errors.Is(qErr, pgx.ErrNoRows) {
 			return nil
 		}
 		if qErr != nil {
 			return qErr
 		}
-		found = true
-
-		greeting := "there"
-		if name != nil {
-			greeting = *name
+		attempts++
+		_, uErr := tx.Exec(ctx, `
+			UPDATE tekron_email_logs
+			SET status = 'sending', attempts = $2
+			WHERE id = $1
+		`, id, attempts)
+		if uErr != nil {
+			return uErr
 		}
-		text, sendErr := m.sendTemplate(ctx, "tekron_welcome", email, welcomeSubject, map[string]string{
-			"{{name}}":            greeting,
-			"{{onboarding_link}}": m.webAppURL + "/tekron-hub/login?email=" + url.QueryEscape(email),
-		})
+		found = true
+		return nil
+	}); err != nil {
+		return false, fmt.Errorf("claim tekron email: %w", err)
+	}
+	if !found {
+		return false, nil
+	}
+
+	// Phase 2: SMTP delivery outside any database transaction or row lock.
+	greeting := "there"
+	if name != nil {
+		greeting = *name
+	}
+	text, sendErr := m.sendTemplate(ctx, "tekron_welcome", email, welcomeSubject, map[string]string{
+		"{{name}}":            greeting,
+		"{{onboarding_link}}": m.webAppURL + "/tekron/sign-in?email=" + url.QueryEscape(email),
+	})
+
+	// Phase 3: short finalize transaction (retry as 'queued' up to maxEmailAttempts).
+	finCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := m.withSystemTx(finCtx, func(tx pgx.Tx) error {
 		if sendErr != nil {
-			m.logger.WarnContext(ctx, "tekron_email_send_failed", slog.String("email_log_id", id), slog.String("error", sendErr.Error()))
-			_, xErr := tx.Exec(ctx, `
-				UPDATE tekron_email_logs SET status = 'failed', error_message = $2, body_text = $3 WHERE id = $1
-			`, id, sendErr.Error(), text)
+			nextStatus := "queued"
+			if attempts >= maxEmailAttempts {
+				nextStatus = "failed"
+			}
+			m.logger.WarnContext(ctx, "tekron_email_send_failed",
+				slog.String("email_log_id", id),
+				slog.Int("attempt", attempts),
+				slog.String("next_status", nextStatus),
+				slog.String("error", sendErr.Error()))
+			_, xErr := tx.Exec(finCtx, `
+				UPDATE tekron_email_logs
+				SET status = $2, error_message = $3, body_text = $4
+				WHERE id = $1
+			`, id, nextStatus, sendErr.Error(), text)
 			return xErr
 		}
-		_, xErr := tx.Exec(ctx, `
-			UPDATE tekron_email_logs SET status = 'sent', sent_at = now(), error_message = NULL, body_text = $2 WHERE id = $1
+		_, xErr := tx.Exec(finCtx, `
+			UPDATE tekron_email_logs
+			SET status = 'sent', sent_at = now(), error_message = NULL, body_text = $2
+			WHERE id = $1
 		`, id, text)
 		return xErr
-	})
-	return found, err
+	}); err != nil {
+		return true, fmt.Errorf("finalize tekron email %s: %w", id, err)
+	}
+	return true, nil
 }
 
 func (m *Mailer) sendSignInLink(ctx context.Context, email, link string) error {

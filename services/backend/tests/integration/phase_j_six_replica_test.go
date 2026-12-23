@@ -89,6 +89,7 @@ func TestPhaseJ_SixReplicaTopologyAndDEC05RateLimiter(t *testing.T) {
 			"ALLOWED_ORIGINS=https://events.nstsdc.org",
 			"DB_MAX_CONNS=5",
 			"AUTH_EVENTS_IP_PEPPER=phase-j-pepper",
+			"ALLOW_NOOP_MAILER_IN_PROD=true",
 		)
 		if err := cmd.Start(); err != nil {
 			t.Fatalf("start replica %d: %v", idx, err)

@@ -12,6 +12,15 @@ const nextConfig: NextConfig = {
   images: {
     dangerouslyAllowSVG: false,
   },
+  async redirects() {
+    return [
+      { source: '/tekron-hub', destination: '/tekron', permanent: false },
+      { source: '/tekron-hub/login', destination: '/tekron/sign-in', permanent: false },
+      { source: '/tekron-hub/admin', destination: '/tekron/staff/events', permanent: false },
+      { source: '/tekron-hub/profile', destination: '/tekron/me', permanent: false },
+      { source: '/tekron-hub/:path*', destination: '/tekron', permanent: false },
+    ];
+  },
   async headers() {
     return [
       {

@@ -202,12 +202,8 @@ func run(logger *slog.Logger) error {
 	telemetry := auth.NewTelemetryLogger(appPool, cfg.AuthEventsIPPepper, cfg.CampusCIDRBlocks, logger)
 	authSvc := auth.NewService(cfg, appPool, jwtSvc, googleClient, telemetry, logger)
 
+	// SMTP queue processing runs in cmd/worker (never inside the API process).
 	tekronMailer := tekron.NewMailer(appPool, cfg, logger)
-	bgWG.Add(1)
-	go func() {
-		defer bgWG.Done()
-		tekronMailer.Run(ctx)
-	}()
 
 	health := database.NewHealthChecker(appPool, nil)
 	deps := server.RouterDeps{

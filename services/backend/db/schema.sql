@@ -7459,10 +7459,11 @@ CREATE TABLE public.tekron_email_logs (
     subject text NOT NULL,
     body_text text,
     status text DEFAULT 'queued'::text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
     sent_at timestamp(6) with time zone,
     error_message text,
     created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT tekron_email_logs_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'sent'::text, 'failed'::text])))
+    CONSTRAINT tekron_email_logs_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'sending'::text, 'sent'::text, 'failed'::text])))
 );
 
 --
@@ -12085,6 +12086,66 @@ ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
 --
 
 CREATE POLICY audit_logs_fest_staff_read ON public.audit_logs FOR SELECT USING (public.is_fest_staff_global_reader(NULL::uuid));
+
+--
+-- Name: academic_batches; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.academic_batches ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: academic_batches Allow PLATFORM_ADMIN INSERT on academic_batches; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "Allow PLATFORM_ADMIN INSERT on academic_batches" ON public.academic_batches FOR INSERT WITH CHECK ((EXISTS ( SELECT 1
+   FROM public.users u
+  WHERE ((u.id = public.current_user_id()) AND (u.global_role = 'PLATFORM_ADMIN'::public."GlobalRole")))));
+
+--
+-- Name: academic_batches Allow PLATFORM_ADMIN UPDATE on academic_batches; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "Allow PLATFORM_ADMIN UPDATE on academic_batches" ON public.academic_batches FOR UPDATE USING ((EXISTS ( SELECT 1
+   FROM public.users u
+  WHERE ((u.id = public.current_user_id()) AND (u.global_role = 'PLATFORM_ADMIN'::public."GlobalRole"))))) WITH CHECK ((EXISTS ( SELECT 1
+   FROM public.users u
+  WHERE ((u.id = public.current_user_id()) AND (u.global_role = 'PLATFORM_ADMIN'::public."GlobalRole")))));
+
+--
+-- Name: academic_batches Allow SELECT on academic_batches; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "Allow SELECT on academic_batches" ON public.academic_batches FOR SELECT USING (true);
+
+--
+-- Name: academic_programs; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.academic_programs ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: academic_programs Allow PLATFORM_ADMIN INSERT on academic_programs; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "Allow PLATFORM_ADMIN INSERT on academic_programs" ON public.academic_programs FOR INSERT WITH CHECK ((EXISTS ( SELECT 1
+   FROM public.users u
+  WHERE ((u.id = public.current_user_id()) AND (u.global_role = 'PLATFORM_ADMIN'::public."GlobalRole")))));
+
+--
+-- Name: academic_programs Allow PLATFORM_ADMIN UPDATE on academic_programs; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "Allow PLATFORM_ADMIN UPDATE on academic_programs" ON public.academic_programs FOR UPDATE USING ((EXISTS ( SELECT 1
+   FROM public.users u
+  WHERE ((u.id = public.current_user_id()) AND (u.global_role = 'PLATFORM_ADMIN'::public."GlobalRole"))))) WITH CHECK ((EXISTS ( SELECT 1
+   FROM public.users u
+  WHERE ((u.id = public.current_user_id()) AND (u.global_role = 'PLATFORM_ADMIN'::public."GlobalRole")))));
+
+--
+-- Name: academic_programs Allow SELECT on academic_programs; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "Allow SELECT on academic_programs" ON public.academic_programs FOR SELECT USING (true);
 
 --
 -- Name: auth_events; Type: ROW SECURITY; Schema: public; Owner: -

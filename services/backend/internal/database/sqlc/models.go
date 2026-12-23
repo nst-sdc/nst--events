@@ -3479,6 +3479,7 @@ type TekronEmailLog struct {
 	Subject        string             `json:"subject"`
 	BodyText       pgtype.Text        `json:"body_text"`
 	Status         string             `json:"status"`
+	Attempts       int32              `json:"attempts"`
 	SentAt         pgtype.Timestamptz `json:"sent_at"`
 	ErrorMessage   pgtype.Text        `json:"error_message"`
 	CreatedAt      time.Time          `json:"created_at"`

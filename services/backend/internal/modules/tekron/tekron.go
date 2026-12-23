@@ -239,7 +239,7 @@ func (h *Handler) requestLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The token travels in the URL fragment so it never reaches server or proxy logs.
-	link := h.cfg.WebAppURL + "/tekron-hub/login#token=" + token
+	link := h.cfg.WebAppURL + "/tekron/sign-in#token=" + token
 	if sErr := h.mailer.sendSignInLink(ctx, email, link); sErr != nil {
 		httputil.HandleError(w, &httputil.DomainError{
 			Status: http.StatusServiceUnavailable,

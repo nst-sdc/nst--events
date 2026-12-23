@@ -197,8 +197,15 @@ func TestPhaseGWorkerSkipLockedPushReceiptsAndSweeps(t *testing.T) {
 	}
 
 	var waitingCnt int
-	if err := adminPool.QueryRow(ctx, `SELECT COUNT(*)::int FROM notification_jobs WHERE id = ANY($1::uuid[]) AND status = 'WAITING_FOR_RECEIPTS'`, concurrentJobIDs).Scan(&waitingCnt); err != nil {
-		t.Fatalf("count waiting jobs: %v", err)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if err := adminPool.QueryRow(ctx, `SELECT COUNT(*)::int FROM notification_jobs WHERE id = ANY($1::uuid[]) AND status = 'WAITING_FOR_RECEIPTS'`, concurrentJobIDs).Scan(&waitingCnt); err != nil {
+			t.Fatalf("count waiting jobs: %v", err)
+		}
+		if waitingCnt == 6 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	if waitingCnt != 6 {
 		var st, le string

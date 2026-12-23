@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nst-sdc/nst--events/services/backend/internal/config"
 	"github.com/nst-sdc/nst--events/services/backend/internal/database"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/tekron"
 	"github.com/nst-sdc/nst--events/services/backend/internal/observability"
 	"github.com/nst-sdc/nst--events/services/backend/internal/worker"
 )
@@ -84,6 +85,13 @@ func run(logger *slog.Logger) error {
 		close(loopDone)
 	}()
 
+	tekronMailer := tekron.NewWorkerMailer(pool, cfg, logger)
+	mailerDone := make(chan struct{})
+	go func() {
+		defer close(mailerDone)
+		tekronMailer.Run(loopCtx)
+	}()
+
 	select {
 	case <-ctx.Done():
 		logger.Info("shutdown signal received; draining worker")
@@ -97,9 +105,10 @@ func run(logger *slog.Logger) error {
 
 	// 1. Mark shutting down & stop claiming new jobs.
 	w.Shutdown(cfg.WorkerShutdownTimeout)
-	// 2. Cancel poll/sweep context and wait for Run loop exit.
+	// 2. Cancel poll/sweep context and wait for Run loop & SMTP mailer exit.
 	loopCancel()
 	<-loopDone
+	<-mailerDone
 
 	// 3. Gracefully shut down HTTP server.
 	httpShutdownCtx, httpCancel := context.WithTimeout(context.Background(), 5*time.Second)

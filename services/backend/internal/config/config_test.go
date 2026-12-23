@@ -71,6 +71,29 @@ func TestAssertProductionConfig(t *testing.T) {
 				m["NODE_ENV"] = "production"
 				m["METRICS_TOKEN"] = "prod-metrics-token-32-characters-long"
 				m["ALLOWED_ORIGINS"] = "https://events.nstsdc.org"
+				m["EMAIL_MODE"] = "ses"
+				m["AWS_SES_FROM_EMAIL"] = "noreply@nstsdc.org"
+			},
+			wantErr: false,
+		},
+		{
+			name: "production noop mailer rejected by default",
+			mutate: func(m map[string]string) {
+				m["NODE_ENV"] = "production"
+				m["METRICS_TOKEN"] = "prod-metrics-token-32-characters-long"
+				m["ALLOWED_ORIGINS"] = "https://events.nstsdc.org"
+				m["EMAIL_MODE"] = "noop"
+			},
+			wantErr: true,
+		},
+		{
+			name: "production noop mailer allowed with explicit override",
+			mutate: func(m map[string]string) {
+				m["NODE_ENV"] = "production"
+				m["METRICS_TOKEN"] = "prod-metrics-token-32-characters-long"
+				m["ALLOWED_ORIGINS"] = "https://events.nstsdc.org"
+				m["EMAIL_MODE"] = "noop"
+				m["ALLOW_NOOP_MAILER_IN_PROD"] = "true"
 			},
 			wantErr: false,
 		},

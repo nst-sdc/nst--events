@@ -216,7 +216,7 @@ func TestSendTemplateWithoutSMTP(t *testing.T) {
 	closed := l.Addr().String()
 	_ = l.Close()
 
-	const link = "http://localhost:3000/tekron/login#token=secret-token"
+	const link = "http://localhost:3000/tekron/sign-in#token=secret-token"
 	vars := map[string]string{"{{sign_in_link}}": link}
 	for _, addr := range []string{closed, ""} {
 		var dev bytes.Buffer
