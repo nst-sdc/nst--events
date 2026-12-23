@@ -42,4 +42,7 @@ data:
   ALLOWED_EMAIL_DOMAINS: "adypu.edu.in,newtonschool.co"
   ALLOW_INSECURE_COOKIES_LOCAL_DEV: "false"
   ENABLE_STORE_REVIEWER_LOGIN: "false"
+  # Explicit opt-in until AWS SES credentials and AWS_SES_FROM_EMAIL are configured in cluster secrets
+  EMAIL_MODE: "noop"
+  ALLOW_NOOP_MAILER_IN_PROD: "true"
 
