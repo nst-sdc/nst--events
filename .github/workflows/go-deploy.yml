@@ -202,6 +202,20 @@ jobs:
           ./scripts/deploy-rollout.sh nst-api "nst-events" 300s --migration-applied
           ./scripts/deploy-rollout.sh nst-worker "nst-events" 300s --migration-applied
 
+      - name: Dump crashing pod logs on rollout failure
+        if: failure()
+        run: |
+          for app in nst-api nst-worker; do
+            echo "=== ${app} pods ==="
+            kubectl get pods -n nst-events -l app="${app}" --sort-by=.metadata.creationTimestamp || true
+            for pod in $(kubectl get pods -n nst-events -l app="${app}" --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[*].metadata.name}'); do
+              echo "--- logs (previous): ${pod} ---"
+              kubectl logs -n nst-events "${pod}" --previous --tail=40 2>&1 || true
+              echo "--- logs (current): ${pod} ---"
+              kubectl logs -n nst-events "${pod}" --tail=40 2>&1 || true
+            done
+          done
+
   update-mobile:
     name: Mobile Over-The-Air (OTA) Production Update
     needs: deploy-production
