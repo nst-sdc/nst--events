@@ -136,6 +136,18 @@ function LoginContent() {
     return resolveAuthError(errorParam);
   }, [errorParam, isDismissed]);
 
+  const tekronSignInHref = useMemo(() => {
+    const safeReturn = getLoginRedirectDestination(searchParams);
+    const isTekronReturn =
+      safeReturn !== null &&
+      (safeReturn === '/tekron' ||
+        safeReturn.startsWith('/tekron/') ||
+        safeReturn.startsWith('/tekron?'));
+    return isTekronReturn
+      ? `/tekron/sign-in?returnTo=${encodeURIComponent(safeReturn)}`
+      : '/tekron/sign-in';
+  }, [searchParams]);
+
   useEffect(() => {
     const handleResetLoading = () => {
       if (Date.now() - lastLoginClickRef.current < 500) return;
@@ -360,6 +372,18 @@ function LoginContent() {
                     </button>
                   )}
                 </div>
+
+                {authError?.type === 'INSTITUTIONAL_DOMAIN_NOT_ALLOWED' && (
+                  <div className="mt-2.5 pt-2.5 border-t border-[#dc2626]/20 dark:border-[#ff7875]/25 text-xs text-[#7f1d1d] dark:text-[#ffd6d5]">
+                    Joining Tekron 3.0 from another college?{' '}
+                    <Link
+                      href={tekronSignInHref}
+                      className="font-bold underline hover:opacity-80"
+                    >
+                      Sign in on Tekron →
+                    </Link>
+                  </div>
+                )}
               </div>
             )}
 
@@ -390,9 +414,14 @@ function LoginContent() {
             </button>
           </div>
 
-          {/* Card Footer */}
+            {/* Card Footer */}
           <div className="px-5 sm:px-6 py-2.5 border-t border-[#d1d3df] dark:border-[#434656] bg-[#f7f7f7] dark:bg-[#0e0e0e] flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-[#434656] dark:text-[#8d90a2]">
-            <span>GOOGLE OAUTH 2.0</span>
+            <Link
+              href={tekronSignInHref}
+              className="text-[#0046d1] dark:text-[#b7c4ff] hover:underline transition-colors uppercase"
+            >
+              Tekron 3.0 Sign-In →
+            </Link>
             <Link
               href="/privacy-policy"
               className="text-[#434656] dark:text-[#c3c5d9] hover:text-[#0046d1] dark:hover:text-[#b7c4ff] transition-colors uppercase"

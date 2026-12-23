@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import React, { useEffect, useState } from 'react';
 
 import { API_BASE_URL } from '../../lib/api';
@@ -19,7 +20,7 @@ export function TekronAuthButton({ returnTo }: { returnTo?: string }) {
 
   useEffect(() => {
     let active = true;
-    tekronFetch('/users/me')
+    tekronFetch('/users/me', { redirectOnSessionDead: false })
       .then(async (res) => {
         if (!res.ok) return null;
         return res.json();
@@ -57,9 +58,8 @@ export function TekronAuthButton({ returnTo }: { returnTo?: string }) {
       credentials: 'include',
       headers: { 'X-Client-Platform': 'web', 'X-App-Version': '1.0.0' },
     }).catch(() => {});
-    authStore.logout();
+    authStore.logout('/tekron');
     setUser(null);
-    window.location.reload();
   };
 
   if (!loaded) {
@@ -74,9 +74,12 @@ export function TekronAuthButton({ returnTo }: { returnTo?: string }) {
     const displayName = user.fullName || user.full_name || user.email;
     return (
       <div className="flex items-center gap-2">
-        <span className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200">
+        <Link
+          href="/tekron/me"
+          className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 hover:border-blue-500/60 hover:text-white transition-colors"
+        >
           {displayName}
-        </span>
+        </Link>
         <button
           type="button"
           onClick={handleSignOut}

@@ -100,6 +100,12 @@ func (h *AuthHandler) handleGoogleCallback(w http.ResponseWriter, r *http.Reques
 			UserAgent:     r.UserAgent(),
 			FailureReason: err.Error(),
 		})
+		var errReturnTo string
+		if retCookie, rErr := r.Cookie(auth.OAuthReturnToCookieName); rErr == nil {
+			if unsigned, uOK := h.cookies.UnsignCookieValue(retCookie.Value); uOK {
+				errReturnTo = sanitizeReturnTo(unsigned)
+			}
+		}
 		http.SetCookie(w, h.cookies.ClearOAuthStateCookie(auth.OAuthStateCookieName))
 		http.SetCookie(w, h.cookies.ClearOAuthStateCookie(auth.OAuthNonceCookieName))
 		http.SetCookie(w, h.cookies.ClearOAuthStateCookie(auth.OAuthReturnToCookieName))
@@ -130,7 +136,7 @@ func (h *AuthHandler) handleGoogleCallback(w http.ResponseWriter, r *http.Reques
 			http.Redirect(w, r, "nst-events://(auth)/callback?error="+escaped, http.StatusSeeOther)
 			return
 		}
-		http.Redirect(w, r, strings.TrimRight(h.cfg.WebAppURL, "/")+"/login?error="+escaped, http.StatusSeeOther)
+		http.Redirect(w, r, resolveAuthErrorRedirect(h.cfg.WebAppURL, errReturnTo, errCode), http.StatusSeeOther)
 	}
 
 	code := strings.TrimSpace(r.URL.Query().Get("code"))
@@ -250,13 +256,26 @@ func sanitizeReturnTo(raw string) string {
 	if !strings.HasPrefix(parsed.Path, "/") || strings.HasPrefix(parsed.Path, "//") {
 		return ""
 	}
-	if parsed.Path == "/login" || strings.HasPrefix(parsed.Path, "/auth/") {
+	if parsed.Path == "/login" || parsed.Path == "/tekron/sign-in" || strings.HasPrefix(parsed.Path, "/auth/") {
 		return ""
 	}
 	if parsed.RawQuery != "" {
 		return parsed.Path + "?" + parsed.RawQuery
 	}
 	return parsed.Path
+}
+
+func isTekronPath(safePath string) bool {
+	return safePath == "/tekron" || strings.HasPrefix(safePath, "/tekron/") || strings.HasPrefix(safePath, "/tekron?")
+}
+
+func resolveAuthErrorRedirect(webAppURL, returnTo, errCode string) string {
+	base := strings.TrimRight(webAppURL, "/")
+	escaped := url.QueryEscape(errCode)
+	if safe := sanitizeReturnTo(returnTo); safe != "" && isTekronPath(safe) {
+		return base + "/tekron/sign-in?error=" + escaped + "&returnTo=" + url.QueryEscape(safe)
+	}
+	return base + "/login?error=" + escaped
 }
 
 func resolvePostLoginRedirect(webAppURL, returnTo string, user *auth.UserSummary) string {

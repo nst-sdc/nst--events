@@ -11,7 +11,13 @@ import { getWebAuthStore } from './auth-store';
  *
  * Returns a standard Response so callers can cleanly distinguish 401, 403, 409, and 5xx/network errors.
  */
-export async function tekronFetch(pathOrUrl: string, init: RequestInit = {}): Promise<Response> {
+export interface TekronFetchInit extends RequestInit {
+  /** Set false for optional session probes on public pages so expired sessions do not redirect. */
+  redirectOnSessionDead?: boolean;
+}
+
+export async function tekronFetch(pathOrUrl: string, init: TekronFetchInit = {}): Promise<Response> {
+  const { redirectOnSessionDead = true, ...requestInit } = init;
   const url = pathOrUrl.startsWith('http') ? pathOrUrl : `${API_BASE_URL}${pathOrUrl}`;
   const isAuthEndpoint = url.includes('/auth/refresh') || url.includes('/auth/logout');
   const authStore = getWebAuthStore();
@@ -28,7 +34,7 @@ export async function tekronFetch(pathOrUrl: string, init: RequestInit = {}): Pr
     const merged: Record<string, string> = {
       'X-Client-Platform': 'web',
       'X-App-Version': '1.0.0',
-      ...(init.headers as Record<string, string> | undefined),
+      ...(requestInit.headers as Record<string, string> | undefined),
     };
     if (token && !isAuthEndpoint) {
       merged['Authorization'] = `Bearer ${token}`;
@@ -37,7 +43,7 @@ export async function tekronFetch(pathOrUrl: string, init: RequestInit = {}): Pr
   };
 
   let response = await fetch(url, {
-    ...init,
+    ...requestInit,
     credentials: 'include',
     headers: buildHeaders(authStore.accessToken),
   });
@@ -47,11 +53,11 @@ export async function tekronFetch(pathOrUrl: string, init: RequestInit = {}): Pr
     if (refreshed.status === 'SUCCESS' && !authStore.isLoggingOut) {
       authStore.setAccessToken(refreshed.token);
       response = await fetch(url, {
-        ...init,
+        ...requestInit,
         credentials: 'include',
         headers: buildHeaders(refreshed.token),
       });
-    } else if (refreshed.status === 'SESSION_DEAD') {
+    } else if (refreshed.status === 'SESSION_DEAD' && redirectOnSessionDead) {
       authStore.logout();
     }
   }

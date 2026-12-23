@@ -10,6 +10,7 @@ let mockSearchParams = new URLSearchParams();
 vi.mock('next/navigation', () => ({
   usePathname: () => mockPathname,
   useSearchParams: () => mockSearchParams,
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn(), back: vi.fn() }),
 }));
 
 vi.mock('next/link', () => ({

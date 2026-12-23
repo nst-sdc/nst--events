@@ -116,4 +116,63 @@ describe('Tekron Registration Intent Continuation', () => {
     render(<TekronContinueRegistrationPage />);
     expect(await screen.findByText(/Registration session expired/i)).toBeTruthy();
   });
+
+  it('preserves CREATE_TEAM and JOIN_TEAM intents without auto-submitting', async () => {
+    for (const action of ['CREATE_TEAM', 'JOIN_TEAM'] as const) {
+      let teamSubmitted = false;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          if (url.includes('/auth/refresh')) {
+            return new Response(JSON.stringify({ access_token: 'tok-1' }), { status: 200 });
+          }
+          if (url.includes('/claim') && init?.method === 'POST') {
+            return new Response(JSON.stringify({ intentId: 'intent-1', status: 'CLAIMED' }), { status: 200 });
+          }
+          if (url.includes('/teams') && init?.method === 'POST') {
+            teamSubmitted = true;
+            return new Response(JSON.stringify({ registrationId: 'r-t', status: 'REGISTERED' }), { status: 201 });
+          }
+          return new Response(
+            JSON.stringify({
+              intent: {
+                id: 'intent-1',
+                eventId: 'ev-team',
+                action,
+                registrationType: 'TEAM',
+                status: 'CLAIMED',
+                teamName: action === 'CREATE_TEAM' ? 'Rocket Squad' : null,
+                expiresAt: '2027-01-01T00:00:00Z',
+              },
+              event: {
+                id: 'ev-team',
+                title: 'Robo Wars',
+                slug: 'robo-wars',
+                startTime: '2027-01-29T09:00:00Z',
+                endTime: '2027-01-29T12:00:00Z',
+                locationName: 'Arena',
+                isPaid: false,
+                pricePaise: 0,
+                registrationCount: 2,
+                registrationState: 'OPEN',
+                registrationType: 'TEAM',
+                teamMin: 2,
+                teamMax: 4,
+                visibility: 'PUBLISHED',
+              },
+              profileCompleted: true,
+              termsCurrent: true,
+            }),
+            { status: 200 }
+          );
+        })
+      );
+
+      const { unmount } = render(<TekronContinueRegistrationPage />);
+      expect(await screen.findByText('Robo Wars')).toBeTruthy();
+      expect(teamSubmitted).toBe(false);
+      unmount();
+    }
+  });
 });

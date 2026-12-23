@@ -28,13 +28,38 @@ export function extractJwtSubject(token: string | null): string | null {
   return token.trim();
 }
 
+const SENSITIVE_RETURN_PARAMS = ['token', 'access_token', 'refresh_token', 'code', 'state', 'secret', 'error'];
+
+function resolveLogoutRedirect(explicit?: string): string {
+  if (explicit && explicit.startsWith('/') && !explicit.startsWith('//') && !explicit.includes('\\')) {
+    return explicit;
+  }
+  if (typeof window === 'undefined') {
+    return '/login';
+  }
+  const pathname = window.location.pathname || '/';
+  if (pathname === '/login' || pathname === '/tekron/sign-in') {
+    return pathname;
+  }
+  if (pathname === '/tekron' || pathname.startsWith('/tekron/')) {
+    const params = new URLSearchParams(window.location.search || '');
+    for (const key of SENSITIVE_RETURN_PARAMS) {
+      params.delete(key);
+    }
+    const qs = params.toString();
+    const safeReturn = qs ? `${pathname}?${qs}` : pathname;
+    return `/tekron/sign-in?returnTo=${encodeURIComponent(safeReturn)}`;
+  }
+  return '/login';
+}
+
 export interface WebAuthStore {
   accessToken: string | null;
   userId: string | null;
   isLoggingOut: boolean;
   setLoggingOut: (isLoggingOut: boolean) => void;
   setAccessToken: (token: string | null, userId?: string | null) => void;
-  logout: () => void;
+  logout: (redirectTo?: string) => void;
 }
 
 const authState: WebAuthStore = {
@@ -64,7 +89,7 @@ const authState: WebAuthStore = {
     authState.accessToken = token;
     authState.userId = nextUserId;
   },
-  logout: () => {
+  logout: (redirectTo?: string) => {
     authState.accessToken = null;
     authState.userId = null;
     authState.isLoggingOut = false;
@@ -74,7 +99,7 @@ const authState: WebAuthStore = {
     }
     if (typeof window !== 'undefined') {
       window.sessionStorage?.removeItem('return_to');
-      window.location.href = '/login';
+      window.location.href = resolveLogoutRedirect(redirectTo);
     }
   },
 };
