@@ -390,6 +390,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
 
   const { data: eventForms, refetch: refetchEventForms } = useEventForms(eventId);
   const [activeFormForModal, setActiveFormForModal] = useState<EventForm | null>(null);
+  const [failedBannerUrl, setFailedBannerUrl] = useState<string | null>(null);
 
   const { data: disputesData, isLoading: isLoadingDisputes } = useAttendanceDisputes(eventId);
   const { data: myAttendanceData, isLoading: isLoadingAttendance } = useMyAttendance(eventId);
@@ -958,15 +959,32 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
             </button>
           </div>
 
-          {/* Hero Banner Frame (if present) */}
-          {bannerUrl && (
-            <div className="ed-banner-card">
-              <div className="ed-tape-strip">
-                OFFICIAL DOSSIER // {event.eventType || 'CAMPUS EVENT'}
-              </div>
-              <img src={bannerUrl} alt={event.title} />
+          {/* Hero Banner Frame */}
+          <div className="ed-banner-card">
+            <div className="ed-tape-strip">
+              OFFICIAL DOSSIER // {event.eventType || 'CAMPUS EVENT'}
             </div>
-          )}
+            {bannerUrl && failedBannerUrl !== bannerUrl ? (
+              <img
+                src={bannerUrl}
+                alt={event.title}
+                onError={() => setFailedBannerUrl(bannerUrl)}
+              />
+            ) : (
+              <div className="relative w-full h-full bg-gradient-to-br from-indigo-900 via-violet-800 to-purple-700 flex items-center justify-center p-8 text-white overflow-hidden">
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 pointer-events-none opacity-25 flex items-center justify-center"
+                >
+                  <div className="w-64 h-64 rounded-full border border-white/40" />
+                  <div className="absolute w-96 h-96 rounded-full border border-white/25" />
+                </div>
+                <span className="relative z-10 text-center font-extrabold uppercase tracking-tight text-3xl sm:text-5xl drop-shadow-sm">
+                  {event.title}
+                </span>
+              </div>
+            )}
+          </div>
 
           {/* Header Section */}
           <section className="ed-header">
