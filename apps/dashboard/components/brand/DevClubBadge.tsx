@@ -20,9 +20,9 @@ export function DevClubBadge({
   showPrefix = true,
 }: DevClubBadgeProps) {
   const sizeClasses = {
-    sm: 'text-[10px] py-0.5 px-2 tracking-wider',
-    md: 'text-xs py-1 px-2.5 tracking-widest',
-    lg: 'text-sm py-1.5 px-3 tracking-widest',
+    sm: 'text-[9px] py-0.5 px-1.5 tracking-wide whitespace-nowrap',
+    md: 'text-xs py-1 px-2.5 tracking-widest whitespace-nowrap',
+    lg: 'text-sm py-1.5 px-3 tracking-widest whitespace-nowrap',
   };
 
   const Component = onClick ? 'button' : 'div';
@@ -51,7 +51,7 @@ export function DevClubBadge({
         type={onClick ? 'button' : undefined}
         onClick={onClick}
         className={cn(
-          'inline-flex items-center justify-center font-mono font-bold uppercase rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#111625] text-slate-900 dark:text-white hover:border-[#0057FF] hover:text-[#0057FF] transition-all',
+          'inline-flex items-center justify-center font-mono font-bold uppercase rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#111625] text-slate-900 dark:text-white hover:border-[#0057FF] hover:text-[#0057FF] transition-all whitespace-nowrap',
           sizeClasses[size],
           onClick && 'cursor-pointer',
           className
@@ -68,7 +68,7 @@ export function DevClubBadge({
         type={onClick ? 'button' : undefined}
         onClick={onClick}
         className={cn(
-          'inline-flex items-center gap-2 font-mono uppercase rounded-full border border-[#242530] bg-[#111113] text-[#9a9db0] hover:border-[#0047FF] hover:text-white transition-all',
+          'inline-flex items-center gap-2 font-mono uppercase rounded-full border border-[#242530] bg-[#111113] text-[#9a9db0] hover:border-[#0047FF] hover:text-white transition-all whitespace-nowrap',
           sizeClasses[size],
           onClick && 'cursor-pointer shadow-[0_0_10px_rgba(0,71,255,0.1)]',
           className
@@ -86,7 +86,7 @@ export function DevClubBadge({
       type={onClick ? 'button' : undefined}
       onClick={onClick}
       className={cn(
-        'inline-flex items-center gap-1.5 font-mono uppercase font-bold text-[#9a9db0] hover:text-white rounded-lg border border-[#242530] bg-[#0c0d12] hover:border-[#0047FF] transition-all',
+        'inline-flex items-center gap-1.5 font-mono uppercase font-bold text-[#9a9db0] hover:text-white rounded-lg border border-[#242530] bg-[#0c0d12] hover:border-[#0047FF] transition-all whitespace-nowrap',
         sizeClasses[size],
         onClick && 'cursor-pointer hover:shadow-[0_0_12px_rgba(0,71,255,0.2)]',
         className

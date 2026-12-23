@@ -5,6 +5,8 @@ INSERT INTO clubs (id, name, description, banner_url, status, updated_at)
 VALUES (gen_random_uuid(), $1, $2, $3, 'ACTIVE', now())
 RETURNING id, name, status::text AS status;
 
+-- The AFTER trigger invalidates the affected member's sessions before the
+-- membership statement completes. Any trigger error aborts the mutation.
 -- name: AddClubMembership :one
 INSERT INTO club_memberships (id, club_id, user_id, role)
 VALUES (gen_random_uuid(), $1, $2, $3::"ClubRole")
@@ -12,12 +14,6 @@ RETURNING id, user_id, role::text AS role;
 
 -- name: IncrementUserSecurityVersion :exec
 SELECT increment_user_security_version($1::uuid);
-
--- name: RevokeUserRefreshTokens :exec
-UPDATE refresh_tokens
-SET revoked_at = now()
-WHERE user_id = $1
-  AND revoked_at IS NULL;
 
 -- name: GetClubByID :one
 SELECT id, name, description, banner_url, status::text AS status, created_at, deleted_at
@@ -65,16 +61,19 @@ WHERE club_id = $1
   AND deleted_at IS NULL
 LIMIT 1;
 
+-- Check that the membership still matches the row authorized by the handler.
 -- name: UpdateClubMembershipRole :one
 UPDATE club_memberships
-SET role = $2::"ClubRole"
-WHERE id = $1
+SET role = sqlc.arg(new_role)::"ClubRole"
+WHERE id = sqlc.arg(id) AND role = sqlc.arg(expected_role)::"ClubRole"
+  AND club_id = sqlc.arg(club_id) AND user_id = sqlc.arg(user_id) AND deleted_at IS NULL
 RETURNING id, user_id, role::text AS role;
 
--- name: SoftDeleteClubMembership :exec
+-- name: SoftDeleteClubMembership :execrows
 UPDATE club_memberships
 SET deleted_at = now()
-WHERE id = $1;
+WHERE id = sqlc.arg(id) AND role = sqlc.arg(expected_role)::"ClubRole"
+  AND club_id = sqlc.arg(club_id) AND user_id = sqlc.arg(user_id) AND deleted_at IS NULL;
 
 -- name: GetClubAnalyticsCounts :one
 SELECT
@@ -91,3 +90,5 @@ WHERE ec.club_id = $1
 ORDER BY e.created_at DESC
 LIMIT 10;
 
+-- name: RequireClubSessionGuard :exec
+SELECT public.require_club_session_guard();

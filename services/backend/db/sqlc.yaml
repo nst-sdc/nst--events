@@ -12,6 +12,8 @@ sql:
         emit_interface: true
         emit_empty_slices: true
         overrides:
+          - column: "jobs.lease_token"
+            go_struct_tag: 'json:"-"'
           - db_type: "uuid"
             go_type:
               import: "github.com/google/uuid"

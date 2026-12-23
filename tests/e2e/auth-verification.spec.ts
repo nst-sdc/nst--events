@@ -84,8 +84,8 @@ test.describe('Task 8: Web End-to-End Authentication Suite (Playwright)', () => 
 
     // 3. Visit student profile and verify signed in
     await page.goto('http://localhost:3000/student/profile');
-    await expect(page.locator('text=Student Portfolio & Privacy Settings')).toBeVisible({ timeout: 15000 });
-    await expect(page.locator('text=My Profile')).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: fullName })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole('heading', { name: /public profile & visibility/i })).toBeVisible();
 
     // 4. Sign out via student profile
     const profileSignOutBtn = page.getByRole('button', { name: /sign out/i }).first();
@@ -93,9 +93,7 @@ test.describe('Task 8: Web End-to-End Authentication Suite (Playwright)', () => 
     await profileSignOutBtn.click();
 
     // Confirm modal opens
-    const modalSignOutBtn = page.locator('div[role="dialog"] button:has-text("Sign Out")').or(
-      page.locator('.fixed button:has-text("Sign Out")')
-    );
+    const modalSignOutBtn = page.getByRole('button', { name: /sign out now/i });
     await expect(modalSignOutBtn).toBeVisible();
     await modalSignOutBtn.click();
 
@@ -105,7 +103,7 @@ test.describe('Task 8: Web End-to-End Authentication Suite (Playwright)', () => 
 
     // 6. Visit "/" (public landing page)
     await page.goto('http://localhost:3000/');
-    await expect(page.getByText('Newton School of Technology (NST)', { exact: true })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText('Newton School of Technology (NST)', { exact: true }).first()).toBeVisible({ timeout: 10000 });
     expect(page.url()).toBe('http://localhost:3000/');
 
     // 7. Click "Go to Events"
@@ -175,11 +173,11 @@ test.describe('Task 8: Web End-to-End Authentication Suite (Playwright)', () => 
 
     // 1. Visit operations dashboard
     await page.goto('http://localhost:3000/dashboard');
-    await expect(page.locator('text=NST Events')).toBeVisible({ timeout: 15000 });
-    await expect(page.getByText('OPERATIONS', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Operations Dashboard' })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText(fullName, { exact: true })).toBeVisible();
 
     // 2. Open user menu dropdown in AppShell header and click Sign Out
-    const dropdownTrigger = page.locator('.ant-dropdown-trigger').first();
+    const dropdownTrigger = page.getByText(fullName, { exact: true });
     await expect(dropdownTrigger).toBeVisible();
     await dropdownTrigger.click();
 
@@ -193,7 +191,7 @@ test.describe('Task 8: Web End-to-End Authentication Suite (Playwright)', () => 
 
     // 4. Visit "/"
     await page.goto('http://localhost:3000/');
-    await expect(page.getByText('Newton School of Technology (NST)', { exact: true })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText('Newton School of Technology (NST)', { exact: true }).first()).toBeVisible({ timeout: 10000 });
     expect(page.url()).toBe('http://localhost:3000/');
 
     // 5. Click "Go to Events"
@@ -269,15 +267,15 @@ test.describe('Task 8: Web End-to-End Authentication Suite (Playwright)', () => 
 
     // 1. Visit student profile
     await page.goto('http://localhost:3000/student/profile');
-    await expect(page.locator('text=Student Portfolio & Privacy Settings')).toBeVisible({ timeout: 15000 });
-    await expect(page.locator('text=My Profile')).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: fullName })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole('heading', { name: /public profile & visibility/i })).toBeVisible();
 
     // 2. Reload the page
     await page.reload();
 
     // 3. Verify user remains signed in (bootstrap refresh restores in-memory access token)
-    await expect(page.locator('text=Student Portfolio & Privacy Settings')).toBeVisible({ timeout: 15000 });
-    await expect(page.locator('text=My Profile')).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: fullName })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole('heading', { name: /public profile & visibility/i })).toBeVisible();
     expect(page.url()).toContain('/student/profile');
     expect(page.url()).not.toContain('/login');
 

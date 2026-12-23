@@ -1,3 +1,4 @@
+import Image from 'next/image';
 import React from 'react';
 import { Metadata } from 'next';
 import Link from 'next/link';
@@ -168,7 +169,7 @@ export default async function StudentProfilePage({ params }: PageProps) {
                 <div className="relative shrink-0">
                   <div className="w-24 h-24 sm:w-32 sm:h-32 rounded-2xl border border-white/20 bg-gradient-to-br from-[#0057FF] to-[#2563EB] flex items-center justify-center text-white font-extrabold text-3xl sm:text-4xl shadow-lg overflow-hidden">
                     {student.avatarUrl ? (
-                      <img
+                      <Image width={128} height={128} unoptimized
                         src={student.avatarUrl}
                         alt={displayName}
                         className="w-full h-full object-cover"

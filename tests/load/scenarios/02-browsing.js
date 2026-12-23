@@ -1,3 +1,4 @@
+import { limit } from '../lib/config.js';
 import http from 'k6/http';
 import { check } from 'k6';
 import { getBaseUrl, loadTestUsers, pickUserForVu, authHeaders, thinkTime } from '../lib/config.js';
@@ -15,8 +16,8 @@ export const options = {
   ],
   gracefulRampDown: '15s',
   thresholds: {
-    http_req_failed: ['rate<0.02'],
-    http_req_duration: ['p(95)<800', 'p(99)<1500'],
+    http_req_failed: [`rate<${limit('MAX_ERROR_RATE', 0.02, 1)}`],
+    http_req_duration: [`p(95)<${limit('P95_MS', 800)}`, `p(99)<${limit('P99_MS', 1500)}`],
   },
 };
 

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -612,7 +613,9 @@ func (h *Handler) getFormFields(w http.ResponseWriter, r *http.Request) {
 	var items []map[string]any
 	err = database.WithSystemTx(ctx, h.pool, func(tx pgx.Tx, _ *sqlc.Queries) error {
 		if uid, ok := middleware.UserIDFromContext(ctx); ok {
-			_, _ = tx.Exec(ctx, "SELECT set_config('app.user_id', $1, true)", uid.String())
+			if _, err := tx.Exec(ctx, "SELECT set_config('app.user_id', $1, true)", uid.String()); err != nil {
+				return fmt.Errorf("set viewer identity: %w", err)
+			}
 		}
 		rows, qErr := tx.Query(ctx, `
 			SELECT eff.id, eff.field_definition_id, eff.is_required, eff."order",

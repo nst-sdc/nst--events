@@ -132,7 +132,7 @@ export function StudentAppShell({ children }: { children: React.ReactNode }) {
                   <span className="text-[#0A0D14] dark:text-white brand-logo-text">NST</span>
                   <span className="text-[#0057FF] dark:text-[#7AA2FF]">EVENTS</span>
                 </div>
-                <span className="font-mono text-[9px] font-semibold tracking-[0.14em] uppercase text-[#667085] dark:text-[#8D90A2] mt-1 hidden sm:block">
+                <span className="font-mono text-[9px] font-semibold tracking-[0.14em] uppercase text-[#667085] dark:text-[#8D90A2] mt-1 hidden sm:block whitespace-nowrap">
                   STUDENT DEVELOPER CLUB
                 </span>
               </div>

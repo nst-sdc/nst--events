@@ -120,7 +120,7 @@ export default function ClubEventsPage() {
               return (
                 <div
                   key={event.id}
-                  className="rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#111625] shadow-[0_4px_20px_rgba(15,23,42,0.04)] dark:shadow-[0_4px_24px_rgba(0,0,0,0.3)] flex flex-col justify-between overflow-hidden hover:border-[#0057FF]/35 dark:hover:border-[#7AA2FF]/40 transition-all"
+                  className="group rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#111625] shadow-[0_4px_20px_rgba(15,23,42,0.04)] dark:shadow-[0_4px_24px_rgba(0,0,0,0.3)] flex flex-col justify-between overflow-hidden transition-all duration-200 hover:-translate-y-1 hover:border-[#0057FF]/60 hover:bg-[#F8FAFF] hover:shadow-[0_14px_36px_rgba(0,87,255,0.14)] dark:hover:border-[#7AA2FF]/60 dark:hover:bg-[#141B2D] dark:hover:shadow-[0_14px_36px_rgba(0,0,0,0.45)]"
                 >
                   <div className="p-6">
                     <div className="flex items-center justify-between gap-2 mb-3">

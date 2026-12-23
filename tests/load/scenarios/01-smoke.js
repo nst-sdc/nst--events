@@ -1,3 +1,4 @@
+import { limit } from '../lib/config.js';
 import http from 'k6/http';
 import { check, sleep } from 'k6';
 import { getBaseUrl, loadTestUsers, pickUserForVu, authHeaders } from '../lib/config.js';
@@ -9,8 +10,8 @@ export const options = {
   vus: Number(__ENV.SMOKE_VUS || 2),
   duration: __ENV.SMOKE_DURATION || '15s',
   thresholds: {
-    http_req_failed: ['rate<0.01'],
-    http_req_duration: ['p(95)<500'],
+    http_req_failed: [`rate<${limit('MAX_ERROR_RATE', 0.01, 1)}`],
+    http_req_duration: [`p(95)<${limit('P95_MS', 500)}`],
   },
 };
 

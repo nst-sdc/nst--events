@@ -35,6 +35,11 @@ func TestLoadWorkerFromEnvDefaultsAndValidation(t *testing.T) {
 		t.Fatalf("secrets leaked in log output: %s", logged)
 	}
 
+	base["PAYMENTS_MODE"] = "live"
+	if _, err := LoadWorkerFromEnv(getenv); err == nil || !strings.Contains(err.Error(), "live refunds require production") {
+		t.Fatal("expected local live mode rejection")
+	}
+	delete(base, "PAYMENTS_MODE")
 	// Missing EXPO_ACCESS_TOKEN fails.
 	missingExpo := map[string]string{"WORKER_DATABASE_URL": base["WORKER_DATABASE_URL"]}
 	if _, err := LoadWorkerFromEnv(func(k string) string { return missingExpo[k] }); err == nil {
@@ -49,5 +54,23 @@ func TestLoadWorkerFromEnvDefaultsAndValidation(t *testing.T) {
 	}
 	if _, err := LoadWorkerFromEnv(func(k string) string { return prodNoMetrics[k] }); err == nil {
 		t.Fatalf("expected error when METRICS_TOKEN missing in production")
+	}
+}
+
+func TestWorkerNotificationOrigin(t *testing.T) {
+	env := map[string]string{
+		"NODE_ENV": "production", "WORKER_DATABASE_URL": "postgresql://nst_worker:local@localhost/tekron_qa",
+		"METRICS_TOKEN": "test", "EXPO_ACCESS_TOKEN": "test", "EMAIL_MODE": "ses", "AWS_SES_FROM_EMAIL": "sender@example.invalid",
+	}
+	get := func(k string) string { return env[k] }
+	for _, origin := range []string{"", "http://qa.invalid", "https://qa.invalid/subpath", "https://qa.invalid/?query"} {
+		env["WEB_APP_URL"] = origin
+		if _, err := LoadWorkerFromEnv(get); err == nil || !strings.Contains(err.Error(), "WEB_APP_URL") {
+			t.Fatalf("expected invalid production mail origin %q, got %v", origin, err)
+		}
+	}
+	env["WEB_APP_URL"] = "https://qa.invalid/"
+	if cfg, err := LoadWorkerFromEnv(get); err != nil || cfg.WebAppURL != "https://qa.invalid" {
+		t.Fatalf("did not normalize production origin: %v", err)
 	}
 }

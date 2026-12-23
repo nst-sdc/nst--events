@@ -90,7 +90,6 @@ export default function TeamHubPage({ params }: { params: Promise<{ id: string }
 
   // Locks and Status
   const lockState = event.lock_state ?? (event.isLocked ? 'MANUALLY_LOCKED' : 'UNLOCKED');
-  const isPermanentLock = lockState === 'PERMANENTLY_LOCKED';
   const isLocked = lockState !== 'UNLOCKED';
 
   const isLeader = team?.leader_id === currentUser?.id;

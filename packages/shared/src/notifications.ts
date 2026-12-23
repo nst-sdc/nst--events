@@ -192,7 +192,9 @@ export const enqueueNotification = async ({
   const callerRows = await tx.$queryRaw<Array<{ uid: string | null }>>`
     SELECT current_setting('app.user_id', true) AS uid
   `;
-  const originalUserId = callerRows?.[0]?.uid ?? null;
+  if (callerRows.length !== 1) throw new Error('Failed to capture caller identity');
+  const originalUserId = callerRows[0].uid;
+  await tx.$executeRaw`SAVEPOINT nst_enqueue_notif`;
 
   let operationError: unknown = null;
   let notificationResult: any = null;
@@ -329,10 +331,18 @@ export const enqueueNotification = async ({
   // Restore transaction context to caller's original context on both success and failure
   let restorationError: unknown = null;
   try {
+    if (operationError) await tx.$executeRaw`ROLLBACK TO SAVEPOINT nst_enqueue_notif`;
     const restoreUid = originalUserId ?? '';
     await tx.$executeRaw`SELECT set_config('app.user_id', ${restoreUid}, true)`;
+    await tx.$executeRaw`RELEASE SAVEPOINT nst_enqueue_notif`;
   } catch (err) {
     restorationError = err;
+    try {
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT nst_enqueue_notif`;
+      await tx.$executeRaw`RELEASE SAVEPOINT nst_enqueue_notif`;
+    } catch (cleanupError) {
+      restorationError = new AggregateError([err, cleanupError], 'Notification rollback failed');
+    }
   }
 
   // Handle outcome and exceptions safely without masking or false reporting

@@ -19,7 +19,8 @@
     "husky": "9.1.7",
     "prettier": "3.9.6",
     "turbo": "2.10.11",
-    "vite": "8.3.8"
+    "vite": "8.3.8",
+    "@playwright/test": "1.64.1"
   },
   "packageManager": "pnpm@9.0.0",
   "pnpm": {

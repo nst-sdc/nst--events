@@ -1,0 +1,255 @@
+// Package support implements Tekron Help form and shared staff Support Inbox endpoints.
+package support
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/nst-sdc/nst--events/services/backend/internal/database"
+	"github.com/nst-sdc/nst--events/services/backend/internal/database/sqlc"
+	"github.com/nst-sdc/nst--events/services/backend/internal/http/httputil"
+	"github.com/nst-sdc/nst--events/services/backend/internal/http/middleware"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/festauthz"
+)
+
+// Handler serves /v1/support/tickets* and /v1/staff/support/tickets*.
+type Handler struct {
+	pool *database.AppPool
+}
+
+// NewHandler constructs a support Handler.
+func NewHandler(pool *database.AppPool) *Handler {
+	return &Handler{pool: pool}
+}
+
+// MountRoutes mounts support ticket endpoints under /v1.
+func (h *Handler) MountRoutes(r chi.Router, authn, optAuthn func(http.Handler) http.Handler) {
+	r.With(optAuthn).Post("/support/tickets", h.createTicket)
+	r.Get("/support/tickets/{token}", h.getTicketByToken)
+	r.With(authn).Get("/staff/support/tickets", h.listStaffTickets)
+	r.With(authn).Patch("/staff/support/tickets/{id}", h.updateStaffTicket)
+}
+
+func (h *Handler) createTicket(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		FestSlug string  `json:"festSlug"`
+		EventID  *string `json:"eventId"`
+		Email    string  `json:"email"`
+		Phone    *string `json:"phone"`
+		Category string  `json:"category"`
+		Subject  string  `json:"subject"`
+		Body     string  `json:"body"`
+		Website  string  `json:"website"` // honeypot
+	}
+	if dErr := httputil.DecodeJSON(r, &body); dErr != nil {
+		httputil.HandleError(w, dErr)
+		return
+	}
+	if strings.TrimSpace(body.Website) != "" {
+		httputil.WriteJSON(w, http.StatusCreated, map[string]any{"accepted": true})
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(body.Email))
+	if !strings.Contains(email, "@") || strings.TrimSpace(body.Body) == "" || len(body.Body) > 2000 {
+		httputil.HandleError(w, httputil.BadRequest("Valid email and message (1–2000 chars) are required"))
+		return
+	}
+
+	slug := strings.ToLower(strings.TrimSpace(body.FestSlug))
+	if slug == "" {
+		slug = "tekron"
+	}
+	tokBuf := make([]byte, 16)
+	if _, err := rand.Read(tokBuf); err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	accessToken := hex.EncodeToString(tokBuf)
+
+	ctx := r.Context()
+	var userID pgtype.UUID
+	if uid, ok := middleware.UserIDFromContext(ctx); ok {
+		userID = pgtype.UUID{Bytes: uid, Valid: true}
+	}
+	var eventID pgtype.UUID
+	if body.EventID != nil {
+		parsed, pErr := uuid.Parse(strings.TrimSpace(*body.EventID))
+		if pErr != nil || parsed == uuid.Nil {
+			httputil.HandleError(w, httputil.BadRequest("invalid eventId"))
+			return
+		}
+		eventID = pgtype.UUID{Bytes: parsed, Valid: true}
+	}
+	var phone pgtype.Text
+	if body.Phone != nil && strings.TrimSpace(*body.Phone) != "" {
+		phone = pgtype.Text{String: strings.TrimSpace(*body.Phone), Valid: true}
+	}
+
+	var created sqlc.CreateSupportTicketRow
+	err := database.WithSystemTx(ctx, h.pool, func(tx pgx.Tx, q *sqlc.Queries) error {
+		if userID.Valid {
+			if _, err := tx.Exec(ctx, "SELECT set_config('app.user_id',$1,true)", uuid.UUID(userID.Bytes).String()); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, "SELECT set_config('app.support_receipt',$1,true)", accessToken); err != nil {
+			return err
+		}
+		f, fErr := q.GetFestBySlug(ctx, slug)
+		if errors.Is(fErr, pgx.ErrNoRows) {
+			return httputil.NotFound("Fest not found")
+		}
+		if fErr != nil {
+			return fErr
+		}
+		if eventID.Valid {
+			var matches bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE id=$1 AND fest_id=$2 AND deleted_at IS NULL)`, eventID, f.ID).Scan(&matches); err != nil {
+				return err
+			}
+			if !matches {
+				return httputil.BadRequest("eventId must belong to the selected fest")
+			}
+		}
+		var cErr error
+		created, cErr = q.CreateSupportTicket(ctx, sqlc.CreateSupportTicketParams{
+			FestID:      f.ID,
+			UserID:      userID,
+			EventID:     eventID,
+			Email:       email,
+			Phone:       phone,
+			Category:    strings.TrimSpace(body.Category),
+			Subject:     strings.TrimSpace(body.Subject),
+			Body:        strings.TrimSpace(body.Body),
+			AccessToken: accessToken,
+		})
+		return cErr
+	})
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusCreated, created)
+}
+
+func (h *Handler) getTicketByToken(w http.ResponseWriter, r *http.Request) {
+	token := strings.TrimSpace(chi.URLParam(r, "token"))
+	ctx := r.Context()
+	var ticket sqlc.GetSupportTicketByTokenRow
+	err := database.WithSystemTx(ctx, h.pool, func(tx pgx.Tx, q *sqlc.Queries) error {
+		if _, err := tx.Exec(ctx, "SELECT set_config('app.support_receipt',$1,true)", token); err != nil {
+			return err
+		}
+		row, qErr := q.GetSupportTicketByToken(ctx, token)
+		if errors.Is(qErr, pgx.ErrNoRows) {
+			return httputil.NotFound("Support ticket not found")
+		}
+		ticket = row
+		return qErr
+	})
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, ticket)
+}
+
+func (h *Handler) listStaffTickets(w http.ResponseWriter, r *http.Request) {
+	uid, err := httputil.RequireUserID(r)
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	festID, err := uuid.Parse(strings.TrimSpace(r.URL.Query().Get("festId")))
+	if err != nil {
+		httputil.HandleError(w, httputil.BadRequest("Valid festId is required"))
+		return
+	}
+	ctx := r.Context()
+	var tickets []sqlc.ListFestSupportTicketsRow
+	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, q *sqlc.Queries) error {
+		subj, sErr := festauthz.LoadSubject(ctx, tx, uid)
+		if sErr != nil {
+			return sErr
+		}
+		if !festauthz.Allow(subj, festauthz.CapManageSupportTickets, festauthz.Target{FestID: festID}) {
+			return httputil.Forbidden("Support ticket management requires SRC_2YR, SRC_1YR, HEAD, or SUBHEAD role")
+		}
+		var lErr error
+		tickets, lErr = q.ListFestSupportTickets(ctx, festID)
+		return lErr
+	})
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"tickets": tickets})
+}
+
+func (h *Handler) updateStaffTicket(w http.ResponseWriter, r *http.Request) {
+	uid, err := httputil.RequireUserID(r)
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	ticketID, err := httputil.ParseUUIDParam(r, "id")
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	var body struct {
+		Status     *string `json:"status"`
+		AssignedTo *string `json:"assignedTo"`
+	}
+	if dErr := httputil.DecodeJSON(r, &body); dErr != nil {
+		httputil.HandleError(w, dErr)
+		return
+	}
+	ctx := r.Context()
+	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
+		var festID uuid.UUID
+		if qErr := tx.QueryRow(ctx, `SELECT fest_id FROM support_tickets WHERE id = $1`, ticketID).Scan(&festID); qErr != nil {
+			return httputil.NotFound("Support ticket not found")
+		}
+		subj, sErr := festauthz.LoadSubject(ctx, tx, uid)
+		if sErr != nil {
+			return sErr
+		}
+		if !festauthz.Allow(subj, festauthz.CapManageSupportTickets, festauthz.Target{FestID: festID}) {
+			return httputil.Forbidden("Support ticket management requires SRC_2YR, SRC_1YR, HEAD, or SUBHEAD role")
+		}
+		if body.Status == nil && body.AssignedTo == nil {
+			return httputil.BadRequest("status or assignedTo required")
+		}
+		var assignee *uuid.UUID
+		if body.AssignedTo != nil && *body.AssignedTo != "" {
+			id, err := uuid.Parse(strings.TrimSpace(*body.AssignedTo))
+			if err != nil || id == uuid.Nil {
+				return httputil.BadRequest("invalid assignedTo")
+			}
+			assignee = &id
+		}
+		tag, err := tx.Exec(ctx, `UPDATE support_tickets SET status=COALESCE($2::"SupportTicketStatus",status),
+            assigned_to=CASE WHEN $3 THEN $4 ELSE assigned_to END,updated_at=now()
+            WHERE id=$1 AND ($4::uuid IS NULL OR EXISTS(SELECT 1 FROM fest_members m WHERE m.fest_id=support_tickets.fest_id AND m.user_id=$4 AND m.active))`, ticketID, body.Status, body.AssignedTo != nil, assignee)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return httputil.BadRequest("ticket or active assignee not found")
+		}
+		return nil
+	})
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"updated": true})
+}

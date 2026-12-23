@@ -1,0 +1,441 @@
+// Package tekronresults implements Tekron draft/published results, points ledger, and leaderboards.
+package tekronresults
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/nst-sdc/nst--events/services/backend/internal/database"
+	"github.com/nst-sdc/nst--events/services/backend/internal/database/sqlc"
+	"github.com/nst-sdc/nst--events/services/backend/internal/http/httputil"
+)
+
+type cacheEntry struct {
+	expiresAt time.Time
+	payload   []byte
+}
+
+// Handler serves Tekron results, points, and leaderboard endpoints.
+type Handler struct {
+	pool *database.AppPool
+
+	mu    sync.RWMutex
+	cache map[string]cacheEntry
+}
+
+// NewHandler constructs a tekronresults Handler.
+func NewHandler(pool *database.AppPool) *Handler {
+	return &Handler{
+		pool:  pool,
+		cache: make(map[string]cacheEntry, 8),
+	}
+}
+
+// MountRoutes mounts public and staff result/leaderboard routes under /v1.
+func (h *Handler) MountRoutes(r chi.Router, authn func(http.Handler) http.Handler) {
+	r.Get("/fests/{slug}/leaderboard/people", h.peopleLeaderboard)
+	r.Get("/fests/{slug}/leaderboard/colleges", h.collegesLeaderboard)
+	r.Get("/fests/{slug}/events/{eventSlug}/results", h.publicEventResults)
+	r.With(authn).Get("/me/points", h.myPoints)
+	r.With(authn).Get("/me/feedback/{eventId}", h.getMyFeedback)
+	r.With(authn).Post("/me/feedback/{eventId}", h.submitFeedback)
+	r.With(authn).Get("/staff/events/{id}/results", h.getStaffEventResults)
+	r.With(authn).Put("/staff/events/{id}/results/{kind}", h.saveDraft)
+	r.With(authn).Post("/staff/events/{id}/results/{kind}/publish", h.publishResult)
+	r.With(authn).Post("/staff/events/{id}/results/{kind}/withdraw", h.withdrawResult)
+	r.With(authn).Patch("/staff/events/{id}/results/entries/{entryId}/handover", h.updatePrizeHandover)
+	r.With(authn).Post("/staff/points/adjust", h.adjustPoints)
+}
+
+func (h *Handler) peopleLeaderboard(w http.ResponseWriter, r *http.Request) {
+	slug := strings.ToLower(strings.TrimSpace(chi.URLParam(r, "slug")))
+	cacheKey := "people:" + slug
+	h.mu.RLock()
+	cached, ok := h.cache[cacheKey]
+	h.mu.RUnlock()
+	if ok && time.Now().Before(cached.expiresAt) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "public, max-age=30")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(cached.payload)
+		return
+	}
+
+	ctx := r.Context()
+	rows := make([]sqlc.ListFestLeaderboardPeopleRow, 0, 100)
+	err := database.WithSystemTx(ctx, h.pool, func(tx pgx.Tx, q *sqlc.Queries) error {
+		f, fErr := q.GetFestBySlug(ctx, slug)
+		if errors.Is(fErr, pgx.ErrNoRows) {
+			return httputil.NotFound("Fest not found")
+		}
+		if fErr != nil {
+			return fErr
+		}
+		r, err := tx.Query(ctx, `SELECT * FROM public.tekron_public_scores($1) ORDER BY total_points DESC,events_entered DESC,full_name,user_id LIMIT 100`, f.ID)
+		if err != nil {
+			return err
+		}
+		defer r.Close()
+		for r.Next() {
+			var item sqlc.ListFestLeaderboardPeopleRow
+			if err := r.Scan(&item.UserID, &item.FullName, &item.OrganisationName, &item.IsInternal, &item.TotalPoints, &item.EventsEntered); err != nil {
+				return err
+			}
+			rows = append(rows, item)
+		}
+		return r.Err()
+	})
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+
+	payload, mErr := json.Marshal(map[string]any{"people": rows})
+	if mErr != nil {
+		httputil.HandleError(w, mErr)
+		return
+	}
+	h.mu.Lock()
+	h.cache[cacheKey] = cacheEntry{expiresAt: time.Now().Add(30 * time.Second), payload: payload}
+	h.mu.Unlock()
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=30")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload)
+}
+
+func (h *Handler) collegesLeaderboard(w http.ResponseWriter, r *http.Request) {
+	slug := strings.ToLower(strings.TrimSpace(chi.URLParam(r, "slug")))
+	ctx := r.Context()
+	type collegeRow struct {
+		OrganisationName string `json:"organisationName"`
+		TotalPoints      int64  `json:"totalPoints"`
+		Participants     int64  `json:"participants"`
+	}
+	out := make([]collegeRow, 0, 32)
+	err := database.WithSystemTx(ctx, h.pool, func(tx pgx.Tx, q *sqlc.Queries) error {
+		f, fErr := q.GetFestBySlug(ctx, slug)
+		if errors.Is(fErr, pgx.ErrNoRows) {
+			return httputil.NotFound("Fest not found")
+		}
+		if fErr != nil {
+			return fErr
+		}
+		rows, qErr := tx.Query(ctx, `
+			SELECT organisation_name,sum(total_points)::bigint,count(*) FROM public.tekron_public_scores($1)
+            GROUP BY organisation_name ORDER BY 2 DESC,3 DESC,1
+            LIMIT 100
+		`, f.ID)
+		if qErr != nil {
+			return qErr
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var item collegeRow
+			if sErr := rows.Scan(&item.OrganisationName, &item.TotalPoints, &item.Participants); sErr != nil {
+				return sErr
+			}
+			out = append(out, item)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"colleges": out})
+}
+
+func (h *Handler) myPoints(w http.ResponseWriter, r *http.Request) {
+	uid, err := httputil.RequireUserID(r)
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	ctx := r.Context()
+	type entry struct {
+		EventID    uuid.UUID `json:"eventId"`
+		EventTitle string    `json:"eventTitle"`
+		Source     string    `json:"source"`
+		Points     int       `json:"points"`
+		Reason     *string   `json:"reason"`
+	}
+	entries := make([]entry, 0, 16)
+	var total int64
+	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
+		rows, qErr := tx.Query(ctx, `
+			SELECT pl.event_id, e.title, pl.source::text, pl.points, pl.reason
+			FROM points_ledger pl
+			JOIN events e ON e.id = pl.event_id
+			WHERE pl.user_id = $1
+			ORDER BY pl.created_at DESC
+		`, uid)
+		if qErr != nil {
+			return qErr
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var item entry
+			if sErr := rows.Scan(&item.EventID, &item.EventTitle, &item.Source, &item.Points, &item.Reason); sErr != nil {
+				return sErr
+			}
+			total += int64(item.Points)
+			entries = append(entries, item)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"totalPoints": total, "entries": entries})
+}
+
+func (h *Handler) requireEventPublisher(ctx context.Context, tx pgx.Tx, userID, eventID uuid.UUID) error {
+	var allowed bool
+	err := tx.QueryRow(ctx, "SELECT public.tekron_event_lead($1) AND public.current_user_id()=$2", eventID, userID).Scan(&allowed)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return httputil.Forbidden("Result publishing permission required")
+	}
+	return nil
+}
+
+func (h *Handler) saveDraft(w http.ResponseWriter, r *http.Request) {
+	uid, err := httputil.RequireUserID(r)
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	eventID, err := httputil.ParseUUIDParam(r, "id")
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	kind := strings.ToUpper(strings.TrimSpace(chi.URLParam(r, "kind")))
+	if kind != "SHORTLIST" && kind != "FINAL" {
+		httputil.HandleError(w, httputil.BadRequest("kind must be SHORTLIST or FINAL"))
+		return
+	}
+	var body struct {
+		Entries []struct {
+			Placement *int    `json:"placement"`
+			Label     *string `json:"label"`
+			UserID    *string `json:"userId"`
+			TeamID    *string `json:"teamId"`
+			Points    int     `json:"points"`
+			PrizeNote *string `json:"prizeNote"`
+		} `json:"entries"`
+	}
+	if dErr := httputil.DecodeJSON(r, &body); dErr != nil {
+		httputil.HandleError(w, dErr)
+		return
+	}
+
+	ctx := r.Context()
+	var resultID uuid.UUID
+	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
+		if pErr := h.requireEventPublisher(ctx, tx, uid, eventID); pErr != nil {
+			return pErr
+		}
+		if qErr := tx.QueryRow(ctx, `
+			INSERT INTO fest_results (event_id, kind, status, version)
+			VALUES ($1, $2::"FestResultKind", 'DRAFT', 1)
+			ON CONFLICT (event_id, kind, version) DO UPDATE SET updated_at = NOW(),status='DRAFT',published_at=NULL,published_by=NULL WHERE fest_results.status<>'PUBLISHED'
+			RETURNING id
+		`, eventID, kind).Scan(&resultID); qErr != nil {
+			if errors.Is(qErr, pgx.ErrNoRows) {
+				return httputil.Conflict("RESULT_PUBLISHED", "Withdraw published results before editing")
+			}
+			return qErr
+		}
+		if _, dErr := tx.Exec(ctx, `DELETE FROM fest_result_entries WHERE result_id = $1`, resultID); dErr != nil {
+			return dErr
+		}
+		if len(body.Entries) == 0 {
+			return httputil.BadRequest("At least one result entry is required")
+		}
+		for _, entry := range body.Entries {
+			if (entry.UserID != nil && *entry.UserID != "") == (entry.TeamID != nil && *entry.TeamID != "") || entry.Points < 0 {
+				return httputil.BadRequest("Choose one participant or team and non-negative points")
+			}
+			var uID, tID pgtype.UUID
+			if entry.UserID != nil && *entry.UserID != "" {
+				parsed, pErr := uuid.Parse(*entry.UserID)
+				if pErr != nil {
+					return httputil.BadRequest("Invalid entry userId")
+				}
+				var checkedIn bool
+				if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM public.tekron_result_attendees($1) WHERE user_id=$2)`, eventID, parsed).Scan(&checkedIn); err != nil {
+					return err
+				}
+				if !checkedIn {
+					return httputil.Conflict("NOT_CHECKED_IN", "Only checked-in participants can be named in results")
+				}
+				uID = pgtype.UUID{Bytes: parsed, Valid: true}
+			}
+			if entry.TeamID != nil && *entry.TeamID != "" {
+				parsed, pErr := uuid.Parse(*entry.TeamID)
+				if pErr != nil {
+					return httputil.BadRequest("Invalid entry teamId")
+				}
+				var teamCheckedIn bool
+				if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM public.tekron_result_attendees($1) WHERE team_id=$2)`, eventID, parsed).Scan(&teamCheckedIn); err != nil {
+					return err
+				}
+				if !teamCheckedIn {
+					return httputil.Conflict("NOT_CHECKED_IN", "Team has no checked-in members")
+				}
+				tID = pgtype.UUID{Bytes: parsed, Valid: true}
+			}
+			if _, iErr := tx.Exec(ctx, `
+				INSERT INTO fest_result_entries (result_id, placement, label, user_id, team_id, points_awarded, prize_note)
+				VALUES ($1, $2, $3, $4, $5, $6, $7)
+			`, resultID, entry.Placement, entry.Label, uID, tID, entry.Points, entry.PrizeNote); iErr != nil {
+				return iErr
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"resultId": resultID, "status": "DRAFT"})
+}
+
+func (h *Handler) publishResult(w http.ResponseWriter, r *http.Request) {
+	uid, err := httputil.RequireUserID(r)
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	eventID, err := httputil.ParseUUIDParam(r, "id")
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	kind := strings.ToUpper(strings.TrimSpace(chi.URLParam(r, "kind")))
+
+	ctx := r.Context()
+	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
+		if pErr := h.requireEventPublisher(ctx, tx, uid, eventID); pErr != nil {
+			return pErr
+		}
+		var resultID uuid.UUID
+		if qErr := tx.QueryRow(ctx, `
+			UPDATE fest_results
+			SET status = 'PUBLISHED', published_by = $3, published_at = NOW(), updated_at = NOW()
+			WHERE event_id = $1 AND kind = $2::"FestResultKind" AND status='DRAFT'
+			RETURNING id
+		`, eventID, kind, uid).Scan(&resultID); qErr != nil {
+			if errors.Is(qErr, pgx.ErrNoRows) {
+				return httputil.NotFound("Result draft not found")
+			}
+			return qErr
+		}
+		if _, err := tx.Exec(ctx, "SELECT public.tekron_lock_result_attendance($1)", resultID); err != nil {
+			return fmt.Errorf("lock winning registrations: %w", err)
+		}
+		var invalid bool
+		if err := tx.QueryRow(ctx, `WITH winners AS (
+          SELECT e.id,a.user_id FROM fest_result_entries e LEFT JOIN public.tekron_result_attendees($1) a
+          ON a.user_id=e.user_id OR a.team_id=e.team_id WHERE e.result_id=$2)
+          SELECT count(*)=0 OR count(*)<>count(DISTINCT user_id) FROM winners`, eventID, resultID).Scan(&invalid); err != nil {
+			return err
+		}
+		if invalid {
+			return httputil.Conflict("INVALID_WINNERS", "Check attendance and remove duplicate winners")
+		}
+		if kind == "FINAL" {
+			if _, err := tx.Exec(ctx, "SELECT public.tekron_apply_final($1,$2)", resultID, "Superseded by updated final results"); err != nil {
+				return err
+			}
+		}
+		metaJSON, _ := json.Marshal(map[string]any{"eventId": eventID, "kind": kind, "resultId": resultID})
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, new_state, ip_address)
+			VALUES ($1, 'RESULT_PUBLISHED', 'TEKRON_RESULT', $2, $3::jsonb, $4)
+		`, uid, resultID, string(metaJSON), r.RemoteAddr); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	h.mu.Lock()
+	h.cache = make(map[string]cacheEntry, 8)
+	h.mu.Unlock()
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"published": true, "kind": kind})
+}
+
+func (h *Handler) adjustPoints(w http.ResponseWriter, r *http.Request) {
+	uid, err := httputil.RequireUserID(r)
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	var body struct {
+		EventID string `json:"eventId"`
+		UserID  string `json:"userId"`
+		Points  int    `json:"points"`
+		Reason  string `json:"reason"`
+	}
+	if dErr := httputil.DecodeJSON(r, &body); dErr != nil {
+		httputil.HandleError(w, dErr)
+		return
+	}
+	evID, eErr := uuid.Parse(body.EventID)
+	targetUID, uErr := uuid.Parse(body.UserID)
+	if eErr != nil || uErr != nil || strings.TrimSpace(body.Reason) == "" {
+		httputil.HandleError(w, httputil.BadRequest("eventId, userId, and reason are required"))
+		return
+	}
+
+	ctx := r.Context()
+	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, q *sqlc.Queries) error {
+		u, qErr := q.GetUserByID(ctx, uid)
+		if qErr != nil {
+			return qErr
+		}
+		if u.GlobalRole != sqlc.GlobalRolePLATFORMADMIN {
+			var isSRC bool
+			if qErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM fest_members WHERE user_id = $1 AND fest_role IN ('SRC', 'SRC_1YR', 'SRC_2YR') AND active = true)`, uid).Scan(&isSRC); qErr != nil {
+				return qErr
+			}
+			if !isSRC {
+				return httputil.Forbidden("SRC role required to adjust points")
+			}
+		}
+		_, execErr := tx.Exec(ctx, `
+			INSERT INTO points_ledger (id, event_id, user_id, source, points, reason)
+			VALUES (gen_random_uuid(), $1, $2, 'ADJUSTMENT', $3, $4)
+			ON CONFLICT (event_id, user_id, source) DO UPDATE
+			SET points = points_ledger.points + EXCLUDED.points, reason = EXCLUDED.reason
+		`, evID, targetUID, body.Points, strings.TrimSpace(body.Reason))
+		return execErr
+	})
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	h.mu.Lock()
+	h.cache = make(map[string]cacheEntry, 8)
+	h.mu.Unlock()
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"adjusted": true})
+}

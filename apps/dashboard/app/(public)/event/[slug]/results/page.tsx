@@ -1,3 +1,4 @@
+import Image from 'next/image';
 import React from 'react';
 import { Metadata } from 'next';
 import { notFound, permanentRedirect } from 'next/navigation';
@@ -464,7 +465,7 @@ function RecipientItem({ recipient }: { recipient: PublicRecipient; isGold: bool
         <div className="flex items-center gap-3">
           <div className="w-9 h-9 rounded-full bg-zinc-200 dark:bg-white/10 flex items-center justify-center font-mono text-xs font-bold text-zinc-950 dark:text-white border border-zinc-300 dark:border-white/20 overflow-hidden flex-shrink-0">
             {s.avatar_url ? (
-              <img src={s.avatar_url} alt={s.name} className="w-full h-full object-cover" />
+              <Image width={36} height={36} unoptimized src={s.avatar_url} alt="" className="w-full h-full object-cover" />
             ) : (
               s.name[0]
             )}
@@ -580,9 +581,9 @@ function ProjectLinkList({ links }: { links: AwardProjectLinkData[] }) {
             >
               <div className="flex items-center gap-2">
                 {link.project.cover_image_url && (
-                  <img
+                  <Image width={28} height={28} unoptimized
                     src={link.project.cover_image_url}
-                    alt={link.project.title}
+                    alt=""
                     className="w-7 h-7 object-cover border border-zinc-200 dark:border-white/10"
                   />
                 )}

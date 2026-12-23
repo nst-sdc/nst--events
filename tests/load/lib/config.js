@@ -75,3 +75,10 @@ export function requireOptIn10k() {
   }
 }
 
+
+// Threshold inputs are numbers, never arbitrary k6 expressions.
+export function limit(name, fallback, max = 600000) {
+  const n = Number(__ENV[name] ?? fallback);
+  if (!Number.isFinite(n) || n <= 0 || n > max) throw new Error('Invalid threshold ' + name);
+  return n;
+}

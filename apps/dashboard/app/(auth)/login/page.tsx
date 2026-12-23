@@ -234,8 +234,9 @@ function LoginContent() {
         return;
       }
 
-      const authBase = API_BASE_URL || '';
-      window.location.assign(`${authBase}/auth/google`);
+      // OAuth starts with a full document request to the API, including on a same-origin proxy.
+      const signIn = new URL(`${API_BASE_URL || ''}/auth/google`, window.location.origin);
+      window.location.assign(signIn.href);
 
       // Safety fallback: restore button state if navigation stalled
       setTimeout(() => {

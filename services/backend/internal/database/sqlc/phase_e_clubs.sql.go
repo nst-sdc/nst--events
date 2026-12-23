@@ -31,6 +31,8 @@ type AddClubMembershipRow struct {
 	Role   string    `json:"role"`
 }
 
+// The AFTER trigger invalidates the affected member's sessions before the
+// membership statement completes. Any trigger error aborts the mutation.
 func (q *Queries) AddClubMembership(ctx context.Context, arg AddClubMembershipParams) (AddClubMembershipRow, error) {
 	row := q.db.QueryRow(ctx, addClubMembership, arg.ClubID, arg.UserID, arg.Column3)
 	var i AddClubMembershipRow
@@ -252,27 +254,40 @@ func (q *Queries) ListClubRecentEvents(ctx context.Context, clubID uuid.UUID) ([
 	return items, nil
 }
 
-const revokeUserRefreshTokens = `-- name: RevokeUserRefreshTokens :exec
-UPDATE refresh_tokens
-SET revoked_at = now()
-WHERE user_id = $1
-  AND revoked_at IS NULL
+const requireClubSessionGuard = `-- name: RequireClubSessionGuard :exec
+SELECT public.require_club_session_guard()
 `
 
-func (q *Queries) RevokeUserRefreshTokens(ctx context.Context, userID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, revokeUserRefreshTokens, userID)
+func (q *Queries) RequireClubSessionGuard(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, requireClubSessionGuard)
 	return err
 }
 
-const softDeleteClubMembership = `-- name: SoftDeleteClubMembership :exec
+const softDeleteClubMembership = `-- name: SoftDeleteClubMembership :execrows
 UPDATE club_memberships
 SET deleted_at = now()
-WHERE id = $1
+WHERE id = $1 AND role = $2::"ClubRole"
+  AND club_id = $3 AND user_id = $4 AND deleted_at IS NULL
 `
 
-func (q *Queries) SoftDeleteClubMembership(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, softDeleteClubMembership, id)
-	return err
+type SoftDeleteClubMembershipParams struct {
+	ID           uuid.UUID `json:"id"`
+	ExpectedRole ClubRole  `json:"expected_role"`
+	ClubID       uuid.UUID `json:"club_id"`
+	UserID       uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) SoftDeleteClubMembership(ctx context.Context, arg SoftDeleteClubMembershipParams) (int64, error) {
+	result, err := q.db.Exec(ctx, softDeleteClubMembership,
+		arg.ID,
+		arg.ExpectedRole,
+		arg.ClubID,
+		arg.UserID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateClubDetails = `-- name: UpdateClubDetails :one
@@ -324,14 +339,18 @@ func (q *Queries) UpdateClubDetails(ctx context.Context, arg UpdateClubDetailsPa
 
 const updateClubMembershipRole = `-- name: UpdateClubMembershipRole :one
 UPDATE club_memberships
-SET role = $2::"ClubRole"
-WHERE id = $1
+SET role = $1::"ClubRole"
+WHERE id = $2 AND role = $3::"ClubRole"
+  AND club_id = $4 AND user_id = $5 AND deleted_at IS NULL
 RETURNING id, user_id, role::text AS role
 `
 
 type UpdateClubMembershipRoleParams struct {
-	ID      uuid.UUID `json:"id"`
-	Column2 ClubRole  `json:"column_2"`
+	NewRole      ClubRole  `json:"new_role"`
+	ID           uuid.UUID `json:"id"`
+	ExpectedRole ClubRole  `json:"expected_role"`
+	ClubID       uuid.UUID `json:"club_id"`
+	UserID       uuid.UUID `json:"user_id"`
 }
 
 type UpdateClubMembershipRoleRow struct {
@@ -340,8 +359,15 @@ type UpdateClubMembershipRoleRow struct {
 	Role   string    `json:"role"`
 }
 
+// Check that the membership still matches the row authorized by the handler.
 func (q *Queries) UpdateClubMembershipRole(ctx context.Context, arg UpdateClubMembershipRoleParams) (UpdateClubMembershipRoleRow, error) {
-	row := q.db.QueryRow(ctx, updateClubMembershipRole, arg.ID, arg.Column2)
+	row := q.db.QueryRow(ctx, updateClubMembershipRole,
+		arg.NewRole,
+		arg.ID,
+		arg.ExpectedRole,
+		arg.ClubID,
+		arg.UserID,
+	)
 	var i UpdateClubMembershipRoleRow
 	err := row.Scan(&i.ID, &i.UserID, &i.Role)
 	return i, err

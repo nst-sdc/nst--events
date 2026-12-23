@@ -53,7 +53,7 @@ func (w *Worker) queries() *sqlc.Queries {
 	return sqlc.New(w.pool)
 }
 
-func (w *Worker) withTx(ctx context.Context, fn func(pgx.Tx, *sqlc.Queries) error) error {
+func (w *Worker) withTx(ctx context.Context, fn func(pgx.Tx, *sqlc.Queries) error) (result error) {
 	if w.pool == nil {
 		return errors.New("worker: database pool is not initialized")
 	}
@@ -64,7 +64,11 @@ func (w *Worker) withTx(ctx context.Context, fn func(pgx.Tx, *sqlc.Queries) erro
 	committed := false
 	defer func() {
 		if !committed {
-			_ = tx.Rollback(ctx)
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer cancel()
+			if err := tx.Rollback(cleanup); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+				result = errors.Join(result, fmt.Errorf("worker: rollback: %w", err))
+			}
 		}
 	}()
 	if err := fn(tx, sqlc.New(tx)); err != nil {
@@ -120,6 +124,7 @@ func (w *Worker) Run(ctx context.Context) {
 		}
 
 		if ctx.Err() == nil && !w.shuttingDown.Load() {
+			w.ProcessTekronJobs(ctx)
 			w.runMaintenanceSweeps(ctx, &lastAuthRet, &lastNotifRet)
 		}
 

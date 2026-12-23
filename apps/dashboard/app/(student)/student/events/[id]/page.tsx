@@ -281,7 +281,7 @@ const eventDetailStyles = `
   }
 
   html.light .ed-micro {
-    color: #64748B;
+    color: #475467;
   }
   html.light .ed-micro-blue {
     color: #0057FF;
@@ -352,6 +352,12 @@ const eventDetailStyles = `
     border-color: #A7F3D0;
   }
 
+  html.light .ed-status-badge.waitlisted {
+    background: #FFFBEB;
+    color: #B45309;
+    border-color: #FDE68A;
+  }
+
   html.light .ed-spec-item {
     border-bottom-color: #F1F5F9;
   }
@@ -379,7 +385,6 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
   const { data: profileValues } = useProfileValues();
   const [formResponses, setFormResponses] = useState<Record<string, string>>({});
   const [preFilledFields, setPreFilledFields] = useState<Record<string, string>>({});
-  const [editableFields, setEditableFields] = useState<string[]>([]);
   const [registrationError, setRegistrationError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
@@ -436,7 +441,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
             <h1 style={{ fontFamily: 'var(--font-display)', fontSize: '48px', fontWeight: 900, textTransform: 'uppercase', marginBottom: '16px' }}>
               EVENT COULD NOT BE LOADED
             </h1>
-            <p style={{ fontFamily: 'var(--font-body)', fontSize: '16px', color: '#a0a4b8', marginBottom: '32px', lineHeight: 1.6 }}>
+            <p style={{ fontFamily: 'var(--font-body)', fontSize: '16px', color: 'var(--text-secondary)', marginBottom: '32px', lineHeight: 1.6 }}>
               This campus event may have been removed or is temporarily unavailable.
             </p>
             <button onClick={() => router.back()} className="ed-cta-btn" style={{ display: 'inline-flex', width: 'auto' }}>
@@ -451,7 +456,6 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
   const primaryClub = event.eventClubs?.find((c) => c.isPrimary)?.club;
   const dbNow = new Date();
   const lockState = event.lock_state ?? (event.isLocked ? 'MANUALLY_LOCKED' : 'UNLOCKED');
-  const isPermanentLock = lockState === 'PERMANENTLY_LOCKED';
   const isLocked = lockState !== 'UNLOCKED';
   const isEnded = new Date(event.endTime) <= dbNow;
 
@@ -479,7 +483,6 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
     }
     setFormResponses(initial);
     setPreFilledFields(preFilled);
-    setEditableFields([]);
     setRegistrationError(null);
     setFieldErrors({});
     setIsRegisterModalOpen(true);
@@ -558,7 +561,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
           <div className="ed-status-badge" style={{ color: 'var(--warm-red)', borderColor: 'var(--warm-red)' }}>
             ACADEMIC ELIGIBILITY // RESTRICTED
           </div>
-          <p style={{ fontFamily: 'var(--font-body)', fontSize: '13px', color: '#a0a4b8', margin: '14px 0 0 0', lineHeight: 1.5 }}>
+          <p style={{ fontFamily: 'var(--font-body)', fontSize: '13px', color: 'var(--text-secondary)', margin: '14px 0 0 0', lineHeight: 1.5 }}>
             Your batch cannot register for this event. It is limited to selected batches only.
           </p>
         </div>
@@ -571,7 +574,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
           <div className="ed-status-badge" style={{ color: 'var(--warm-red)', borderColor: 'var(--warm-red)' }}>
             ACCESS RESTRICTED // ADMINISTRATOR ACCOUNT
           </div>
-          <p style={{ fontFamily: 'var(--font-body)', fontSize: '13px', color: '#a0a4b8', margin: '14px 0 0 0', lineHeight: 1.5 }}>
+          <p style={{ fontFamily: 'var(--font-body)', fontSize: '13px', color: 'var(--text-secondary)', margin: '14px 0 0 0', lineHeight: 1.5 }}>
             Administrator accounts cannot register for events.
           </p>
         </div>
@@ -605,7 +608,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
     if (event.registrationType === 'TEAM' && (!registration || (!registration.team_id && registration.status !== 'REGISTERED' && registration.status !== 'WAITLISTED'))) {
       return (
         <div>
-          <p style={{ fontFamily: 'var(--font-body)', fontSize: '13px', color: '#a0a4b8', marginBottom: '14px', lineHeight: 1.5 }}>
+          <p style={{ fontFamily: 'var(--font-body)', fontSize: '13px', color: 'var(--text-secondary)', marginBottom: '14px', lineHeight: 1.5 }}>
             This is a collective team competition. Assemble or join an official squad to secure access.
           </p>
           <button 
@@ -674,7 +677,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
 
     if (isLoadingDisputes || isLoadingAttendance) {
       return (
-        <div style={{ marginTop: '20px', padding: '16px', border: '1px solid rgba(255,255,255,0.15)', textAlign: 'center' }}>
+        <div style={{ marginTop: '20px', padding: '16px', border: '1px solid var(--border-subtle)', textAlign: 'center' }}>
           <span className="ed-micro">CHECKING ATTENDANCE LEDGER...</span>
         </div>
       );
@@ -682,7 +685,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
 
     return (
       <div style={{ marginTop: '24px' }}>
-        <div className="ed-micro ed-micro-blue" style={{ borderBottom: '1px dashed rgba(255,255,255,0.2)', paddingBottom: '8px', marginBottom: '12px' }}>
+        <div className="ed-micro ed-micro-blue" style={{ borderBottom: '1px dashed var(--border-subtle)', paddingBottom: '8px', marginBottom: '12px' }}>
           VERIFIED CHECK-IN LEDGER
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
@@ -693,12 +696,12 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
             const isWindowOpen = new Date().getTime() <= disputeWindowEnd;
 
             return (
-              <div key={session.id} style={{ padding: '12px 14px', border: '1px solid rgba(255,255,255,0.15)', background: '#000000', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div key={session.id} style={{ padding: '12px 14px', border: '1px solid var(--border-subtle)', background: 'var(--surface-sunken)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
-                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', fontWeight: 700, color: '#fff' }}>
+                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', fontWeight: 700, color: 'var(--text-primary)' }}>
                     {session.title}
                   </div>
-                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: '9px', color: '#888', marginTop: '2px' }}>
+                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: '9px', color: 'var(--text-muted)', marginTop: '2px' }}>
                     {formatModalDate(session.startTime)} • {formatModalTime(session.startTime)}
                   </div>
                 </div>
@@ -720,19 +723,19 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                   ) : (
                     <div>
                       {!isEnded ? (
-                        <span className="ed-micro" style={{ color: '#888' }}>PENDING</span>
+                        <span className="ed-micro" style={{ color: 'var(--text-muted)' }}>PENDING</span>
                       ) : (
                         <>
                           <span className="ed-micro" style={{ color: 'var(--warm-red)', display: 'block', textAlign: 'right' }}>ABSENT</span>
                           {isWindowOpen ? (
                             <button 
                               onClick={() => setDisputeSessionId(session.id)}
-                              style={{ background: 'none', border: 'none', color: '#fff', textDecoration: 'underline', cursor: 'pointer', fontFamily: 'var(--font-mono)', fontSize: '9px', fontWeight: 700 }}
+                              style={{ background: 'none', border: 'none', color: 'var(--text-primary)', textDecoration: 'underline', cursor: 'pointer', fontFamily: 'var(--font-mono)', fontSize: '9px', fontWeight: 700 }}
                             >
                               REPORT ISSUE ↗
                             </button>
                           ) : (
-                            <span className="ed-micro" style={{ fontSize: '8px', color: '#666' }}>LOCKED</span>
+                            <span className="ed-micro" style={{ fontSize: '8px', color: 'var(--text-muted)' }}>LOCKED</span>
                           )}
                         </>
                       )}
@@ -846,7 +849,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
           )}
 
           {isCapacityFull && (
-            <p style={{ fontFamily: 'var(--font-body)', fontSize: '13px', color: '#a0a4b8', marginBottom: '24px', lineHeight: 1.5 }}>
+            <p style={{ fontFamily: 'var(--font-body)', fontSize: '13px', color: 'var(--text-secondary)', marginBottom: '24px', lineHeight: 1.5 }}>
               This session has reached maximum designated capacity. Joining the waitlist queues your ticket for automatic confirmation if a spot is freed.
             </p>
           )}
@@ -858,8 +861,8 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
               style={{
                 flex: 1,
                 background: 'transparent',
-                border: '2px solid #fff',
-                color: '#fff',
+                border: '2px solid var(--border-default)',
+                color: 'var(--text-primary)',
                 fontFamily: 'var(--font-mono)',
                 fontSize: '12px',
                 fontWeight: 700,
@@ -985,14 +988,14 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                     <img 
                       src={primaryClub.bannerUrl} 
                       alt={primaryClub.name} 
-                      style={{ width: '20px', height: '20px', objectFit: 'cover', border: '1px solid #fff' }} 
+                      style={{ width: '20px', height: '20px', objectFit: 'cover', border: '1px solid var(--border-subtle)' }}
                     />
                   ) : (
                     <div style={{ width: '20px', height: '20px', background: 'var(--electric-blue)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '10px', fontWeight: 900 }}>
                       {primaryClub.name.charAt(0)}
                     </div>
                   )}
-                  <span style={{ fontFamily: 'var(--font-display)', fontSize: '13px', fontWeight: 800, textTransform: 'uppercase', color: '#fff' }}>
+                  <span style={{ fontFamily: 'var(--font-display)', fontSize: '13px', fontWeight: 800, textTransform: 'uppercase', color: 'var(--text-primary)' }}>
                     {primaryClub.name} ↗
                   </span>
                 </Link>
@@ -1012,13 +1015,13 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                   <span className="ed-micro ed-micro-blue">MANIFESTO</span>
                 </div>
 
-                <div style={{ fontFamily: 'var(--font-body)', fontSize: '15px', color: '#e0e0e0', lineHeight: 1.7 }}>
+                <div style={{ fontFamily: 'var(--font-body)', fontSize: '15px', color: 'var(--text-primary)', lineHeight: 1.7 }}>
                   {event.description ? (
                     event.description.split('\n').map((para, i) => (
                       <p key={i} style={{ marginBottom: '16px' }}>{para}</p>
                     ))
                   ) : (
-                    <p style={{ color: '#888', fontStyle: 'italic' }}>No detailed manifesto provided for this campus session.</p>
+                    <p style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>No detailed manifesto provided for this campus session.</p>
                   )}
                 </div>
               </div>
@@ -1041,7 +1044,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                       }
 
                       return (
-                        <div key={idx} style={{ padding: '14px', border: '1px dashed rgba(245,245,242,0.2)', background: 'rgba(255,255,255,0.03)', display: 'flex', gap: '16px', alignItems: 'baseline' }}>
+                        <div key={idx} style={{ padding: '14px', border: '1px dashed var(--border-subtle)', background: 'var(--surface-sunken)', display: 'flex', gap: '16px', alignItems: 'baseline' }}>
                           <span style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', fontWeight: 700, color: 'var(--electric-blue)', minWidth: '90px', flexShrink: 0 }}>
                             {formattedTime}
                           </span>
@@ -1050,7 +1053,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                               {item.title}
                             </h4>
                             {item.description && (
-                              <p style={{ fontFamily: 'var(--font-body)', fontSize: '13px', color: '#a0a4b8', lineHeight: 1.5, margin: 0 }}>
+                              <p style={{ fontFamily: 'var(--font-body)', fontSize: '13px', color: 'var(--text-secondary)', lineHeight: 1.5, margin: 0 }}>
                                 {item.description}
                               </p>
                             )}
@@ -1082,8 +1085,8 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                           key={form.id}
                           style={{
                             padding: '16px',
-                            border: '1px solid rgba(245,245,242,0.15)',
-                            background: 'rgba(255,255,255,0.02)',
+                            border: '1px solid var(--border-subtle)',
+                            background: 'var(--surface-sunken)',
                             display: 'flex',
                             flexDirection: 'column',
                             gap: '12px',
@@ -1110,7 +1113,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                                     fontFamily: 'var(--font-display)',
                                     fontSize: '16px',
                                     fontWeight: 800,
-                                    color: '#fff',
+                                    color: 'var(--text-primary)',
                                     margin: 0,
                                     textTransform: 'uppercase',
                                   }}
@@ -1119,13 +1122,13 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                                 </h4>
                               </div>
 
-                              <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: '#a0a4b8' }}>
+                              <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--text-secondary)' }}>
                                 {!isReleased ? (
                                   <span style={{ color: 'var(--warm-amber)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                                     <Lock size={11} /> Unlocks {new Date(form.releaseAt!).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
                                   </span>
                                 ) : isClosed ? (
-                                  <span style={{ color: '#888' }}>
+                                  <span style={{ color: 'var(--text-muted)' }}>
                                     Closed on {new Date(form.closeAt!).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
                                   </span>
                                 ) : form.closeAt ? (
@@ -1148,9 +1151,9 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                                     fontWeight: 700,
                                     letterSpacing: '1px',
                                     padding: '4px 8px',
-                                    background: 'rgba(255,255,255,0.05)',
-                                    color: '#a0a4b8',
-                                    border: '1px solid rgba(255,255,255,0.1)',
+                                    background: 'var(--surface-sunken)',
+                                    color: 'var(--text-secondary)',
+                                    border: '1px solid var(--border-subtle)',
                                   }}
                                 >
                                   REGISTER TO UNLOCK
@@ -1184,9 +1187,9 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                                     fontWeight: 700,
                                     letterSpacing: '1px',
                                     padding: '4px 8px',
-                                    background: 'rgba(255,255,255,0.05)',
-                                    color: '#888',
-                                    border: '1px solid rgba(255,255,255,0.1)',
+                                    background: 'var(--surface-sunken)',
+                                    color: 'var(--text-muted)',
+                                    border: '1px solid var(--border-subtle)',
                                   }}
                                 >
                                   CLOSED
@@ -1236,7 +1239,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                     <h4 style={{ fontFamily: 'var(--font-display)', fontSize: '16px', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '8px' }}>
                       You organize this event
                     </h4>
-                    <p style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: '#a0a4b8', lineHeight: 1.5, marginBottom: '18px' }}>
+                    <p style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--text-secondary)', lineHeight: 1.5, marginBottom: '18px' }}>
                       Participant passes are disabled for primary organizers. Access operations via Club Management.
                     </p>
 
@@ -1273,7 +1276,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                         )}
 
                         {event.registrationType === 'TEAM' && registration.team_id ? (
-                          <div style={{ padding: '16px', border: '2px solid rgba(255,255,255,0.2)', background: '#000' }}>
+                          <div style={{ padding: '16px', border: '2px solid var(--border-default)', background: 'var(--surface-sunken)' }}>
                             <div className="ed-micro ed-micro-blue" style={{ marginBottom: '4px' }}>
                               SQUAD IDENTITY
                             </div>
@@ -1283,7 +1286,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                               <div className="ed-micro" style={{ color: 'var(--warm-red)' }}>TEAM LEDGER ERROR</div>
                             ) : (
                               <>
-                                <h4 style={{ fontFamily: 'var(--font-display)', fontSize: '18px', fontWeight: 900, textTransform: 'uppercase', color: '#fff', marginBottom: '6px' }}>
+                                <h4 style={{ fontFamily: 'var(--font-display)', fontSize: '18px', fontWeight: 900, textTransform: 'uppercase', color: 'var(--text-primary)', marginBottom: '6px' }}>
                                   {team.name}
                                 </h4>
                                 <div className="ed-micro" style={{ marginBottom: '14px' }}>

@@ -4,6 +4,7 @@ package clubs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -17,7 +18,6 @@ import (
 	"github.com/nst-sdc/nst--events/services/backend/internal/database/sqlc"
 	"github.com/nst-sdc/nst--events/services/backend/internal/http/httputil"
 	"github.com/nst-sdc/nst--events/services/backend/internal/http/middleware"
-	"github.com/nst-sdc/nst--events/services/backend/internal/modules/notifications"
 )
 
 // Handler serves /clubs/*.
@@ -30,7 +30,8 @@ func NewHandler(pool *database.AppPool) *Handler {
 	return &Handler{pool: pool}
 }
 
-// Routes returns /clubs routes.
+// Routes returns /clubs routes. The club_membership_sessions AFTER trigger
+// invalidates sessions inside each membership write, under the original actor.
 func (h *Handler) Routes(authn func(http.Handler) http.Handler, authz *middleware.Authorizer) chi.Router {
 	r := chi.NewRouter()
 	r.Use(authn)
@@ -383,6 +384,9 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var created sqlc.CreateClubRow
 	err = database.WithUserContext(ctx, h.pool, uid, func(q *sqlc.Queries) error {
+		if guardErr := q.RequireClubSessionGuard(ctx); guardErr != nil {
+			return fmt.Errorf("verify club session guard: %w", guardErr)
+		}
 		c, cErr := q.CreateClub(ctx, sqlc.CreateClubParams{
 			Name:        body.Name,
 			Description: optText(body.Description),
@@ -396,10 +400,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 			UserID:  initAdminID,
 			Column3: "CLUB_ADMIN",
 		}); mErr != nil {
-			return mErr
-		}
-		if sErr := q.IncrementUserSecurityVersion(ctx, initAdminID); sErr != nil {
-			return sErr
+			return fmt.Errorf("create initial club membership: %w", mErr)
 		}
 		created = c
 		return nil
@@ -408,9 +409,6 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, err)
 		return
 	}
-	_ = database.WithUserContext(ctx, h.pool, initAdminID, func(q *sqlc.Queries) error {
-		return q.RevokeUserRefreshTokens(ctx, initAdminID)
-	})
 	httputil.WriteJSON(w, http.StatusCreated, map[string]any{
 		"id":     created.ID.String(),
 		"name":   created.Name,
@@ -608,16 +606,16 @@ func (h *Handler) addMember(w http.ResponseWriter, r *http.Request) {
 		} else if !errors.Is(gErr, pgx.ErrNoRows) {
 			return gErr
 		}
+		if guardErr := q.RequireClubSessionGuard(ctx); guardErr != nil {
+			return fmt.Errorf("verify club session guard: %w", guardErr)
+		}
 		m, mErr := q.AddClubMembership(ctx, sqlc.AddClubMembershipParams{
 			ClubID:  clubID,
 			UserID:  targetUID,
 			Column3: sqlc.ClubRole(body.Role),
 		})
 		if mErr != nil {
-			return mErr
-		}
-		if sErr := q.IncrementUserSecurityVersion(ctx, targetUID); sErr != nil {
-			return sErr
+			return fmt.Errorf("add club membership: %w", mErr)
 		}
 		added = m
 		return nil
@@ -626,9 +624,6 @@ func (h *Handler) addMember(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, err)
 		return
 	}
-	_ = database.WithUserContext(ctx, h.pool, targetUID, func(q *sqlc.Queries) error {
-		return q.RevokeUserRefreshTokens(ctx, targetUID)
-	})
 	httputil.WriteJSON(w, http.StatusCreated, map[string]any{
 		"id":      added.ID.String(),
 		"user_id": added.UserID.String(),
@@ -676,32 +671,18 @@ func (h *Handler) updateMemberRole(w http.ResponseWriter, r *http.Request) {
 		if authErr := ensureClubMembershipMutationAllowed(ctx, tx, uid, targetUID, mem.Role, body.Role); authErr != nil {
 			return authErr
 		}
-		row, uErr := q.UpdateClubMembershipRole(ctx, sqlc.UpdateClubMembershipRoleParams{ID: mem.ID, Column2: sqlc.ClubRole(body.Role)})
+		if guardErr := q.RequireClubSessionGuard(ctx); guardErr != nil {
+			return fmt.Errorf("verify club session guard: %w", guardErr)
+		}
+		row, uErr := q.UpdateClubMembershipRole(ctx, sqlc.UpdateClubMembershipRoleParams{
+			ID: mem.ID, ClubID: clubID, UserID: targetUID,
+			ExpectedRole: sqlc.ClubRole(mem.Role), NewRole: sqlc.ClubRole(body.Role),
+		})
+		if errors.Is(uErr, pgx.ErrNoRows) {
+			return httputil.Conflict("MEMBERSHIP_CHANGED", "Membership changed during update")
+		}
 		if uErr != nil {
-			return uErr
-		}
-		if sErr := q.IncrementUserSecurityVersion(ctx, targetUID); sErr != nil {
-			return sErr
-		}
-		clubName := "the club"
-		if c, cErr := q.GetClubByID(ctx, clubID); cErr == nil {
-			clubName = c.Name
-		}
-		if nErr := notifications.Enqueue(ctx, tx, notifications.EnqueueParams{
-			UserID:         targetUID,
-			Type:           "ROLE_CHANGED",
-			Title:          "Your role has been updated",
-			Body:           "You are now a " + body.Role + " in " + clubName + ".",
-			PreferenceGate: "push_enabled",
-			Metadata: map[string]any{
-				"schema_version": 1,
-				"routing":        map[string]any{"target": "/clubs/" + clubID.String(), "fallback": "/clubs", "params": map[string]any{"club_id": clubID.String()}},
-				"entity_ids":     map[string]any{"club_id": clubID.String()},
-				"action_payload": map[string]any{"role": body.Role},
-			},
-			IdempotencyString: "ROLE_CHANGED" + targetUID.String() + clubID.String() + body.Role,
-		}); nErr != nil {
-			return nErr
+			return fmt.Errorf("update club role: %w", uErr)
 		}
 		updated = row
 		return nil
@@ -710,9 +691,6 @@ func (h *Handler) updateMemberRole(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, err)
 		return
 	}
-	_ = database.WithUserContext(ctx, h.pool, targetUID, func(q *sqlc.Queries) error {
-		return q.RevokeUserRefreshTokens(ctx, targetUID)
-	})
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"id":      updated.ID.String(),
 		"user_id": updated.UserID.String(),
@@ -748,18 +726,24 @@ func (h *Handler) removeMember(w http.ResponseWriter, r *http.Request) {
 		if authErr := ensureClubMembershipMutationAllowed(ctx, tx, uid, targetUID, mem.Role, ""); authErr != nil {
 			return authErr
 		}
-		if dErr := q.SoftDeleteClubMembership(ctx, mem.ID); dErr != nil {
-			return dErr
+		if guardErr := q.RequireClubSessionGuard(ctx); guardErr != nil {
+			return fmt.Errorf("verify club session guard: %w", guardErr)
 		}
-		return q.IncrementUserSecurityVersion(ctx, targetUID)
+		count, dErr := q.SoftDeleteClubMembership(ctx, sqlc.SoftDeleteClubMembershipParams{
+			ID: mem.ID, ClubID: clubID, UserID: targetUID, ExpectedRole: sqlc.ClubRole(mem.Role),
+		})
+		if dErr != nil {
+			return fmt.Errorf("remove club member: %w", dErr)
+		}
+		if count != 1 {
+			return httputil.Conflict("MEMBERSHIP_CHANGED", "Membership changed during removal")
+		}
+		return nil
 	})
 	if err != nil {
 		httputil.HandleError(w, err)
 		return
 	}
-	_ = database.WithUserContext(ctx, h.pool, targetUID, func(q *sqlc.Queries) error {
-		return q.RevokeUserRefreshTokens(ctx, targetUID)
-	})
 	w.WriteHeader(http.StatusNoContent)
 }
 

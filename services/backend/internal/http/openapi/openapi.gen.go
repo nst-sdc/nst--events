@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"compress/flate"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"path"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/oapi-codegen/runtime"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
@@ -104,6 +106,78 @@ func (e SSETicketRequestStream) Valid() bool {
 	}
 }
 
+// Defines values for TekronCheckInMethod.
+const (
+	MANUAL TekronCheckInMethod = "MANUAL"
+	QR     TekronCheckInMethod = "QR"
+)
+
+// Valid indicates whether the value is a known member of the TekronCheckInMethod enum.
+func (e TekronCheckInMethod) Valid() bool {
+	switch e {
+	case MANUAL:
+		return true
+	case QR:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TekronIntentInputAction.
+const (
+	CREATETEAM TekronIntentInputAction = "CREATE_TEAM"
+	INDIVIDUAL TekronIntentInputAction = "INDIVIDUAL"
+	JOINTEAM   TekronIntentInputAction = "JOIN_TEAM"
+)
+
+// Valid indicates whether the value is a known member of the TekronIntentInputAction enum.
+func (e TekronIntentInputAction) Valid() bool {
+	switch e {
+	case CREATETEAM:
+		return true
+	case INDIVIDUAL:
+		return true
+	case JOINTEAM:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TekronPaymentStatus.
+const (
+	CREATED       TekronPaymentStatus = "CREATED"
+	DISPUTED      TekronPaymentStatus = "DISPUTED"
+	FAILED        TekronPaymentStatus = "FAILED"
+	MISMATCH      TekronPaymentStatus = "MISMATCH"
+	PAID          TekronPaymentStatus = "PAID"
+	REFUNDED      TekronPaymentStatus = "REFUNDED"
+	REFUNDPENDING TekronPaymentStatus = "REFUND_PENDING"
+)
+
+// Valid indicates whether the value is a known member of the TekronPaymentStatus enum.
+func (e TekronPaymentStatus) Valid() bool {
+	switch e {
+	case CREATED:
+		return true
+	case DISPUTED:
+		return true
+	case FAILED:
+		return true
+	case MISMATCH:
+		return true
+	case PAID:
+		return true
+	case REFUNDED:
+		return true
+	case REFUNDPENDING:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UserProfileClubMembershipsRole.
 const (
 	UserProfileClubMembershipsRoleCLUBADMIN     UserProfileClubMembershipsRole = "CLUB_ADMIN"
@@ -143,6 +217,21 @@ func (e UserProfileGlobalRole) Valid() bool {
 	case UserProfileGlobalRolePLATFORMADMIN:
 		return true
 	case UserProfileGlobalRoleSTUDENT:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GetV1MeTicketsByRegIdSecretParamsFormat.
+const (
+	Qr GetV1MeTicketsByRegIdSecretParamsFormat = "qr"
+)
+
+// Valid indicates whether the value is a known member of the GetV1MeTicketsByRegIdSecretParamsFormat enum.
+func (e GetV1MeTicketsByRegIdSecretParamsFormat) Valid() bool {
+	switch e {
+	case Qr:
 		return true
 	default:
 		return false
@@ -365,6 +454,229 @@ type TeamSummary struct {
 	Name     string             `json:"name"`
 }
 
+// TekronAppConfig defines model for TekronAppConfig.
+type TekronAppConfig struct {
+	FestSlug             *string                `json:"festSlug,omitempty"`
+	MinAppVersion        *string                `json:"minAppVersion,omitempty"`
+	PaymentsMode         *string                `json:"paymentsMode,omitempty"`
+	TekronMode           *bool                  `json:"tekronMode,omitempty"`
+	TermsVersion         *int                   `json:"termsVersion,omitempty"`
+	Theme                *GenericObject         `json:"theme,omitempty"`
+	AdditionalProperties map[string]interface{} `json:"-"`
+}
+
+// TekronBooking defines model for TekronBooking.
+type TekronBooking struct {
+	Clashes        *[]map[string]interface{} `json:"clashes,omitempty"`
+	HoldExpiresAt  *time.Time                `json:"holdExpiresAt,omitempty"`
+	JoinCode       *string                   `json:"joinCode,omitempty"`
+	RegistrationId openapi_types.UUID        `json:"registrationId"`
+
+	// Status Only REGISTERED grants admission. WAITLISTED and PENDING_PAYMENT do not.
+	Status     string              `json:"status"`
+	TeamId     *openapi_types.UUID `json:"teamId,omitempty"`
+	TeamName   *string             `json:"teamName,omitempty"`
+	TicketCode *string             `json:"ticketCode,omitempty"`
+}
+
+// TekronCancellation defines model for TekronCancellation.
+type TekronCancellation struct {
+	Cancelled bool `json:"cancelled"`
+
+	// RefundQueued A queue receipt does not confirm settlement.
+	RefundQueued bool `json:"refundQueued"`
+}
+
+// TekronCheckIn QR requires token. MANUAL requires registrationId.
+type TekronCheckIn struct {
+	DeviceId       *string             `json:"deviceId,omitempty"`
+	Method         TekronCheckInMethod `json:"method"`
+	Note           *string             `json:"note,omitempty"`
+	RegistrationId *openapi_types.UUID `json:"registrationId,omitempty"`
+	Token          *string             `json:"token,omitempty"`
+}
+
+// TekronCheckInMethod defines model for TekronCheckIn.Method.
+type TekronCheckInMethod string
+
+// TekronCheckInReceipt defines model for TekronCheckInReceipt.
+type TekronCheckInReceipt struct {
+	CheckInId    openapi_types.UUID `json:"checkInId"`
+	Method       string             `json:"method"`
+	Name         string             `json:"name"`
+	Organisation string             `json:"organisation"`
+	ServerTime   time.Time          `json:"serverTime"`
+	TeamName     *string            `json:"teamName,omitempty"`
+}
+
+// TekronConfirmation defines model for TekronConfirmation.
+type TekronConfirmation struct {
+	GatewayPaymentId string `json:"gatewayPaymentId"`
+	Signature        string `json:"signature"`
+}
+
+// TekronGatewayOrder defines model for TekronGatewayOrder.
+type TekronGatewayOrder struct {
+	AmountPaise     int64         `json:"amountPaise"`
+	CheckoutPayload GenericObject `json:"checkoutPayload"`
+	Currency        string        `json:"currency"`
+	Gateway         string        `json:"gateway"`
+	GatewayOrderId  string        `json:"gatewayOrderId"`
+}
+
+// TekronIntentInput defines model for TekronIntentInput.
+type TekronIntentInput struct {
+	Action  TekronIntentInputAction `json:"action"`
+	EventId openapi_types.UUID      `json:"eventId"`
+
+	// TeamName Optional for CREATE_TEAM. Nonempty trimmed names must be 3–40 bytes.
+	TeamName *string `json:"teamName,omitempty"`
+}
+
+// TekronIntentInputAction defines model for TekronIntentInput.Action.
+type TekronIntentInputAction string
+
+// TekronJoin defines model for TekronJoin.
+type TekronJoin struct {
+	JoinCode string `json:"joinCode"`
+}
+
+// TekronOrder defines model for TekronOrder.
+type TekronOrder struct {
+	Order   TekronGatewayOrder  `json:"order"`
+	Payment TekronPaymentRecord `json:"payment"`
+}
+
+// TekronParticipantRegistration defines model for TekronParticipantRegistration.
+type TekronParticipantRegistration struct {
+	CheckedInAt      *time.Time         `json:"checkedInAt,omitempty"`
+	EventId          openapi_types.UUID `json:"eventId"`
+	EventSlug        *string            `json:"eventSlug,omitempty"`
+	EventTitle       string             `json:"eventTitle"`
+	Id               openapi_types.UUID `json:"id"`
+	JoinCode         *string            `json:"joinCode,omitempty"`
+	LocationName     *string            `json:"locationName,omitempty"`
+	RegistrationType *string            `json:"registrationType,omitempty"`
+	StartTime        time.Time          `json:"startTime"`
+
+	// Status Only REGISTERED grants admission. WAITLISTED and PENDING_PAYMENT do not.
+	Status     string              `json:"status"`
+	TeamId     *openapi_types.UUID `json:"teamId,omitempty"`
+	TeamName   *string             `json:"teamName,omitempty"`
+	TicketCode *string             `json:"ticketCode,omitempty"`
+}
+
+// TekronPaymentRecord defines model for TekronPaymentRecord.
+type TekronPaymentRecord struct {
+	AmountPaise      int64              `json:"amount_paise"`
+	CreatedAt        time.Time          `json:"created_at"`
+	Gateway          string             `json:"gateway"`
+	GatewayOrderId   string             `json:"gateway_order_id"`
+	GatewayPaymentId *string            `json:"gateway_payment_id,omitempty"`
+	Id               openapi_types.UUID `json:"id"`
+	IdempotencyKey   string             `json:"idempotency_key"`
+	IsTest           bool               `json:"is_test"`
+	RegistrationId   openapi_types.UUID `json:"registration_id"`
+
+	// Status PAID confirms capture. REFUND_PENDING awaits settlement and REFUNDED indicates settlement.
+	Status TekronPaymentStatus `json:"status"`
+}
+
+// TekronPaymentState defines model for TekronPaymentState.
+type TekronPaymentState struct {
+	PaymentId openapi_types.UUID `json:"paymentId"`
+
+	// Status PAID confirms capture. REFUND_PENDING awaits settlement and REFUNDED indicates settlement.
+	Status TekronPaymentStatus `json:"status"`
+}
+
+// TekronPaymentStatus PAID confirms capture. REFUND_PENDING awaits settlement and REFUNDED indicates settlement.
+type TekronPaymentStatus string
+
+// TekronProfileInput defines model for TekronProfileInput.
+type TekronProfileInput struct {
+	AcceptTerms      bool                `json:"acceptTerms"`
+	FullName         string              `json:"fullName"`
+	OrganisationId   *openapi_types.UUID `json:"organisationId,omitempty"`
+	OrganisationName *string             `json:"organisationName,omitempty"`
+	Phone            *string             `json:"phone,omitempty"`
+	YearOrRole       *string             `json:"yearOrRole,omitempty"`
+}
+
+// TekronRegistrationList defines model for TekronRegistrationList.
+type TekronRegistrationList struct {
+	Registrations []TekronParticipantRegistration `json:"registrations"`
+}
+
+// TekronRegistrationReference defines model for TekronRegistrationReference.
+type TekronRegistrationReference struct {
+	RegistrationId openapi_types.UUID `json:"registrationId"`
+}
+
+// TekronRotatingPass defines model for TekronRotatingPass.
+type TekronRotatingPass struct {
+	RefreshInMs int    `json:"refreshInMs"`
+	Token       string `json:"token"`
+}
+
+// TekronTaskAssignment defines model for TekronTaskAssignment.
+type TekronTaskAssignment struct {
+	AssignedTo openapi_types.UUID `json:"assignedTo"`
+	Note       *string            `json:"note,omitempty"`
+
+	// Version Optional for older clients. A stale supplied version returns 409.
+	Version *int `json:"version,omitempty"`
+}
+
+// TekronTaskEdit defines model for TekronTaskEdit.
+type TekronTaskEdit struct {
+	Description *string    `json:"description,omitempty"`
+	DueAt       *time.Time `json:"dueAt,omitempty"`
+	Location    *string    `json:"location,omitempty"`
+	Priority    *string    `json:"priority,omitempty"`
+	Title       *string    `json:"title,omitempty"`
+
+	// Version Optional for older clients. A stale supplied version returns 409.
+	Version *int `json:"version,omitempty"`
+}
+
+// TekronTaskStatus defines model for TekronTaskStatus.
+type TekronTaskStatus struct {
+	Note   *string `json:"note,omitempty"`
+	Status string  `json:"status"`
+
+	// Version Optional for older clients. A stale supplied version returns 409.
+	Version *int `json:"version,omitempty"`
+}
+
+// TekronTeam defines model for TekronTeam.
+type TekronTeam struct {
+	TeamName string `json:"teamName"`
+}
+
+// TekronTicketMaterial defines model for TekronTicketMaterial.
+type TekronTicketMaterial struct {
+	RegistrationId openapi_types.UUID `json:"registrationId"`
+	ServerTime     time.Time          `json:"serverTime"`
+	TicketCode     string             `json:"ticketCode"`
+	TicketSecret   string             `json:"ticketSecret"`
+}
+
+// TekronTimingChange defines model for TekronTimingChange.
+type TekronTimingChange struct {
+	EndTime               *time.Time `json:"endTime,omitempty"`
+	Reason                string     `json:"reason"`
+	RegistrationEndTime   *time.Time `json:"registrationEndTime,omitempty"`
+	RegistrationStartTime *time.Time `json:"registrationStartTime,omitempty"`
+	StartTime             *time.Time `json:"startTime,omitempty"`
+}
+
+// TekronWebhookAck defines model for TekronWebhookAck.
+type TekronWebhookAck struct {
+	Duplicate bool `json:"duplicate"`
+	Received  bool `json:"received"`
+}
+
 // UnreadCountResponse defines model for UnreadCountResponse.
 type UnreadCountResponse struct {
 	UnreadCount int `json:"unread_count"`
@@ -415,6 +727,45 @@ type Unauthorized = ProblemDetails
 
 // UnprocessableEntity RFC 7807 Problem Details envelope emitted by Go and Node backends
 type UnprocessableEntity = ProblemDetails
+
+// DeleteV1CheckInsByIdParams defines parameters for DeleteV1CheckInsById.
+type DeleteV1CheckInsByIdParams struct {
+	Reason string `form:"reason" json:"reason"`
+}
+
+// GetV1EventsByIdCheckInsSearchParams defines parameters for GetV1EventsByIdCheckInsSearch.
+type GetV1EventsByIdCheckInsSearchParams struct {
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+}
+
+// GetV1MeTicketsByRegIdSecretParams defines parameters for GetV1MeTicketsByRegIdSecret.
+type GetV1MeTicketsByRegIdSecretParams struct {
+	// Format Use qr to receive only a rotating pass. Omit for the legacy response.
+	Format *GetV1MeTicketsByRegIdSecretParamsFormat `form:"format,omitempty" json:"format,omitempty"`
+}
+
+// GetV1MeTicketsByRegIdSecretParamsFormat defines parameters for GetV1MeTicketsByRegIdSecret.
+type GetV1MeTicketsByRegIdSecretParamsFormat string
+
+// GetV1MeTicketsByRegIdSecret200JSONResponseBody defines parameters for GetV1MeTicketsByRegIdSecret.
+type GetV1MeTicketsByRegIdSecret200JSONResponseBody struct {
+	union json.RawMessage
+}
+
+// GetV1OrganisationsParams defines parameters for GetV1Organisations.
+type GetV1OrganisationsParams struct {
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+}
+
+// PostV1RegistrationsByIdPaymentsParams defines parameters for PostV1RegistrationsByIdPayments.
+type PostV1RegistrationsByIdPaymentsParams struct {
+	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
+// PostV1WebhooksPaymentsParams defines parameters for PostV1WebhooksPayments.
+type PostV1WebhooksPaymentsParams struct {
+	XRazorpayEventId *string `json:"X-Razorpay-Event-Id,omitempty"`
+}
 
 // PostAuthMobileExchangeJSONRequestBody defines body for PostAuthMobileExchange for application/json ContentType.
 type PostAuthMobileExchangeJSONRequestBody = GenericObject
@@ -560,6 +911,9 @@ type PostV1EventsByIdAttendanceManualBulkJSONRequestBody = GenericObject
 // PostV1EventsByIdCancelJSONRequestBody defines body for PostV1EventsByIdCancel for application/json ContentType.
 type PostV1EventsByIdCancelJSONRequestBody = GenericObject
 
+// PostV1EventsByIdCheckInsJSONRequestBody defines body for PostV1EventsByIdCheckIns for application/json ContentType.
+type PostV1EventsByIdCheckInsJSONRequestBody = TekronCheckIn
+
 // PutV1EventsByIdFormFieldsJSONRequestBody defines body for PutV1EventsByIdFormFields for application/json ContentType.
 type PutV1EventsByIdFormFieldsJSONRequestBody = GenericObject
 
@@ -596,6 +950,9 @@ type PatchV1EventsByIdSessionsBySessionIdJSONRequestBody = GenericObject
 // PostV1EventsByIdSubmitForApprovalJSONRequestBody defines body for PostV1EventsByIdSubmitForApproval for application/json ContentType.
 type PostV1EventsByIdSubmitForApprovalJSONRequestBody = GenericObject
 
+// PostV1EventsByIdSwagClaimJSONRequestBody defines body for PostV1EventsByIdSwagClaim for application/json ContentType.
+type PostV1EventsByIdSwagClaimJSONRequestBody = TekronRegistrationReference
+
 // PostV1EventsByIdTeamsJSONRequestBody defines body for PostV1EventsByIdTeams for application/json ContentType.
 type PostV1EventsByIdTeamsJSONRequestBody = GenericObject
 
@@ -605,8 +962,20 @@ type PostV1EventsByIdUnlockJSONRequestBody = GenericObject
 // PostV1FieldDefinitionsJSONRequestBody defines body for PostV1FieldDefinitions for application/json ContentType.
 type PostV1FieldDefinitionsJSONRequestBody = GenericObject
 
+// PatchV1MeProfileJSONRequestBody defines body for PatchV1MeProfile for application/json ContentType.
+type PatchV1MeProfileJSONRequestBody = TekronProfileInput
+
+// PatchV1MeRegistrationIntentsByIdJSONRequestBody defines body for PatchV1MeRegistrationIntentsById for application/json ContentType.
+type PatchV1MeRegistrationIntentsByIdJSONRequestBody = TekronTeam
+
+// PostV1MeRegistrationIntentsByIdCompleteJSONRequestBody defines body for PostV1MeRegistrationIntentsByIdComplete for application/json ContentType.
+type PostV1MeRegistrationIntentsByIdCompleteJSONRequestBody = TekronRegistrationReference
+
 // UpdateNotificationPreferencesJSONRequestBody defines body for UpdateNotificationPreferences for application/json ContentType.
 type UpdateNotificationPreferencesJSONRequestBody = NotificationPreferences
+
+// PostV1PaymentsByIdConfirmJSONRequestBody defines body for PostV1PaymentsByIdConfirm for application/json ContentType.
+type PostV1PaymentsByIdConfirmJSONRequestBody = TekronConfirmation
 
 // PostV1ProjectsJSONRequestBody defines body for PostV1Projects for application/json ContentType.
 type PostV1ProjectsJSONRequestBody = GenericObject
@@ -638,8 +1007,23 @@ type PostV1ProjectsByIdSlugJSONRequestBody = GenericObject
 // PostV1ProjectsByIdUnpublishJSONRequestBody defines body for PostV1ProjectsByIdUnpublish for application/json ContentType.
 type PostV1ProjectsByIdUnpublishJSONRequestBody = GenericObject
 
+// PostV1RegistrationIntentsJSONRequestBody defines body for PostV1RegistrationIntents for application/json ContentType.
+type PostV1RegistrationIntentsJSONRequestBody = TekronIntentInput
+
 // IssueSSETicketJSONRequestBody defines body for IssueSSETicket for application/json ContentType.
 type IssueSSETicketJSONRequestBody = SSETicketRequest
+
+// PatchV1StaffEventsByIdTimingsJSONRequestBody defines body for PatchV1StaffEventsByIdTimings for application/json ContentType.
+type PatchV1StaffEventsByIdTimingsJSONRequestBody = TekronTimingChange
+
+// PatchV1StaffTasksByIdJSONRequestBody defines body for PatchV1StaffTasksById for application/json ContentType.
+type PatchV1StaffTasksByIdJSONRequestBody = TekronTaskEdit
+
+// PostV1StaffTasksByIdAssignJSONRequestBody defines body for PostV1StaffTasksByIdAssign for application/json ContentType.
+type PostV1StaffTasksByIdAssignJSONRequestBody = TekronTaskAssignment
+
+// PostV1StaffTasksByIdStatusJSONRequestBody defines body for PostV1StaffTasksByIdStatus for application/json ContentType.
+type PostV1StaffTasksByIdStatusJSONRequestBody = TekronTaskStatus
 
 // PostV1StudentsMeCurationJSONRequestBody defines body for PostV1StudentsMeCuration for application/json ContentType.
 type PostV1StudentsMeCurationJSONRequestBody = GenericObject
@@ -656,142 +1040,455 @@ type PatchV1StudentsMeVisibilityJSONRequestBody = GenericObject
 // PostV1TeamsByIdTransferLeadershipJSONRequestBody defines body for PostV1TeamsByIdTransferLeadership for application/json ContentType.
 type PostV1TeamsByIdTransferLeadershipJSONRequestBody = GenericObject
 
+// PostV1TekronEventsByIdTeamsJSONRequestBody defines body for PostV1TekronEventsByIdTeams for application/json ContentType.
+type PostV1TekronEventsByIdTeamsJSONRequestBody = TekronTeam
+
+// PostV1TekronEventsByIdTeamsJoinByCodeJSONRequestBody defines body for PostV1TekronEventsByIdTeamsJoinByCode for application/json ContentType.
+type PostV1TekronEventsByIdTeamsJoinByCodeJSONRequestBody = TekronJoin
+
 // PatchV1UsersMeJSONRequestBody defines body for PatchV1UsersMe for application/json ContentType.
 type PatchV1UsersMeJSONRequestBody = GenericObject
 
 // RegisterPushTokenJSONRequestBody defines body for RegisterPushToken for application/json ContentType.
 type RegisterPushTokenJSONRequestBody = PushTokenRequest
 
+// PostV1WebhooksPaymentsJSONRequestBody defines body for PostV1WebhooksPayments for application/json ContentType.
+type PostV1WebhooksPaymentsJSONRequestBody = GenericObject
+
+// Getter for additional properties for TekronAppConfig. Returns the specified
+// element and whether it was found
+func (a TekronAppConfig) Get(fieldName string) (value interface{}, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for TekronAppConfig
+func (a *TekronAppConfig) Set(fieldName string, value interface{}) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]interface{})
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for TekronAppConfig to handle AdditionalProperties
+func (a *TekronAppConfig) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := json.Unmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["festSlug"]; found {
+		err = json.Unmarshal(raw, &a.FestSlug)
+		if err != nil {
+			return fmt.Errorf("error reading 'festSlug': %w", err)
+		}
+		delete(object, "festSlug")
+	}
+
+	if raw, found := object["minAppVersion"]; found {
+		err = json.Unmarshal(raw, &a.MinAppVersion)
+		if err != nil {
+			return fmt.Errorf("error reading 'minAppVersion': %w", err)
+		}
+		delete(object, "minAppVersion")
+	}
+
+	if raw, found := object["paymentsMode"]; found {
+		err = json.Unmarshal(raw, &a.PaymentsMode)
+		if err != nil {
+			return fmt.Errorf("error reading 'paymentsMode': %w", err)
+		}
+		delete(object, "paymentsMode")
+	}
+
+	if raw, found := object["tekronMode"]; found {
+		err = json.Unmarshal(raw, &a.TekronMode)
+		if err != nil {
+			return fmt.Errorf("error reading 'tekronMode': %w", err)
+		}
+		delete(object, "tekronMode")
+	}
+
+	if raw, found := object["termsVersion"]; found {
+		err = json.Unmarshal(raw, &a.TermsVersion)
+		if err != nil {
+			return fmt.Errorf("error reading 'termsVersion': %w", err)
+		}
+		delete(object, "termsVersion")
+	}
+
+	if raw, found := object["theme"]; found {
+		err = json.Unmarshal(raw, &a.Theme)
+		if err != nil {
+			return fmt.Errorf("error reading 'theme': %w", err)
+		}
+		delete(object, "theme")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]interface{})
+		for fieldName, fieldBuf := range object {
+			var fieldVal interface{}
+			err := json.Unmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for TekronAppConfig to handle AdditionalProperties
+func (a TekronAppConfig) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.FestSlug != nil {
+		object["festSlug"], err = json.Marshal(a.FestSlug)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'festSlug': %w", err)
+		}
+	}
+
+	if a.MinAppVersion != nil {
+		object["minAppVersion"], err = json.Marshal(a.MinAppVersion)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'minAppVersion': %w", err)
+		}
+	}
+
+	if a.PaymentsMode != nil {
+		object["paymentsMode"], err = json.Marshal(a.PaymentsMode)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'paymentsMode': %w", err)
+		}
+	}
+
+	if a.TekronMode != nil {
+		object["tekronMode"], err = json.Marshal(a.TekronMode)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'tekronMode': %w", err)
+		}
+	}
+
+	if a.TermsVersion != nil {
+		object["termsVersion"], err = json.Marshal(a.TermsVersion)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'termsVersion': %w", err)
+		}
+	}
+
+	if a.Theme != nil {
+		object["theme"], err = json.Marshal(a.Theme)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'theme': %w", err)
+		}
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = json.Marshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return json.Marshal(object)
+}
+
+// AsTekronRotatingPass returns the union data inside the GetV1MeTicketsByRegIdSecret200JSONResponseBody as a TekronRotatingPass
+func (t GetV1MeTicketsByRegIdSecret200JSONResponseBody) AsTekronRotatingPass() (TekronRotatingPass, error) {
+	var body TekronRotatingPass
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromTekronRotatingPass overwrites any union data inside the GetV1MeTicketsByRegIdSecret200JSONResponseBody as the provided TekronRotatingPass
+func (t *GetV1MeTicketsByRegIdSecret200JSONResponseBody) FromTekronRotatingPass(v TekronRotatingPass) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeTekronRotatingPass performs a merge with any union data inside the GetV1MeTicketsByRegIdSecret200JSONResponseBody, using the provided TekronRotatingPass
+func (t *GetV1MeTicketsByRegIdSecret200JSONResponseBody) MergeTekronRotatingPass(v TekronRotatingPass) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsTekronTicketMaterial returns the union data inside the GetV1MeTicketsByRegIdSecret200JSONResponseBody as a TekronTicketMaterial
+func (t GetV1MeTicketsByRegIdSecret200JSONResponseBody) AsTekronTicketMaterial() (TekronTicketMaterial, error) {
+	var body TekronTicketMaterial
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromTekronTicketMaterial overwrites any union data inside the GetV1MeTicketsByRegIdSecret200JSONResponseBody as the provided TekronTicketMaterial
+func (t *GetV1MeTicketsByRegIdSecret200JSONResponseBody) FromTekronTicketMaterial(v TekronTicketMaterial) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeTekronTicketMaterial performs a merge with any union data inside the GetV1MeTicketsByRegIdSecret200JSONResponseBody, using the provided TekronTicketMaterial
+func (t *GetV1MeTicketsByRegIdSecret200JSONResponseBody) MergeTekronTicketMaterial(v TekronTicketMaterial) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t GetV1MeTicketsByRegIdSecret200JSONResponseBody) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *GetV1MeTicketsByRegIdSecret200JSONResponseBody) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}
+
 // Base64 encoded, compressed with deflate, json marshaled OpenAPI spec.
 // Stored as a slice of fixed-width chunks rather than one concatenated
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
-	"Lnjgv6Fs6T1/fv7fAQA=",
+	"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",
+	"zD4Mta/4JGKc+d4Joavew+eH/zcA",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

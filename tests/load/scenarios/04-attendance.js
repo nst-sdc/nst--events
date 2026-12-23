@@ -1,3 +1,4 @@
+import { limit } from '../lib/config.js';
 import http from 'k6/http';
 import { check } from 'k6';
 import { Counter, Rate } from 'k6/metrics';
@@ -45,9 +46,9 @@ export const options =
           },
         },
         thresholds: {
-          nst_attendance_unexpected_error: ['rate<0.01'],
-          http_req_duration: ['p(95)<1000', 'p(99)<1500'],
-          checks: ['rate>0.99'],
+          nst_attendance_unexpected_error: [`rate<${limit('MAX_ERROR_RATE', 0.01, 1)}`],
+          http_req_duration: [`p(95)<${limit('P95_MS', 1000)}`, `p(99)<${limit('P99_MS', 1500)}`],
+          checks: [`rate>${limit('MIN_SUCCESS_RATE', 0.99, 1)}`],
         },
       }
     : {
@@ -58,8 +59,8 @@ export const options =
         ],
         gracefulRampDown: '10s',
         thresholds: {
-          nst_attendance_unexpected_error: ['rate<0.02'],
-          http_req_duration: ['p(95)<1000'],
+          nst_attendance_unexpected_error: [`rate<${limit('MAX_ERROR_RATE', 0.02, 1)}`],
+          http_req_duration: [`p(95)<${limit('P95_MS', 1000)}`],
         },
       };
 

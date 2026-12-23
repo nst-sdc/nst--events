@@ -51,6 +51,16 @@ type Config struct {
 	DBMaxConns                   int32
 	SSERevalidationInterval      time.Duration
 	SSEReconnectMaxBackoff       time.Duration
+	OpenGoogleSignIn             bool
+	PaymentsMode                 string
+	PaymentWebhookSecret         string
+	RazorpayKeyID                string
+	RazorpayKeySecret            string
+	RazorpayWebhookSecret        string
+	MailerMode                   string
+	AWSRegion                    string
+	AWSSESFromEmail              string
+	TekronModeDefault            bool
 }
 
 // LogValue redacts all sensitive credentials and tokens when Config is logged.
@@ -206,6 +216,23 @@ func LoadFromEnv(getenv func(string) string) (Config, error) {
 		DBMaxConns:                   int32(parsePositiveInt(getenv("DB_MAX_CONNS"), 20)),
 		SSERevalidationInterval:      time.Duration(parsePositiveInt(getenv("SSE_REVALIDATION_INTERVAL_MS"), 60_000)) * time.Millisecond,
 		SSEReconnectMaxBackoff:       time.Duration(parsePositiveInt(getenv("SSE_RECONNECT_MAX_BACKOFF_MS"), 30_000)) * time.Millisecond,
+		OpenGoogleSignIn:             parseBool(getenv("OPEN_GOOGLE_SIGNIN"), true),
+		PaymentsMode:                 defaultStr(strings.ToLower(strings.TrimSpace(getenv("PAYMENTS_MODE"))), "off"),
+		PaymentWebhookSecret:         defaultStr(strings.TrimSpace(getenv("PAYMENT_WEBHOOK_SECRET")), strings.TrimSpace(getenv("RAZORPAY_WEBHOOK_SECRET"))),
+		RazorpayKeyID:                strings.TrimSpace(getenv("RAZORPAY_KEY_ID")),
+		RazorpayKeySecret:            strings.TrimSpace(getenv("RAZORPAY_KEY_SECRET")),
+		RazorpayWebhookSecret:        defaultStr(strings.TrimSpace(getenv("RAZORPAY_WEBHOOK_SECRET")), strings.TrimSpace(getenv("PAYMENT_WEBHOOK_SECRET"))),
+		MailerMode:                   defaultStr(strings.ToLower(strings.TrimSpace(getenv("EMAIL_MODE"))), defaultStr(strings.ToLower(strings.TrimSpace(getenv("MAILER_MODE"))), "noop")),
+		AWSRegion:                    defaultStr(strings.TrimSpace(getenv("AWS_REGION")), "ap-south-1"),
+		AWSSESFromEmail:              strings.TrimSpace(getenv("AWS_SES_FROM_EMAIL")),
+		TekronModeDefault:            parseBool(getenv("TEKRON_MODE_DEFAULT"), true),
+	}
+
+	if cfg.PaymentsMode != "off" && cfg.PaymentsMode != "test" && cfg.PaymentsMode != "live" {
+		return Config{}, fmt.Errorf("config: invalid PAYMENTS_MODE %q (expected off, test, or live)", cfg.PaymentsMode)
+	}
+	if cfg.PaymentsMode == "live" && cfg.NodeEnv != "production" {
+		return Config{}, errors.New("config: PAYMENTS_MODE=live is only permitted when NODE_ENV=production")
 	}
 
 	if cfg.AttendanceOfflineSyncEnabled {
@@ -216,6 +243,13 @@ func LoadFromEnv(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	return cfg, nil
+}
+
+func defaultStr(val, fallback string) string {
+	if val == "" {
+		return fallback
+	}
+	return val
 }
 
 func looksLikePlaceholderSecret(val string) bool {
@@ -259,6 +293,20 @@ func AssertProductionConfig(cfg Config) error {
 	}
 	if cfg.JWTAllowLegacyIssuerless && (cfg.JWTLegacyIssuerlessUntil == nil || cfg.JWTLegacyIssuerlessUntil.IsZero()) {
 		return errors.New("config: [STARTUP_VALIDATION_FAILED] JWT_ALLOW_LEGACY_ISSUERLESS=true in production requires JWT_LEGACY_ISSUERLESS_UNTIL (RFC3339 expiry)")
+	}
+	if (cfg.PaymentsMode == "test" || cfg.PaymentsMode == "live") && looksLikePlaceholderSecret(cfg.PaymentWebhookSecret) {
+		return errors.New("config: [STARTUP_VALIDATION_FAILED] PAYMENT_WEBHOOK_SECRET must be set when PAYMENTS_MODE is enabled in production")
+	}
+	if cfg.PaymentsMode == "live" {
+		if looksLikePlaceholderSecret(cfg.RazorpayKeyID) || looksLikePlaceholderSecret(cfg.RazorpayKeySecret) || looksLikePlaceholderSecret(cfg.RazorpayWebhookSecret) {
+			return errors.New("config: [STARTUP_VALIDATION_FAILED] RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, and RAZORPAY_WEBHOOK_SECRET are required when PAYMENTS_MODE=live")
+		}
+		if strings.HasPrefix(cfg.RazorpayKeyID, "rzp_test_") {
+			return errors.New("config: [STARTUP_VALIDATION_FAILED] rzp_test_ key is not permitted when PAYMENTS_MODE=live")
+		}
+	}
+	if cfg.MailerMode == "ses" && strings.TrimSpace(cfg.AWSSESFromEmail) == "" {
+		return errors.New("config: [STARTUP_VALIDATION_FAILED] AWS_SES_FROM_EMAIL is required when EMAIL_MODE=ses in production")
 	}
 	return nil
 }

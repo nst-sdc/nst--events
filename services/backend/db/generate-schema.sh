@@ -37,6 +37,10 @@ with open(src_path, "r", encoding="utf-8") as f:
     text = f.read()
 
 skip_prefixes = (
+    # Recent pg_dump versions add a per-run psql restriction key.
+    # This output is parser input for sqlc, never a restore script.
+    r"\restrict ",
+    r"\unrestrict ",
     "SET ",
     "SELECT pg_catalog.set_config",
     "CREATE EXTENSION ",
@@ -45,7 +49,7 @@ skip_prefixes = (
     "-- Dumped by pg_dump version",
 )
 lines = [
-    line for line in text.splitlines()
+    line.rstrip() for line in text.splitlines()
     if not any(line.startswith(p) for p in skip_prefixes)
 ]
 

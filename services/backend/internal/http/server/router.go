@@ -22,19 +22,30 @@ import (
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/academics"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/admin"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/attendance"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/certificate"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/checkin"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/clubs"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/dashboard"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/eventforms"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/eventresults"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/events"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/fest"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/fielddefs"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/notifications"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/payment"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/policies"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/profile"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/projects"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/registrations"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/sse"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/staffincidents"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/staffshifts"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/stafftasks"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/students"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/support"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/teams"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/tekronreg"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/tekronresults"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/users"
 	"github.com/nst-sdc/nst--events/services/backend/internal/observability"
 	"github.com/nst-sdc/nst--events/services/backend/internal/realtime"
@@ -111,18 +122,21 @@ func NewRouter(deps RouterDeps) http.Handler {
 			authn := middleware.Authenticate(deps.AuthService, deps.Logger)
 			optAuthn := middleware.OptionalAuthenticate(deps.AuthService, deps.Logger)
 			authz := middleware.NewAuthorizer(deps.Pool, deps.Logger)
+			campusAuthn := func(next http.Handler) http.Handler {
+				return authn(authz.RejectParticipant()(next))
+			}
 
 			// Phase E: Users (DEC-07 retained /users/* compatibility alongside /v1/users/*)
 			regHandler := registrations.NewHandler(deps.Pool)
 			regHandler.MountUserRoutes(r, authn)
 			attHandler := attendance.NewHandler(deps.Pool, deps.Logger, deps.Config.TOTPWindowSeconds)
-			attHandler.MountUserRoutes(r, authn)
+			attHandler.MountUserRoutes(r, campusAuthn)
 			usersHandler := users.NewHandler(deps.Pool)
 			r.Mount("/users", usersHandler.Routes(authn))
 			r.Mount("/v1/users", usersHandler.Routes(authn))
 
-			// Phase E: Clubs
-			r.Mount("/clubs", clubs.NewHandler(deps.Pool).Routes(authn, authz))
+			// Phase E: Clubs (campus-only; PARTICIPANT rejected)
+			r.Mount("/clubs", clubs.NewHandler(deps.Pool).Routes(campusAuthn, authz))
 
 			// Phase E: Academics, Policies, Field Definitions, Notifications, Dashboard, Students, Projects
 			acadHandler := academics.NewHandler(deps.Pool)
@@ -134,11 +148,24 @@ func NewRouter(deps RouterDeps) http.Handler {
 			teamsHandler := teams.NewHandler(deps.Pool)
 			adminHandler := admin.NewHandler(deps.Pool)
 
+			// Tekron 3.0 Handlers
+			festHandler := fest.NewHandler(deps.Pool, deps.Config)
+			profileHandler := profile.NewHandler(deps.Pool)
+			paymentHandler := payment.NewHandler(deps.Pool, deps.Config, nil)
+			tekronRegHandler := tekronreg.NewHandler(deps.Pool, deps.Config)
+			checkinHandler := checkin.NewHandler(deps.Pool)
+			tekronResultsHandler := tekronresults.NewHandler(deps.Pool)
+			certHandler := certificate.NewHandler(deps.Pool)
+			supportHandler := support.NewHandler(deps.Pool)
+			staffTasksHandler := stafftasks.NewHandler(deps.Pool)
+			staffShiftsHandler := staffshifts.NewHandler(deps.Pool)
+			staffIncidentsHandler := staffincidents.NewHandler(deps.Pool)
+
 			r.Route("/v1", func(v1 chi.Router) {
-				v1.With(authn).Get("/academic-batches", acadHandler.ListBatches)
-				v1.With(authn).Get("/academic-programs", acadHandler.ListPrograms)
+				v1.With(campusAuthn).Get("/academic-batches", acadHandler.ListBatches)
+				v1.With(campusAuthn).Get("/academic-programs", acadHandler.ListPrograms)
 				v1.Mount("/policies", polHandler.PublicRoutes())
-				v1.Mount("/field-definitions", fielddefs.NewHandler(deps.Pool).Routes(authn))
+				v1.Mount("/field-definitions", fielddefs.NewHandler(deps.Pool).Routes(campusAuthn))
 				v1.Mount("/notifications", notifications.NewHandler(deps.Pool).Routes(authn))
 				if deps.SSEHub != nil {
 					ticketSigner := sse.NewTicketSigner(deps.Config.JWTSecret)
@@ -159,9 +186,23 @@ func NewRouter(deps RouterDeps) http.Handler {
 					v1.Method(http.MethodGet, "/notifications/live", sse.AuthenticateSSEOrTicket(deps.AuthService, ticketSigner, http.HandlerFunc(sseHandler.NotificationsLive), ticketConsumer))
 					v1.Method(http.MethodGet, "/events/{id}/live", sse.AuthenticateSSEOrTicket(deps.AuthService, ticketSigner, http.HandlerFunc(sseHandler.EventsLive), ticketConsumer))
 				}
-				v1.With(authn).Get("/dashboard/summary", dashboard.NewHandler(deps.Pool).Summary)
-				v1.Mount("/students", students.NewHandler(deps.Pool).Routes(authn, optAuthn))
-				v1.Mount("/projects", projHandler.Routes(authn, optAuthn))
+				v1.With(campusAuthn).Get("/dashboard/summary", dashboard.NewHandler(deps.Pool).Summary)
+				v1.Mount("/students", students.NewHandler(deps.Pool).Routes(campusAuthn, optAuthn))
+				v1.Mount("/projects", projHandler.Routes(campusAuthn, optAuthn))
+
+				// Tekron 3.0 routes
+				festHandler.MountPublicRoutes(v1, optAuthn)
+				festHandler.MountStaffRoutes(v1, authn)
+				profileHandler.MountRoutes(v1, authn)
+				tekronRegHandler.MountRoutes(v1, authn)
+				paymentHandler.MountRoutes(v1, authn)
+				checkinHandler.MountRoutes(v1, authn)
+				tekronResultsHandler.MountRoutes(v1, authn)
+				certHandler.MountRoutes(v1, authn)
+				supportHandler.MountRoutes(v1, authn, optAuthn)
+				staffTasksHandler.MountRoutes(v1, authn)
+				staffShiftsHandler.MountRoutes(v1, authn)
+				staffIncidentsHandler.MountRoutes(v1, authn)
 
 				v1.Route("/events", func(er chi.Router) {
 					evHandler.Mount(er, authn, optAuthn, authz)

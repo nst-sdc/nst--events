@@ -246,6 +246,12 @@ jobs:
             kubectl kustomize "infrastructure/kubernetes/go/${dir}" >/dev/null
           done
 
+      - name: Check release rendering and offline Tekron fixtures
+        run: |
+          python3 -m venv "$RUNNER_TEMP/tekron-preflight"
+          "$RUNNER_TEMP/tekron-preflight/bin/python" -m pip install PyYAML==6.0.5
+          KUBECONFIG=/dev/null "$RUNNER_TEMP/tekron-preflight/bin/python" -B -m unittest scripts/ci/tekron_preflight_test.py
+
       - name: Build Go API & Worker container images
         run: |
           docker buildx build --load \

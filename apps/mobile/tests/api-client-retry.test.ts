@@ -10,12 +10,11 @@ vi.mock('react-native', () => ({
   Platform: { OS: 'android' },
 }));
 
+const session = vi.hoisted(() => ({ userId: 'original', accessToken: null as string | null, refreshAccessToken: vi.fn() }));
+
 vi.mock('../src/store/auth', () => ({
   useAuthStore: {
-    getState: () => ({
-      accessToken: null,
-      refreshAccessToken: vi.fn(),
-    }),
+    getState: () => ({ ...session }),
   },
 }));
 
@@ -86,4 +85,26 @@ describe('apiClient transient fetch cancel retry', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+});
+
+it.each(['request', 'refresh'])('never replays a registration across account changes during %s', async (step) => {
+  const previous = globalThis.fetch;
+  session.accessToken = 'first';
+  session.userId = 'original';
+  const switchAccount = () => Object.assign(session, { userId: 'other', accessToken: 'second' });
+  session.refreshAccessToken.mockImplementationOnce(async () => {
+    switchAccount();
+    return { status: 'SUCCESS', token: 'second' };
+  });
+  globalThis.fetch = vi.fn(async () => {
+    if (step === 'request') switchAccount();
+    return new Response(null, { status: 401 });
+  });
+  try {
+    await expect(apiClient('/v1/tekron/events/e/register', { method: 'POST' })).rejects.toThrow('Session changed');
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  } finally {
+    globalThis.fetch = previous;
+    session.accessToken = null;
+  }
 });

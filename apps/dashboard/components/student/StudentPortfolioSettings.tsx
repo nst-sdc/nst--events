@@ -200,6 +200,9 @@ export function StudentPortfolioSettings() {
   // Copy URL state
   const [copied, setCopied] = useState(false);
 
+  // Save feedback state for portfolio content
+  const [contentMsg, setContentMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
   // Preview modal
   const [showPreviewModal, setShowPreviewModal] = useState(false);
 
@@ -235,8 +238,22 @@ export function StudentPortfolioSettings() {
           other: links.other.trim() || undefined,
         },
       }),
-    onSuccess: () => {
+    onMutate: () => {
+      setContentMsg(null);
+    },
+    onSuccess: (updated) => {
+      const savedSlug = updated?.profile?.slug || data?.profile?.slug || handle;
+      setContentMsg({
+        type: 'success',
+        text: `Portfolio content saved. Your updated dossier is live at /students/${savedSlug}.`,
+      });
       queryClient.invalidateQueries({ queryKey: ['my-student-profile'] });
+    },
+    onError: (err: any) => {
+      setContentMsg({
+        type: 'error',
+        text: err?.message || 'Failed to save portfolio content. Please try again.',
+      });
     },
   });
 
@@ -793,6 +810,38 @@ export function StudentPortfolioSettings() {
           <Save size={14} />
           <span>{updateContentMutation.isPending ? 'SAVING...' : 'SAVE PORTFOLIO CONTENT'}</span>
         </button>
+
+        <div className="sps-text-subtle" style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', marginTop: '10px' }}>
+          Saved content appears on your public dossier at{' '}
+          <Link
+            href={`/students/${profile.slug}`}
+            target="_blank"
+            style={{ color: 'var(--electric-blue)', textDecoration: 'underline' }}
+          >
+            /students/{profile.slug} ↗
+          </Link>
+        </div>
+
+        {contentMsg && (
+          <div
+            role="status"
+            aria-live="polite"
+            style={{
+              marginTop: '10px',
+              display: 'flex',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '6px',
+              fontFamily: 'var(--font-mono)',
+              fontSize: '11px',
+              fontWeight: 600,
+              color: contentMsg.type === 'success' ? '#047857' : 'var(--warm-red)',
+            }}
+          >
+            {contentMsg.type === 'success' ? <Check size={14} /> : <AlertCircle size={14} />}
+            <span>{contentMsg.text}</span>
+          </div>
+        )}
       </div>
 
       {/* ── 4. Item-Level Curation: Selected Projects ── */}

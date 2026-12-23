@@ -10,7 +10,7 @@ export { API_BASE_URL };
 
 export const APP_VERSION = Constants.expoConfig?.version || '1.0.0';
 
-let isRefreshing = false;
+let refreshingToken: string | null = null;
 let refreshPromise: Promise<RefreshResult> | null = null;
 
 const DEFAULT_TIMEOUT_MS = 30000;
@@ -47,7 +47,7 @@ const fetchWithTimeout = async (url: string, init: RequestInit): Promise<Respons
         .replace('127.0.0.1', '10.0.2.2');
       if (typeof __DEV__ !== 'undefined' && __DEV__) {
         console.warn(
-          `[API] Direct connection to localhost failed on Android. Retrying with emulator alias: ${fallbackUrl}`
+          `[API] Direct connection to localhost failed on Android. Retrying with emulator alias`
         );
       }
       return await fetch(fallbackUrl, fetchInit);
@@ -95,7 +95,8 @@ const isPublicAuthEndpoint = (endpoint: string): boolean => {
 
 export const apiClient = async (endpoint: string, options: RequestInit = {}) => {
   const skipAuthRefresh = isPublicAuthEndpoint(endpoint);
-  const token = skipAuthRefresh ? null : useAuthStore.getState().accessToken;
+  const session = useAuthStore.getState();
+  const token = skipAuthRefresh ? null : session.accessToken;
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'X-App-Version': APP_VERSION,
@@ -132,18 +133,24 @@ export const apiClient = async (endpoint: string, options: RequestInit = {}) => 
   // Automatic token refresh on 401
   let refreshResult: RefreshResult | null = null;
   if (response.status === 401 && token) {
-    // Deduplicate concurrent refresh attempts
-    if (!isRefreshing) {
-      isRefreshing = true;
+    // Never retry a mutation or tear down a session on another user's behalf.
+    const changed = () => useAuthStore.getState().userId !== session.userId;
+    if (changed() || useAuthStore.getState().accessToken !== token) throw new Error('Session changed');
+    if (!refreshPromise || refreshingToken !== token) {
+      refreshingToken = token;
       refreshPromise = useAuthStore.getState().refreshAccessToken();
     }
-
+    const pending = refreshPromise;
     try {
-      refreshResult = await refreshPromise;
+      refreshResult = await pending;
     } finally {
-      isRefreshing = false;
-      refreshPromise = null;
+      if (pending === refreshPromise) {
+        refreshingToken = null;
+        refreshPromise = null;
+      }
     }
+    const expected = refreshResult?.status === 'SUCCESS' ? refreshResult.token : token;
+    if (changed() || useAuthStore.getState().accessToken !== expected) throw new Error('Session changed');
 
     if (refreshResult?.status === 'SUCCESS') {
       const newToken = refreshResult.token;

@@ -1,6 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { enqueueNotification, ContextRestorationError, type EnqueueParams } from '../src/notifications.js';
-import { PrismaClient } from '@nst/database';
+import type { PrismaClient } from '@nst/database';
 
 describe('enqueueNotification transaction-context safety & regression suite', () => {
   const validMetadata = {
@@ -441,38 +441,53 @@ describe('enqueueNotification transaction-context safety & regression suite', ()
   });
 
   // 7. Live PostgreSQL transaction integration test
-  describe('Requirement 7: Live PostgreSQL transaction-local isolation', () => {
-    const testDbUrl =
-      process.env.TEST_DATABASE_URL ||
-      process.env.ADMIN_DATABASE_URL ||
-      'postgresql://postgres:postgres@localhost:5440/nst_events_clean_test?schema=public';
+  const testDbUrl = process.env.TEST_DATABASE_URL?.trim();
+  describe.skipIf(!testDbUrl)('Requirement 7: Live PostgreSQL transaction-local isolation', () => {
+    let testPrisma: PrismaClient | undefined;
+    let prerequisiteError: Error | undefined;
 
-    let testPrisma: PrismaClient | null = null;
-    let isDbAvailable = false;
-
-    beforeEach(async () => {
-      if (testPrisma === null) {
-        try {
-          testPrisma = new PrismaClient({
-            datasources: { db: { url: testDbUrl } },
-          });
-          await testPrisma.$queryRaw`SELECT 1`;
-          isDbAvailable = true;
-        } catch {
-          isDbAvailable = false;
-        }
+    beforeAll(async () => {
+      if (!testDbUrl) {
+        prerequisiteError = new Error(
+          'TEST_DATABASE_URL must be set to a reachable, fully migrated disposable PostgreSQL test database',
+        );
+        return;
+      }
+      let candidate: PrismaClient | undefined;
+      try {
+        const { PrismaClient } = await import('@nst/database');
+        candidate = new PrismaClient({ datasources: { db: { url: testDbUrl } } });
+        await candidate.$queryRaw`SELECT 1 FROM "users" LIMIT 1`;
+        await candidate.$queryRaw`SELECT 1 FROM "notifications" LIMIT 1`;
+        await candidate.$queryRaw`SELECT 1 FROM "notification_preferences" LIMIT 1`;
+        await candidate.$queryRaw`SELECT 1 FROM "notification_jobs" LIMIT 1`;
+        testPrisma = candidate;
+      } catch (error) {
+        if (candidate) await candidate.$disconnect();
+        prerequisiteError = new Error(
+          'TEST_DATABASE_URL must point to a reachable, fully migrated disposable PostgreSQL test database',
+          { cause: error },
+        );
       }
     });
 
-    it('preserves caller session context across enqueue in a live Postgres transaction', async () => {
-      if (!isDbAvailable || !testPrisma) {
-        console.warn('Skipping live Postgres test: test database not reachable at', testDbUrl);
-        return;
+    afterAll(async () => {
+      if (testPrisma) await testPrisma.$disconnect();
+    });
+
+    function db(): PrismaClient {
+      if (prerequisiteError) throw prerequisiteError;
+      if (!testPrisma) {
+        throw new Error('TEST_DATABASE_URL test database was not initialized');
       }
+      return testPrisma;
+    }
+
+    it('preserves caller session context across enqueue in a live Postgres transaction', async () => {
 
       const callerId = 'caller-session-live-123';
 
-      await testPrisma.$transaction(async (tx) => {
+      await db().$transaction(async (tx) => {
         // Create user inside transaction
         const targetUser = await tx.user.create({
           data: {
@@ -520,11 +535,8 @@ describe('enqueueNotification transaction-context safety & regression suite', ()
     });
 
     it('restores empty/null session context when caller context was not set', async () => {
-      if (!isDbAvailable || !testPrisma) {
-        return;
-      }
 
-      await testPrisma.$transaction(async (tx) => {
+      await db().$transaction(async (tx) => {
         const targetUser = await tx.user.create({
           data: {
             email: `shared-null-${Date.now()}-${Math.random().toString(36).substring(2, 7)}@example.com`,
@@ -564,22 +576,17 @@ describe('enqueueNotification transaction-context safety & regression suite', ()
       });
     });
 
-    it('preserves operation error and surfaces restoration diagnostic when live transaction is aborted', async () => {
-      if (!isDbAvailable || !testPrisma) {
-        return;
-      }
+    it('preserves the FK error and restores the caller before continuing the transaction', async () => {
 
       const callerId = 'caller-session-live-abort-test';
       const nonExistentUserId = '00000000-0000-0000-0000-000000000000';
 
-      let caughtError: any = null;
-
-      await testPrisma.$transaction(async (tx) => {
+      await db().$transaction(async (tx) => {
         // Set initial caller context
         await tx.$executeRaw`SELECT set_config('app.user_id', ${callerId}, true)`;
 
         // Trigger enqueueNotification for non-existent user to cause FK violation
-        await enqueueNotification({
+        await expect(enqueueNotification({
           tx,
           userId: nonExistentUserId,
           type: 'EVENT_REMINDER',
@@ -588,20 +595,12 @@ describe('enqueueNotification transaction-context safety & regression suite', ()
           metadata: validMetadata,
           preferenceGate: 'bypass',
           idempotencyString: `live-idem-fail-${Date.now()}`,
-        });
-      }).catch((err) => {
-        caughtError = err;
+        })).rejects.toThrow('notifications_user_id_fkey');
+        const [restored] = await tx.$queryRaw<Array<{ uid: string }>>`
+          SELECT current_setting('app.user_id', true) AS uid
+        `;
+        expect(restored.uid).toBe(callerId);
       });
-
-      expect(caughtError).toBeDefined();
-      // Primary error is the insertion FK violation, NOT masked by the restoration failure
-      expect(caughtError.message).toContain('notifications_user_id_fkey');
-      // Context was NOT restored because transaction was aborted
-      expect(caughtError.contextRestored).toBe(false);
-      // Restoration error is preserved as diagnostic info
-      expect(caughtError.restorationError).toBeDefined();
-      expect(caughtError.restorationError.message).toContain('current transaction is aborted');
     });
   });
 });
-

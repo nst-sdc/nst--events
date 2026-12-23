@@ -1,3 +1,4 @@
+import { limit } from '../lib/config.js';
 import http from 'k6/http';
 import { check, sleep } from 'k6';
 import { Counter, Rate, Trend } from 'k6/metrics';
@@ -22,7 +23,7 @@ export const options = {
   ],
   gracefulRampDown: '15s',
   thresholds: {
-    nst_sse_hold_healthy: ['rate>0.95'],
+    nst_sse_hold_healthy: [`rate>${limit('MIN_SUCCESS_RATE', 0.95, 1)}`],
   },
 };
 

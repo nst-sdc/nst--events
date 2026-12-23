@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -42,22 +43,58 @@ func Enqueue(ctx context.Context, tx pgx.Tx, p EnqueueParams) error {
 		metaJSON = string(raw)
 	}
 
-	var originalUID string
-	_ = tx.QueryRow(ctx, "SELECT COALESCE(current_setting('app.user_id', true), '')").Scan(&originalUID)
+	return withRecipient(ctx, tx, p.UserID, func() error {
+		return insertNotification(ctx, tx, p, metaJSON)
+	})
+}
 
+// Restore before releasing the savepoint. PostgreSQL also rolls back SET LOCAL
+// on failure, even when the recipient statement aborted the subtransaction.
+func withRecipient(ctx context.Context, tx pgx.Tx, recipient uuid.UUID, fn func() error) (err error) {
+	var caller string
+	if err := tx.QueryRow(ctx, "SELECT coalesce(current_setting('app.user_id', true), '')").Scan(&caller); err != nil {
+		return fmt.Errorf("notifications: capture caller: %w", err)
+	}
 	if _, err := tx.Exec(ctx, "SAVEPOINT nst_enqueue_notif"); err != nil {
+		return fmt.Errorf("notifications: save caller context: %w", err)
+	}
+	released := false
+	defer func() {
+		if released {
+			return
+		}
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		if _, rbErr := tx.Exec(cleanup, "ROLLBACK TO SAVEPOINT nst_enqueue_notif"); rbErr != nil {
+			err = errors.Join(err, fmt.Errorf("notifications: rollback recipient: %w", rbErr))
+			// Do not allow continued use with an unknown effective identity.
+			if closeErr := tx.Conn().Close(cleanup); closeErr != nil {
+				err = errors.Join(err, fmt.Errorf("notifications: discard connection: %w", closeErr))
+			}
+			return
+		}
+		if _, releaseErr := tx.Exec(cleanup, "RELEASE SAVEPOINT nst_enqueue_notif"); releaseErr != nil {
+			err = errors.Join(err, fmt.Errorf("notifications: release rolled-back savepoint: %w", releaseErr))
+		}
+	}()
+	const setIdentity = "SELECT set_config('app.user_id', $1, true)"
+	if _, err := tx.Exec(ctx, setIdentity, recipient.String()); err != nil {
+		return fmt.Errorf("notifications: set recipient: %w", err)
+	}
+	if err := fn(); err != nil {
 		return err
 	}
-	restore := func() {
-		_, _ = tx.Exec(ctx, "SELECT set_config('app.user_id', $1, true)", originalUID)
+	if _, err := tx.Exec(ctx, setIdentity, caller); err != nil {
+		return fmt.Errorf("notifications: restore caller: %w", err)
 	}
-
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.user_id', $1, true)", p.UserID.String()); err != nil {
-		_, _ = tx.Exec(ctx, "ROLLBACK TO SAVEPOINT nst_enqueue_notif")
-		restore()
-		return err
+	if _, err := tx.Exec(ctx, "RELEASE SAVEPOINT nst_enqueue_notif"); err != nil {
+		return fmt.Errorf("notifications: release recipient savepoint: %w", err)
 	}
+	released = true
+	return nil
+}
 
+func insertNotification(ctx context.Context, tx pgx.Tx, p EnqueueParams, metaJSON string) error {
 	pushEnabled := true
 	if p.PreferenceGate != "bypass" && p.PreferenceGate != "" {
 		var pEnabled, eRem, cAnn, aAlt bool
@@ -82,9 +119,7 @@ func Enqueue(ctx context.Context, tx pgx.Tx, p EnqueueParams) error {
 				}
 			}
 		} else if !errors.Is(err, pgx.ErrNoRows) {
-			_, _ = tx.Exec(ctx, "ROLLBACK TO SAVEPOINT nst_enqueue_notif")
-			restore()
-			return err
+			return fmt.Errorf("notifications: read preferences: %w", err)
 		}
 	}
 
@@ -103,9 +138,7 @@ func Enqueue(ctx context.Context, tx pgx.Tx, p EnqueueParams) error {
 		RETURNING id
 	`, p.UserID, p.Title, p.Body, p.Type, metaJSON, idemKey).Scan(&notifID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		_, _ = tx.Exec(ctx, "ROLLBACK TO SAVEPOINT nst_enqueue_notif")
-		restore()
-		return err
+		return fmt.Errorf("notifications: insert: %w", err)
 	}
 
 	if notifID != uuid.Nil && pushEnabled {
@@ -115,13 +148,9 @@ func Enqueue(ctx context.Context, tx pgx.Tx, p EnqueueParams) error {
 			ON CONFLICT (idempotency_key) DO NOTHING
 		`, p.Priority, `{"notification_id":"`+notifID.String()+`","user_id":"`+p.UserID.String()+`"}`, "job:"+idemKey)
 		if jErr != nil {
-			_, _ = tx.Exec(ctx, "ROLLBACK TO SAVEPOINT nst_enqueue_notif")
-			restore()
-			return jErr
+			return fmt.Errorf("notifications: enqueue push: %w", jErr)
 		}
 	}
 
-	_, _ = tx.Exec(ctx, "RELEASE SAVEPOINT nst_enqueue_notif")
-	restore()
 	return nil
 }

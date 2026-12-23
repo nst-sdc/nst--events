@@ -11,10 +11,11 @@ import (
 
 // Cookie names used across web and mobile authentication flows.
 const (
-	RefreshTokenCookieName = "refreshToken"
-	OAuthStateCookieName   = "oauth_state"
-	OAuthNonceCookieName   = "oauth_nonce"
-	UserRoleCookieName     = "user_role"
+	RefreshTokenCookieName  = "refreshToken"
+	OAuthStateCookieName    = "oauth_state"
+	OAuthNonceCookieName    = "oauth_nonce"
+	OAuthReturnToCookieName = "oauth_return_to"
+	UserRoleCookieName      = "user_role"
 )
 
 // CookieConfig controls cookie security attributes and HMAC signing.

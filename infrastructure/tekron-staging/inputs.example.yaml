@@ -1,0 +1,15 @@
+# Public, reviewed values only. The renderer rejects unfilled fields.
+images:
+  api: "<approved-api-sha256-digest>"
+  worker: "<approved-worker-sha256-digest>"
+  dashboard: "<approved-dashboard-sha256-digest>"
+  migrate: "<approved-migrator-sha256-digest>"
+privateIngressClass: "<private-ingress-class>"
+gatewayNamespace: "<dedicated-private-controller-namespace>"
+gatewayApp: "<controller-app-label>"
+monitorNamespace: "<isolated-monitor-namespace>"
+monitorApp: "<scraper-app-label>"
+tlsSecret: "<staging-host-tls-secret-name>"
+issuer: "<staging-token-issuer>"
+audience: "<staging-token-audience>"
+testEmailDomains: "<approved-test-domains-comma-separated>"

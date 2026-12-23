@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tekron · Private rehearsal</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#11212c;color:#f1f5f3;font:16px/1.55 system-ui}
+main{max-width:940px;margin:auto;padding:4vw}
+header,section,.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between;margin-bottom:24px}
+small{font:700 12px monospace;color:#8ae5bf;letter-spacing:2px}
+h1{font-size:clamp(30px,5vw,52px);line-height:1.1;margin:10px 0}
+h2{font-size:18px;margin:0 0 12px}
+section{border-top:1px solid #44616c;padding:20px 0}
+article{flex:1;min-width:240px}
+p{color:#b1c4cf;margin:0 0 16px}
+button,select{font:inherit;font-weight:600;padding:10px 15px;border:1px solid #516b78;background:#223949;color:inherit;border-radius:8px;cursor:pointer}
+button:hover,button:focus-visible{border-color:#86e4bc}
+button:disabled{opacity:.45}
+.primary{background:#8ae5bf;color:#10272c}
+#log{background:#0b1720;white-space:pre-wrap;padding:16px;border-radius:10px;max-height:300px;overflow:auto;overflow-wrap:anywhere}
+#result{color:#ffe5ac;min-height:26px}
+</style>
+<main>
+<header><div><small>TEKRON 3.0 / LOCAL QA</small><h1>Festival rehearsal</h1></div><button id="end">End and discard</button></header>
+<p>Private fixtures only. Payments are simulated and messages stay in memory. Choose A or B for participant actions. Gate and results use the SRC fixture.</p>
+<section><article><h2>1 · Participant</h2><div class="actions"><select aria-label="Participant" id="person"><option>A</option><option>B</option></select><button data-action="profile">Complete profile</button><button data-action="list">My registrations</button></div></article></section>
+<section><article><h2>2 · Register</h2><p>Solo has one seat. Register B after A to test the waitlist. For teams, create as A and join as B.</p>
+<div class="actions"><button class="primary" data-action="solo">Register solo</button><button data-action="team">Create team</button><button data-action="join">Join team</button><button data-action="paid">Reserve paid seat</button></div></article></section>
+<section><article><h2>3 · Manage a booking</h2><div class="actions"><select aria-label="Booking" id="booking"></select><button data-action="pay">Simulate payment</button><button data-action="cancel">Cancel registration</button><button data-action="jobs">Run worker</button></div></article></section>
+<section><article><h2>4 · Gate and results</h2><p>Use a confirmed booking to scan its live pass. Publish a final result for a checked-in solo participant.</p>
+<div class="actions"><button data-action="scan">Scan ticket</button><button data-action="publish">Publish winner</button><button data-action="awards">My certificates</button><button data-action="withdraw">Withdraw result</button></div></article></section>
+<div id="result" role="status">Loading fixtures…</div><div id="log" role="log"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const events={},orders=new Map();
+let bookings=[],code;
+async function call(path,method='GET',body,actor=$('person').value,extra={}){
+ const res=await fetch(path,{method,headers:{'Content-Type':'application/json','X-Rehearsal':'1','X-Fixture':actor,...extra},body:body?JSON.stringify(body):undefined});
+ const data=await res.json().catch(()=>({}));
+ if(!res.ok) throw Error(data.detail||data.title||('Request failed ('+res.status+')'));
+ return data;
+}
+async function refresh(){
+ const old=$('booking').value;
+ bookings=(await call('/v1/tekron/me/registrations')).registrations||[];
+ $('booking').replaceChildren(...bookings.map(b=>new Option(b.eventTitle+' · '+b.status,b.id)));
+ if(bookings.some(b=>b.id===old))$('booking').value=old;
+}
+async function act(action){
+ if(action==='init'){
+  const data=await call('/v1/fests/tekron/events');
+  for(const e of data.events)events[e.slug]=e.id;
+  if(!events.solo||!events.team||!events.paid)throw Error('Fixtures unavailable');
+  return 'Ready. Complete a participant profile to begin.';
+ }
+ if(action==='profile'){
+  const a=$('person').value;
+  await call('/v1/me/profile','PATCH',{fullName:'Rehearsal '+a,organisationName:'QA Institute',phone:a==='A'?'9876543210':'9876543211',acceptTerms:true});
+  return 'Profile saved';
+ }
+ if(action==='list'){await refresh();return bookings.map(b=>b.eventTitle+' · '+b.status+(b.checkedInAt?' · checked in':'')).join('\n')||'No bookings'}
+ if(action==='jobs'){const sent=await call('/process','POST');return 'Worker finished · '+(sent.join(', ')||'no new messages')}
+ if(action==='awards'){const a=await call('/v1/me/certificates');return (a.certificates||[]).map(c=>c.event_title+' · '+c.kind+(c.revoked_at?' · revoked':'')).join('\n')||'No certificates'}
+ if(['solo','team','join','paid'].includes(action)){
+  if(action==='join'&&!code)throw Error('Create a team first');
+  const e=events[action==='join'?'team':action];
+  const route=action==='join'?'teams/join-by-code':action==='team'?'teams':'register';
+  const data=await call('/v1/tekron/events/'+e+'/'+route,'POST',action==='team'?{teamName:'Demo team'}:action==='join'?{joinCode:code}:{});
+  if(data.joinCode)code=data.joinCode;
+  await refresh();$('booking').value=data.registrationId;
+  return action+' · '+data.status;
+ }
+ const b=bookings.find(row=>row.id===$('booking').value);
+ if(!b)throw Error('Select a booking first');
+ if(action==='pay'){
+  if(!orders.has(b.id))orders.set(b.id,crypto.randomUUID());
+  const payment=await call('/v1/registrations/'+b.id+'/payments','POST',{},undefined,{'Idempotency-Key':orders.get(b.id)});
+  return 'Simulated payment · '+(await call('/capture','POST',{id:payment.payment.id})).status;
+ }
+ if(action==='cancel'){const result=await call('/v1/tekron/registrations/'+b.id,'DELETE');return result.refundQueued?'Refund queued':'Registration cancelled'}
+ if(action==='scan'){
+  const pass=await call('/v1/me/tickets/'+b.id+'/secret?format=qr');
+  await call('/v1/events/'+b.eventId+'/check-ins','POST',{method:'QR',token:pass.token},'staff');
+  return 'Check-in recorded';
+ }
+ const path='/v1/staff/events/'+b.eventId+'/results/FINAL';
+ if(action==='withdraw'){await call(path+'/withdraw','POST',{reason:'Rehearsal review'},'staff');return 'Withdrawn'}
+ if(action==='publish'){
+  const group=await call('/v1/staff/events/'+b.eventId+'/results','GET',undefined,'staff');
+  const winner=group.eligiblePeople.find(p=>p.fullName==='Rehearsal '+$('person').value);
+  if(!winner)throw Error('Check the participant in first');
+  await call(path,'PUT',{entries:[{placement:1,userId:winner.userId,label:'First place',points:100}]},'staff');
+  await call(path+'/publish','POST',{},'staff');return 'Published';
+ }
+}
+async function run(action){
+ const controls=document.querySelectorAll('button,select');
+ controls.forEach(c=>c.disabled=true);
+ try{const message=await act(action);if(!['init','list','team','solo','join','paid'].includes(action))await refresh();$('result').textContent=message}
+ catch(err){$('result').textContent=err.message}
+ finally{controls.forEach(c=>c.disabled=false);$('log').textContent=$('person').value+' · '+$('result').textContent+'\n'+$('log').textContent}
+}
+$('person').onchange=()=>{bookings=[];$('booking').replaceChildren();run('list')};
+document.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>run(b.dataset.action));
+$('end').onclick=async()=>{await call('/finish','POST');document.querySelector('main').textContent='Rehearsal ended. Close this tab.'};
+run('init');
+</script>
+</html>

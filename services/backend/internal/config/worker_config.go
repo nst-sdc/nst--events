@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 // WorkerConfig holds validated runtime configuration for the Go background worker.
 type WorkerConfig struct {
+	WebAppURL                      string
 	NodeEnv                        string
 	Port                           int
 	WorkerDatabaseURL              string
@@ -30,6 +32,12 @@ type WorkerConfig struct {
 	NotificationJobsRetentionIntv  time.Duration
 	NotificationJobsPurgeBatchSize int
 	MetricsToken                   string
+	PaymentsMode                   string
+	RazorpayKeyID                  string
+	RazorpayKeySecret              string
+	MailerMode                     string
+	AWSRegion                      string
+	AWSSESFromEmail                string
 }
 
 // LogValue redacts all sensitive credentials and tokens when WorkerConfig is logged.
@@ -156,7 +164,49 @@ func LoadWorkerFromEnv(getenv func(string) string) (WorkerConfig, error) {
 		return WorkerConfig{}, fmt.Errorf("config: METRICS_TOKEN is required in production")
 	}
 
+	paymentsMode := defaultStr(strings.ToLower(strings.TrimSpace(getenv("PAYMENTS_MODE"))), "off")
+	razorpayKeyID := strings.TrimSpace(getenv("RAZORPAY_KEY_ID"))
+	razorpayKeySecret := strings.TrimSpace(getenv("RAZORPAY_KEY_SECRET"))
+	switch paymentsMode {
+	case "off", "test", "live":
+	default:
+		return WorkerConfig{}, fmt.Errorf("config: invalid PAYMENTS_MODE %q (must be off, test, or live)", paymentsMode)
+	}
+	if paymentsMode == "live" && nodeEnv != "production" {
+		return WorkerConfig{}, fmt.Errorf("config: live refunds require production")
+	}
+	if paymentsMode == "live" {
+		if razorpayKeyID == "" || razorpayKeySecret == "" {
+			return WorkerConfig{}, fmt.Errorf("config: RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are required when PAYMENTS_MODE=live")
+		}
+		if strings.HasPrefix(razorpayKeyID, "rzp_test_") {
+			return WorkerConfig{}, fmt.Errorf("config: rzp_test_ key is not permitted when PAYMENTS_MODE=live")
+		}
+	}
+
+	mailerMode := defaultStr(strings.ToLower(strings.TrimSpace(getenv("EMAIL_MODE"))), defaultStr(strings.ToLower(strings.TrimSpace(getenv("MAILER_MODE"))), "noop"))
+	awsSESFrom := strings.TrimSpace(getenv("AWS_SES_FROM_EMAIL"))
+	if nodeEnv == "production" && mailerMode == "ses" && awsSESFrom == "" {
+		return WorkerConfig{}, fmt.Errorf("config: AWS_SES_FROM_EMAIL is required when EMAIL_MODE=ses in production")
+	}
+
+	web := strings.TrimRight(strings.TrimSpace(getenv("WEB_APP_URL")), "/")
+	if web == "" {
+		if nodeEnv == "production" && mailerMode == "ses" {
+			return WorkerConfig{}, fmt.Errorf("config: WEB_APP_URL is required for production SES delivery")
+		}
+		if nodeEnv == "production" {
+			web = "https://events.nstsdc.org"
+		} else {
+			web = "http://localhost:3000"
+		}
+	}
+	u, err := url.Parse(web)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Path != "" || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && (nodeEnv == "production" || u.Scheme != "http")) {
+		return WorkerConfig{}, fmt.Errorf("config: invalid worker WEB_APP_URL")
+	}
 	return WorkerConfig{
+		WebAppURL:                      web,
 		NodeEnv:                        nodeEnv,
 		Port:                           port,
 		WorkerDatabaseURL:              dbURL,
@@ -176,6 +226,12 @@ func LoadWorkerFromEnv(getenv func(string) string) (WorkerConfig, error) {
 		NotificationJobsRetentionIntv:  time.Duration(notifRetIntvMs) * time.Millisecond,
 		NotificationJobsPurgeBatchSize: notifPurgeBatch,
 		MetricsToken:                   metricsToken,
+		PaymentsMode:                   paymentsMode,
+		RazorpayKeyID:                  razorpayKeyID,
+		RazorpayKeySecret:              razorpayKeySecret,
+		MailerMode:                     mailerMode,
+		AWSRegion:                      defaultStr(strings.TrimSpace(getenv("AWS_REGION")), "ap-south-1"),
+		AWSSESFromEmail:                awsSESFrom,
 	}, nil
 }
 
