@@ -115,4 +115,3 @@ func TestAcademicTablesRLSLeastPrivilege(t *testing.T) {
 	})
 	assertDenied("nst_app DELETE academic_programs", delErr)
 }
-

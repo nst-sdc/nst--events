@@ -7459,10 +7459,10 @@ CREATE TABLE public.tekron_email_logs (
     subject text NOT NULL,
     body_text text,
     status text DEFAULT 'queued'::text NOT NULL,
-    attempts integer DEFAULT 0 NOT NULL,
     sent_at timestamp(6) with time zone,
     error_message text,
     created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
     CONSTRAINT tekron_email_logs_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'sending'::text, 'sent'::text, 'failed'::text])))
 );
 
@@ -10791,6 +10791,20 @@ CREATE POLICY "Allow DELETE on attendance_sessions" ON public.attendance_session
   WHERE ((u.id = public.current_user_id()) AND (u.global_role = ANY (ARRAY['PLATFORM_ADMIN'::public."GlobalRole", 'FACULTY_ADMIN'::public."GlobalRole"]))))));
 
 --
+-- Name: event_audience_batches Allow DELETE on event_audience_batches; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "Allow DELETE on event_audience_batches" ON public.event_audience_batches FOR DELETE USING ((EXISTS ( SELECT 1
+   FROM public.events e
+  WHERE ((e.id = event_audience_batches.event_id) AND (((e.state = 'DRAFT'::public."EventState") AND (EXISTS ( SELECT 1
+           FROM public.event_clubs ec
+          WHERE ((ec.event_id = e.id) AND (ec.is_primary = true) AND public.has_club_role(ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'CORE_MEMBER'::text]))))) OR (EXISTS ( SELECT 1
+           FROM public.event_clubs ec
+          WHERE ((ec.event_id = e.id) AND (ec.is_primary = true) AND public.has_club_role(ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'FACULTY_MENTOR'::text])))) OR (EXISTS ( SELECT 1
+           FROM public.users u
+          WHERE ((u.id = public.current_user_id()) AND (u.global_role = ANY (ARRAY['PLATFORM_ADMIN'::public."GlobalRole", 'FACULTY_ADMIN'::public."GlobalRole"]))))))))));
+
+--
 -- Name: event_clubs Allow DELETE on event_clubs; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -10881,6 +10895,20 @@ CREATE POLICY "Allow INSERT on attendance_sessions" ON public.attendance_session
 --
 
 CREATE POLICY "Allow INSERT on audit_logs" ON public.audit_logs FOR INSERT TO nst_app WITH CHECK (((actor_id = public.current_user_id()) OR (public.current_user_id() IS NULL)));
+
+--
+-- Name: event_audience_batches Allow INSERT on event_audience_batches; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "Allow INSERT on event_audience_batches" ON public.event_audience_batches FOR INSERT WITH CHECK ((EXISTS ( SELECT 1
+   FROM public.events e
+  WHERE ((e.id = event_audience_batches.event_id) AND (((e.state = 'DRAFT'::public."EventState") AND (EXISTS ( SELECT 1
+           FROM public.event_clubs ec
+          WHERE ((ec.event_id = e.id) AND (ec.is_primary = true) AND public.has_club_role(ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'CORE_MEMBER'::text]))))) OR (EXISTS ( SELECT 1
+           FROM public.event_clubs ec
+          WHERE ((ec.event_id = e.id) AND (ec.is_primary = true) AND public.has_club_role(ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'FACULTY_MENTOR'::text])))) OR (EXISTS ( SELECT 1
+           FROM public.users u
+          WHERE ((u.id = public.current_user_id()) AND (u.global_role = ANY (ARRAY['PLATFORM_ADMIN'::public."GlobalRole", 'FACULTY_ADMIN'::public."GlobalRole"]))))))))));
 
 --
 -- Name: event_clubs Allow INSERT on event_clubs; Type: POLICY; Schema: public; Owner: -
@@ -10987,6 +11015,22 @@ CREATE POLICY "Allow PLATFORM_ADMIN DELETE on rate_limit_settings" ON public.rat
   WHERE ((u.id = public.current_user_id()) AND (u.global_role = 'PLATFORM_ADMIN'::public."GlobalRole"))))));
 
 --
+-- Name: academic_batches Allow PLATFORM_ADMIN INSERT on academic_batches; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "Allow PLATFORM_ADMIN INSERT on academic_batches" ON public.academic_batches FOR INSERT WITH CHECK ((EXISTS ( SELECT 1
+   FROM public.users u
+  WHERE ((u.id = public.current_user_id()) AND (u.global_role = 'PLATFORM_ADMIN'::public."GlobalRole")))));
+
+--
+-- Name: academic_programs Allow PLATFORM_ADMIN INSERT on academic_programs; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "Allow PLATFORM_ADMIN INSERT on academic_programs" ON public.academic_programs FOR INSERT WITH CHECK ((EXISTS ( SELECT 1
+   FROM public.users u
+  WHERE ((u.id = public.current_user_id()) AND (u.global_role = 'PLATFORM_ADMIN'::public."GlobalRole")))));
+
+--
 -- Name: rate_limit_overrides Allow PLATFORM_ADMIN INSERT on rate_limit_overrides; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -11027,6 +11071,26 @@ CREATE POLICY "Allow PLATFORM_ADMIN SELECT on rate_limit_settings" ON public.rat
   WHERE ((u.id = public.current_user_id()) AND (u.global_role = 'PLATFORM_ADMIN'::public."GlobalRole"))))));
 
 --
+-- Name: academic_batches Allow PLATFORM_ADMIN UPDATE on academic_batches; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "Allow PLATFORM_ADMIN UPDATE on academic_batches" ON public.academic_batches FOR UPDATE USING ((EXISTS ( SELECT 1
+   FROM public.users u
+  WHERE ((u.id = public.current_user_id()) AND (u.global_role = 'PLATFORM_ADMIN'::public."GlobalRole"))))) WITH CHECK ((EXISTS ( SELECT 1
+   FROM public.users u
+  WHERE ((u.id = public.current_user_id()) AND (u.global_role = 'PLATFORM_ADMIN'::public."GlobalRole")))));
+
+--
+-- Name: academic_programs Allow PLATFORM_ADMIN UPDATE on academic_programs; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "Allow PLATFORM_ADMIN UPDATE on academic_programs" ON public.academic_programs FOR UPDATE USING ((EXISTS ( SELECT 1
+   FROM public.users u
+  WHERE ((u.id = public.current_user_id()) AND (u.global_role = 'PLATFORM_ADMIN'::public."GlobalRole"))))) WITH CHECK ((EXISTS ( SELECT 1
+   FROM public.users u
+  WHERE ((u.id = public.current_user_id()) AND (u.global_role = 'PLATFORM_ADMIN'::public."GlobalRole")))));
+
+--
 -- Name: rate_limit_overrides Allow PLATFORM_ADMIN UPDATE on rate_limit_overrides; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -11059,6 +11123,18 @@ CREATE POLICY "Allow PLATFORM_ADMIN and FACULTY_ADMIN to UPDATE clubs" ON public
 CREATE POLICY "Allow PLATFORM_ADMIN to INSERT clubs" ON public.clubs FOR INSERT WITH CHECK ((EXISTS ( SELECT 1
    FROM public.users u
   WHERE ((u.id = public.current_user_id()) AND (u.global_role = 'PLATFORM_ADMIN'::public."GlobalRole")))));
+
+--
+-- Name: academic_batches Allow SELECT on academic_batches; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "Allow SELECT on academic_batches" ON public.academic_batches FOR SELECT USING (true);
+
+--
+-- Name: academic_programs Allow SELECT on academic_programs; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "Allow SELECT on academic_programs" ON public.academic_programs FOR SELECT USING (true);
 
 --
 -- Name: attendance_attempts Allow SELECT on attendance_attempts; Type: POLICY; Schema: public; Owner: -
@@ -11119,6 +11195,12 @@ CREATE POLICY "Allow SELECT on audit_logs" ON public.audit_logs FOR SELECT USING
 --
 
 CREATE POLICY "Allow SELECT on clubs" ON public.clubs FOR SELECT USING (true);
+
+--
+-- Name: event_audience_batches Allow SELECT on event_audience_batches; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY "Allow SELECT on event_audience_batches" ON public.event_audience_batches FOR SELECT USING (true);
 
 --
 -- Name: event_clubs Allow SELECT on event_clubs; Type: POLICY; Schema: public; Owner: -
@@ -12034,6 +12116,18 @@ CREATE POLICY "Worker system insert notifications" ON public.notifications FOR I
 CREATE POLICY "Worker system select notifications" ON public.notifications FOR SELECT TO nst_worker USING (true);
 
 --
+-- Name: academic_batches; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.academic_batches ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: academic_programs; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.academic_programs ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: announcements; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -12086,66 +12180,6 @@ ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
 --
 
 CREATE POLICY audit_logs_fest_staff_read ON public.audit_logs FOR SELECT USING (public.is_fest_staff_global_reader(NULL::uuid));
-
---
--- Name: academic_batches; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.academic_batches ENABLE ROW LEVEL SECURITY;
-
---
--- Name: academic_batches Allow PLATFORM_ADMIN INSERT on academic_batches; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY "Allow PLATFORM_ADMIN INSERT on academic_batches" ON public.academic_batches FOR INSERT WITH CHECK ((EXISTS ( SELECT 1
-   FROM public.users u
-  WHERE ((u.id = public.current_user_id()) AND (u.global_role = 'PLATFORM_ADMIN'::public."GlobalRole")))));
-
---
--- Name: academic_batches Allow PLATFORM_ADMIN UPDATE on academic_batches; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY "Allow PLATFORM_ADMIN UPDATE on academic_batches" ON public.academic_batches FOR UPDATE USING ((EXISTS ( SELECT 1
-   FROM public.users u
-  WHERE ((u.id = public.current_user_id()) AND (u.global_role = 'PLATFORM_ADMIN'::public."GlobalRole"))))) WITH CHECK ((EXISTS ( SELECT 1
-   FROM public.users u
-  WHERE ((u.id = public.current_user_id()) AND (u.global_role = 'PLATFORM_ADMIN'::public."GlobalRole")))));
-
---
--- Name: academic_batches Allow SELECT on academic_batches; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY "Allow SELECT on academic_batches" ON public.academic_batches FOR SELECT USING (true);
-
---
--- Name: academic_programs; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.academic_programs ENABLE ROW LEVEL SECURITY;
-
---
--- Name: academic_programs Allow PLATFORM_ADMIN INSERT on academic_programs; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY "Allow PLATFORM_ADMIN INSERT on academic_programs" ON public.academic_programs FOR INSERT WITH CHECK ((EXISTS ( SELECT 1
-   FROM public.users u
-  WHERE ((u.id = public.current_user_id()) AND (u.global_role = 'PLATFORM_ADMIN'::public."GlobalRole")))));
-
---
--- Name: academic_programs Allow PLATFORM_ADMIN UPDATE on academic_programs; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY "Allow PLATFORM_ADMIN UPDATE on academic_programs" ON public.academic_programs FOR UPDATE USING ((EXISTS ( SELECT 1
-   FROM public.users u
-  WHERE ((u.id = public.current_user_id()) AND (u.global_role = 'PLATFORM_ADMIN'::public."GlobalRole"))))) WITH CHECK ((EXISTS ( SELECT 1
-   FROM public.users u
-  WHERE ((u.id = public.current_user_id()) AND (u.global_role = 'PLATFORM_ADMIN'::public."GlobalRole")))));
-
---
--- Name: academic_programs Allow SELECT on academic_programs; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY "Allow SELECT on academic_programs" ON public.academic_programs FOR SELECT USING (true);
 
 --
 -- Name: auth_events; Type: ROW SECURITY; Schema: public; Owner: -
@@ -12400,6 +12434,12 @@ CREATE POLICY entry_lead_read ON public.fest_result_entries FOR SELECT TO nst_ap
   WHERE ((f.id = fest_result_entries.result_id) AND public.tekron_event_lead(f.event_id)))));
 
 --
+-- Name: event_audience_batches; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.event_audience_batches ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: event_awards; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -12424,46 +12464,6 @@ CREATE POLICY event_awards_select_policy ON public.event_awards FOR SELECT USING
    FROM (public.event_result_revisions err
      JOIN public.event_result_sets ers ON ((ers.id = err.result_set_id)))
   WHERE (err.id = event_awards.revision_id)))));
-
---
--- Name: event_audience_batches; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.event_audience_batches ENABLE ROW LEVEL SECURITY;
-
---
--- Name: event_audience_batches Allow DELETE on event_audience_batches; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY "Allow DELETE on event_audience_batches" ON public.event_audience_batches FOR DELETE USING ((EXISTS ( SELECT 1
-   FROM public.events e
-  WHERE ((e.id = event_audience_batches.event_id) AND (((e.state = 'DRAFT'::public."EventState") AND (EXISTS ( SELECT 1
-           FROM public.event_clubs ec
-          WHERE ((ec.event_id = e.id) AND (ec.is_primary = true) AND public.has_club_role(ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'CORE_MEMBER'::text]))))) OR (EXISTS ( SELECT 1
-           FROM public.event_clubs ec
-          WHERE ((ec.event_id = e.id) AND (ec.is_primary = true) AND public.has_club_role(ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'FACULTY_MENTOR'::text])))) OR (EXISTS ( SELECT 1
-           FROM public.users u
-          WHERE ((u.id = public.current_user_id()) AND (u.global_role = ANY (ARRAY['PLATFORM_ADMIN'::public."GlobalRole", 'FACULTY_ADMIN'::public."GlobalRole"]))))))))));
-
---
--- Name: event_audience_batches Allow INSERT on event_audience_batches; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY "Allow INSERT on event_audience_batches" ON public.event_audience_batches FOR INSERT WITH CHECK ((EXISTS ( SELECT 1
-   FROM public.events e
-  WHERE ((e.id = event_audience_batches.event_id) AND (((e.state = 'DRAFT'::public."EventState") AND (EXISTS ( SELECT 1
-           FROM public.event_clubs ec
-          WHERE ((ec.event_id = e.id) AND (ec.is_primary = true) AND public.has_club_role(ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'CORE_MEMBER'::text]))))) OR (EXISTS ( SELECT 1
-           FROM public.event_clubs ec
-          WHERE ((ec.event_id = e.id) AND (ec.is_primary = true) AND public.has_club_role(ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'FACULTY_MENTOR'::text])))) OR (EXISTS ( SELECT 1
-           FROM public.users u
-          WHERE ((u.id = public.current_user_id()) AND (u.global_role = ANY (ARRAY['PLATFORM_ADMIN'::public."GlobalRole", 'FACULTY_ADMIN'::public."GlobalRole"]))))))))));
-
---
--- Name: event_audience_batches Allow SELECT on event_audience_batches; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY "Allow SELECT on event_audience_batches" ON public.event_audience_batches FOR SELECT USING (true);
 
 --
 -- Name: event_clubs; Type: ROW SECURITY; Schema: public; Owner: -
