@@ -148,7 +148,9 @@ jobs:
     if: >-
       always() &&
       ((github.event_name == 'workflow_dispatch' && inputs.environment == 'production') ||
-       (github.event_name == 'workflow_run' && needs.build-images.result == 'success'))
+       (github.event_name == 'workflow_run' &&
+        needs.build-images.result == 'success' &&
+        vars.AUTO_DEPLOY_PRODUCTION == 'true'))
     runs-on: [self-hosted, linux, x64, n6]
     environment: production
     env:
@@ -203,7 +205,9 @@ jobs:
   update-mobile:
     name: Mobile Over-The-Air (OTA) Production Update
     needs: deploy-production
-    if: ${{ needs.deploy-production.result == 'success' }}
+    if: >-
+      needs.deploy-production.result == 'success' &&
+      (github.event_name == 'workflow_dispatch' || vars.AUTO_DEPLOY_PRODUCTION == 'true')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
