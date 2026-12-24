@@ -72,6 +72,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/mobile/nonce": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Issue a short-lived single-use OIDC nonce for mobile Google login */
+        post: operations["mobileIssueNonce"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/mobile/login-id-token": {
         parameters: {
             query?: never;
@@ -2908,6 +2925,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tekron/events/{id}/teams/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Look up an active Tekron team by join code */
+        get: operations["getV1TekronEventsByIdTeamsLookup"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tekron/events/{id}/teams/join-by-code": {
         parameters: {
             query?: never;
@@ -3245,6 +3279,23 @@ export interface paths {
         get: operations["getV1SupportTicketsByToken"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/support/tickets/{token}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a participant reply to a support ticket using its receipt token */
+        post: operations["postV1SupportTicketsByTokenMessages"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3716,6 +3767,24 @@ export interface paths {
         head?: never;
         /** Update support ticket status or assignee */
         patch: operations["patchV1StaffSupportTicketsById"];
+        trace?: never;
+    };
+    "/v1/staff/support/tickets/{id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List messages in a support ticket thread */
+        get: operations["getV1StaffSupportTicketsByIdMessages"];
+        put?: never;
+        /** Add a staff reply to a support ticket thread */
+        post: operations["postV1StaffSupportTicketsByIdMessages"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/registration-intents": {
@@ -4884,6 +4953,36 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    mobileIssueNonce: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Issued single-use mobile OIDC nonce */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        nonce: string;
+                        expires_in: number;
+                    };
+                };
+            };
+            /** @description Too many nonce requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     mobileLoginWithIDToken: {
@@ -9970,6 +10069,32 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    getV1TekronEventsByIdTeamsLookup: {
+        parameters: {
+            query: {
+                code: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Team lookup result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     postV1TekronEventsByIdTeamsJoinByCode: {
         parameters: {
             query?: never;
@@ -10488,6 +10613,35 @@ export interface operations {
                     "application/json": components["schemas"]["GenericObject"];
                 };
             };
+        };
+    };
+    postV1SupportTicketsByTokenMessages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    body: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            404: components["responses"]["NotFound"];
         };
     };
     getV1StaffMeRoles: {
@@ -11185,6 +11339,60 @@ export interface operations {
                     "application/json": components["schemas"]["GenericObject"];
                 };
             };
+        };
+    };
+    getV1StaffSupportTicketsByIdMessages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Messages */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    postV1StaffSupportTicketsByIdMessages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    body: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     postV1RegistrationIntents: {

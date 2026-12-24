@@ -71,8 +71,10 @@ describe('Phase 8 — iOS Parity & Regression Tests', () => {
   });
 
   // 1. iOS Google Sign-In Configuration Parity
-  it('1. Configures iOS Google Client ID and URL scheme in app.json and auth screen', () => {
-    expect(authIndexContent).toContain('iosClientId:');
+  it('1. Configures iOS OAuth deep-link scheme and PKCE + server-nonce flow', () => {
+    expect(authIndexContent).toContain('beginMobilePKCETransaction(API_BASE_URL)');
+    expect(authIndexContent).toContain("MOBILE_OAUTH_REDIRECT_URI = 'nstevents://(auth)/callback'");
+    expect(appJsonContent).toContain('"scheme": "nstevents"');
     expect(appJsonContent).toContain('iosUrlScheme');
     expect(appJsonContent).toContain('com.googleusercontent.apps.319324933029-85akm9aa4vt8vnscj69sdlt1lbv5rr0f');
   });

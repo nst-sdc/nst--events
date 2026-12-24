@@ -42,7 +42,7 @@ describe('Mobile OAuth PKCE (E2)', () => {
 
     const tokens = await exchangeMobilePKCECode(
       'https://api.nst-events.nstsdc.org',
-      'nst-events://(auth)/callback?code=single-use-code-123',
+      'nstevents://(auth)/callback?code=single-use-code-123',
       tx,
       mockFetch,
     );
@@ -52,7 +52,7 @@ describe('Mobile OAuth PKCE (E2)', () => {
     await expect(
       exchangeMobilePKCECode(
         'https://api.nst-events.nstsdc.org',
-        'nst-events://(auth)/callback?code=single-use-code-123',
+        'nstevents://(auth)/callback?code=single-use-code-123',
         tx,
         mockFetch,
       ),
@@ -64,7 +64,7 @@ describe('Mobile OAuth PKCE (E2)', () => {
     await expect(
       exchangeMobilePKCECode(
         'https://api.nst-events.nstsdc.org',
-        'nst-events://(auth)/callback?error=access_denied',
+        'nstevents://(auth)/callback?error=access_denied',
         tx1,
       ),
     ).rejects.toThrow(/access_denied/);
@@ -74,7 +74,7 @@ describe('Mobile OAuth PKCE (E2)', () => {
     await expect(
       exchangeMobilePKCECode(
         'https://api.nst-events.nstsdc.org',
-        'nst-events://(auth)/callback?code=expired-code',
+        'nstevents://(auth)/callback?code=expired-code',
         tx2,
         mock401,
       ),

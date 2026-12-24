@@ -77,6 +77,9 @@ describe('Tekron Results & Leaderboards UI', () => {
       expect(screen.getByText(/WINNER certificates issued/i)).toBeTruthy();
     });
 
+    fireEvent.change(await screen.findByLabelText('Handover note for Alice Winner'), {
+      target: { value: 'Handed over at main desk #101' },
+    });
     fireEvent.click(await screen.findByRole('button', { name: 'Mark Handed Over' }));
     await waitFor(() => {
       expect(screen.getByText(/Prize marked as handed over/i)).toBeTruthy();

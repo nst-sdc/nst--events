@@ -1,8 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TekronAuthButton } from '../../../../../components/tekron/TekronAuthButton';
+import { toISOOrNull, toLocalInput } from '../../../../../lib/tekron-time';
 import { tekronFetch } from '../../../../../lib/tekron-fetch';
 
 interface TaskOverview {
@@ -24,6 +25,7 @@ interface TaskRow {
   status: 'OPEN' | 'IN_PROGRESS' | 'BLOCKED' | 'COMPLETED' | 'CANCELLED';
   priority: 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT';
   creatorName: string;
+  assignedTo?: string;
   assigneeName: string;
   departmentName: string | null;
   eventTitle: string | null;
@@ -40,6 +42,68 @@ interface ActivityRow {
   action: string;
   note: string | null;
   createdAt: string;
+}
+
+interface StaffRosterMember {
+  id: string;
+  userId: string | null;
+  email: string;
+  fullName: string | null;
+  festRole: string;
+  departmentId: string | null;
+  departmentName: string | null;
+  active: boolean;
+}
+
+interface ActorRoleRow {
+  festId?: string;
+  fest_id?: string;
+  festRole?: string;
+  fest_role?: string;
+  role?: string;
+  departmentId?: string | null;
+  department_id?: string | null;
+}
+
+function canAssignTaskTarget(
+  actorRoles: ActorRoleRow[],
+  festId: string,
+  target: StaffRosterMember,
+  canManageVolunteers: boolean
+): boolean {
+  if (!target.active || !target.userId) return false;
+  const targetRole = target.festRole === 'SRC' ? 'SRC_1YR' : target.festRole;
+  const matching = actorRoles.filter((r) => {
+    const rFest = r.festId ?? r.fest_id;
+    return !rFest || !festId || rFest === festId;
+  });
+  for (const r of matching) {
+    const rawRole = (r.festRole || r.fest_role || r.role || '').toUpperCase();
+    const role = rawRole === 'SRC' ? 'SRC_1YR' : rawRole;
+    const actorDept = r.departmentId ?? r.department_id ?? null;
+    if (role === 'SRC_2YR' || role === 'SRC_1YR') {
+      if (['SRC_1YR', 'HEAD', 'SUBHEAD', 'VOLUNTEER'].includes(targetRole)) return true;
+      continue;
+    }
+    if (role === 'HEAD') {
+      if (actorDept && target.departmentId && actorDept === target.departmentId) {
+        if (targetRole === 'SUBHEAD' || targetRole === 'VOLUNTEER') return true;
+      }
+      continue;
+    }
+    if (role === 'SUBHEAD') {
+      if (canManageVolunteers && actorDept && target.departmentId && actorDept === target.departmentId) {
+        if (targetRole === 'VOLUNTEER') return true;
+      }
+    }
+  }
+  return false;
+}
+
+function formatStaffLabel(m: StaffRosterMember): string {
+  const name = m.fullName?.trim() || m.email;
+  const role = m.festRole.replace('_', ' ');
+  return m.departmentName ? `${name} (${role} · ${m.departmentName})` : `${name} (${role})`;
 }
 
 function fmtDT(iso: string | null): string {
@@ -59,7 +123,34 @@ export default function StaffTasksPage() {
   const [selectedTask, setSelectedTask] = useState<TaskRow | null>(null);
   const [activity, setActivity] = useState<ActivityRow[]>([]);
   const [statusNote, setStatusNote] = useState('');
+  const [taskBusy, setTaskBusy] = useState(false);
+  const [editMode, setEditMode] = useState(false);
+  const [editForm, setEditForm] = useState({
+    title: '',
+    description: '',
+    priority: 'NORMAL' as 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT',
+    dueAt: '',
+  });
+  const [reassignTo, setReassignTo] = useState('');
+  const [confirmCancelTask, setConfirmCancelTask] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [showCreate, setShowCreate] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const creatingRef = useRef(false);
+  const [form, setForm] = useState({
+    title: '',
+    description: '',
+    priority: 'NORMAL' as 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT',
+    dueAt: '',
+    assignedTo: '',
+  });
+  const [festId, setFestId] = useState('');
+  const [actorRoles, setActorRoles] = useState<ActorRoleRow[]>([]);
+  const [canManageVolunteers, setCanManageVolunteers] = useState(false);
+  const [roster, setRoster] = useState<StaffRosterMember[]>([]);
+  const [rosterState, setRosterState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [rosterError, setRosterError] = useState<string | null>(null);
 
   const loadTasks = useCallback(async () => {
     setError(null);
@@ -90,6 +181,58 @@ export default function StaffTasksPage() {
       if (listRes.ok) {
         setTasks((await listRes.json()).tasks || []);
       }
+
+      if (ov.canCreate) {
+        setRosterState('loading');
+        setRosterError(null);
+        try {
+          const [festRes, rolesRes] = await Promise.all([
+            tekronFetch('/v1/fests/tekron'),
+            tekronFetch('/v1/staff/me/roles'),
+          ]);
+          if (!festRes.ok || !rolesRes.ok) {
+            setRoster([]);
+            setRosterState('error');
+            setRosterError('Unable to load eligible staff members.');
+          } else {
+            const festJson = await festRes.json();
+            const rolesJson = await rolesRes.json();
+            const resolvedFestId: string = festJson?.fest?.id || '';
+            setFestId(resolvedFestId);
+            setActorRoles(Array.isArray(rolesJson?.roles) ? rolesJson.roles : []);
+            setCanManageVolunteers(Boolean(rolesJson?.capabilities?.['staff.appoint_volunteer']));
+            if (!resolvedFestId) {
+              setRoster([]);
+              setRosterState('error');
+              setRosterError('Unable to determine fest ID for staff roster.');
+            } else {
+              const rosRes = await tekronFetch(`/v1/staff/roster?festId=${encodeURIComponent(resolvedFestId)}`);
+              if (!rosRes.ok) {
+                setRoster([]);
+                setRosterState('error');
+                setRosterError(
+                  rosRes.status === 403
+                    ? 'You are not authorized to load the staff roster.'
+                    : 'Unable to load eligible staff members.'
+                );
+              } else {
+                const rosJson = await rosRes.json();
+                setRoster(Array.isArray(rosJson?.members) ? rosJson.members : []);
+                setRosterState('ready');
+              }
+            }
+          }
+        } catch {
+          setRoster([]);
+          setRosterState('error');
+          setRosterError('Network error while loading eligible staff members.');
+        }
+      } else {
+        setRoster([]);
+        setRosterState('idle');
+        setRosterError(null);
+      }
+
       setState('ready');
     } catch {
       setState('error');
@@ -104,9 +247,81 @@ export default function StaffTasksPage() {
     return () => window.clearTimeout(id);
   }, [loadTasks]);
 
+  const eligibleMembers = useMemo(
+    () => roster.filter((m) => canAssignTaskTarget(actorRoles, festId, m, canManageVolunteers)),
+    [roster, actorRoles, festId, canManageVolunteers]
+  );
+
+  const handleCreateTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (creatingRef.current) return;
+    setError(null);
+    setNotice(null);
+
+    const title = form.title.trim();
+    if (title.length < 3 || title.length > 160) {
+      setError('Task title must be between 3 and 160 characters.');
+      return;
+    }
+    if (!form.assignedTo) {
+      setError('Please select an eligible staff member to assign this task.');
+      return;
+    }
+    if (!eligibleMembers.some((m) => m.userId === form.assignedTo)) {
+      setError('Selected staff member is not authorized for task assignment.');
+      return;
+    }
+
+    const dueAtIso = form.dueAt ? toISOOrNull(form.dueAt) : null;
+    if (form.dueAt && !dueAtIso) {
+      setError('Please enter a valid due date and time.');
+      return;
+    }
+
+    creatingRef.current = true;
+    setCreating(true);
+    try {
+      const res = await tekronFetch('/v1/staff/tasks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          festSlug: 'tekron',
+          title,
+          description: form.description.trim(),
+          priority: form.priority,
+          assignedTo: form.assignedTo,
+          dueAt: dueAtIso,
+        }),
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        setError(errBody?.detail || 'Failed to create task.');
+        return;
+      }
+      setNotice('Task created and assigned.');
+      setShowCreate(false);
+      setForm({ title: '', description: '', priority: 'NORMAL', dueAt: '', assignedTo: '' });
+      await loadTasks();
+    } catch {
+      setError('Network error while creating task.');
+    } finally {
+      creatingRef.current = false;
+      setCreating(false);
+    }
+  };
+
   const openTask = async (t: TaskRow) => {
     setSelectedTask(t);
     setStatusNote('');
+    setEditMode(false);
+    setConfirmCancelTask(false);
+    setReassignTo(t.assignedTo || '');
+    setEditForm({
+      title: t.title,
+      description: t.description || '',
+      priority: t.priority,
+      dueAt: t.dueAt ? toLocalInput(t.dueAt) : '',
+    });
     setActivity([]);
     const res = await tekronFetch(`/v1/staff/tasks/${t.id}/activity`);
     if (res.ok) {
@@ -114,28 +329,132 @@ export default function StaffTasksPage() {
     }
   };
 
-  const handleStatusChange = async (taskId: string, newStatus: string) => {
+  const handleEditTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTask || taskBusy) return;
     setError(null);
-    const res = await tekronFetch(`/v1/staff/tasks/${taskId}/status`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: newStatus, version: selectedTask?.version, note: statusNote.trim() || null }),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      if (res.status === 409) {
-        setSelectedTask(null);
-        await loadTasks();
-      }
-      setError(err.detail || 'Failed to update task status.');
+    setNotice(null);
+    const title = editForm.title.trim();
+    if (title.length < 3 || title.length > 160) {
+      setError('Task title must be between 3 and 160 characters.');
       return;
     }
-    const updated: TaskRow = await res.json();
-    setSelectedTask(updated);
-    setStatusNote('');
-    await loadTasks();
-    const actRes = await tekronFetch(`/v1/staff/tasks/${taskId}/activity`);
-    if (actRes.ok) setActivity((await actRes.json()).activity || []);
+    const dueAtIso = editForm.dueAt ? toISOOrNull(editForm.dueAt) : null;
+    if (editForm.dueAt && !dueAtIso) {
+      setError('Please enter a valid due date and time.');
+      return;
+    }
+    setTaskBusy(true);
+    try {
+      const res = await tekronFetch(`/v1/staff/tasks/${selectedTask.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title,
+          description: editForm.description.trim(),
+          priority: editForm.priority,
+          dueAt: dueAtIso,
+          version: selectedTask.version,
+        }),
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        if (res.status === 409) {
+          setSelectedTask(null);
+          await loadTasks();
+        }
+        setError(errBody?.detail || 'Failed to update task.');
+        return;
+      }
+      const updated: TaskRow = await res.json();
+      setSelectedTask(updated);
+      setEditMode(false);
+      setNotice('Task updated.');
+      await loadTasks();
+      const actRes = await tekronFetch(`/v1/staff/tasks/${selectedTask.id}/activity`);
+      if (actRes.ok) setActivity((await actRes.json()).activity || []);
+    } catch {
+      setError('Network error while updating task.');
+    } finally {
+      setTaskBusy(false);
+    }
+  };
+
+  const handleReassignTask = async () => {
+    if (!selectedTask || taskBusy) return;
+    setError(null);
+    setNotice(null);
+    if (!reassignTo || !eligibleMembers.some((m) => m.userId === reassignTo)) {
+      setError('Please select an eligible staff member to reassign this task.');
+      return;
+    }
+    setTaskBusy(true);
+    try {
+      const res = await tekronFetch(`/v1/staff/tasks/${selectedTask.id}/assign`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          assignedTo: reassignTo,
+          version: selectedTask.version,
+          note: statusNote.trim() || null,
+        }),
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        if (res.status === 409) {
+          setSelectedTask(null);
+          await loadTasks();
+        }
+        setError(errBody?.detail || 'Failed to reassign task.');
+        return;
+      }
+      const updated: TaskRow = await res.json();
+      setSelectedTask(updated);
+      setStatusNote('');
+      setNotice('Task reassigned.');
+      await loadTasks();
+      const actRes = await tekronFetch(`/v1/staff/tasks/${selectedTask.id}/activity`);
+      if (actRes.ok) setActivity((await actRes.json()).activity || []);
+    } catch {
+      setError('Network error while reassigning task.');
+    } finally {
+      setTaskBusy(false);
+    }
+  };
+
+  const handleStatusChange = async (taskId: string, newStatus: string) => {
+    if (taskBusy) return;
+    setError(null);
+    setNotice(null);
+    setTaskBusy(true);
+    try {
+      const res = await tekronFetch(`/v1/staff/tasks/${taskId}/status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: newStatus, version: selectedTask?.version, note: statusNote.trim() || null }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        if (res.status === 409) {
+          setSelectedTask(null);
+          await loadTasks();
+        }
+        setError(err.detail || 'Failed to update task status.');
+        return;
+      }
+      const updated: TaskRow = await res.json();
+      setSelectedTask(updated);
+      setStatusNote('');
+      setConfirmCancelTask(false);
+      setNotice(`Task marked ${newStatus}.`);
+      await loadTasks();
+      const actRes = await tekronFetch(`/v1/staff/tasks/${taskId}/activity`);
+      if (actRes.ok) setActivity((await actRes.json()).activity || []);
+    } catch {
+      setError('Network error while updating task status.');
+    } finally {
+      setTaskBusy(false);
+    }
   };
 
   if (state === 'loading') {
@@ -199,11 +518,135 @@ export default function StaffTasksPage() {
             </Link>
             <h1 className="mt-1 text-3xl font-extrabold text-white">Shared Staff Tasks</h1>
           </div>
-          <TekronAuthButton />
+          <div className="flex items-center gap-3">
+            {overview.canCreate && (
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setNotice(null);
+                  setShowCreate((v) => !v);
+                }}
+                className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-500"
+              >
+                {showCreate ? 'Close Form' : '+ Create Task'}
+              </button>
+            )}
+            <TekronAuthButton />
+          </div>
         </header>
 
         {error && (
-          <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-sm text-red-200">{error}</div>
+          <div role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-sm text-red-200">{error}</div>
+        )}
+        {notice && (
+          <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-200">{notice}</div>
+        )}
+
+        {showCreate && overview.canCreate && (
+          <form onSubmit={handleCreateTask} className="grid gap-3 rounded-2xl border border-slate-700 bg-slate-900/90 p-5 sm:grid-cols-2">
+            <h2 className="sm:col-span-2 text-base font-bold text-white">Create &amp; Assign Staff Task</h2>
+            <label className="sm:col-span-2 text-xs text-slate-400">
+              Title
+              <input
+                type="text"
+                required
+                minLength={3}
+                maxLength={160}
+                placeholder="Task title (3–160 chars)"
+                value={form.title}
+                onChange={(e) => setForm({ ...form, title: e.target.value })}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              />
+            </label>
+            <label className="sm:col-span-2 text-xs text-slate-400">
+              Description
+              <textarea
+                rows={3}
+                placeholder="Clear action items and context"
+                value={form.description}
+                onChange={(e) => setForm({ ...form, description: e.target.value })}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              />
+            </label>
+            <label className="text-xs text-slate-400">
+              Priority
+              <select
+                aria-label="Priority"
+                value={form.priority}
+                onChange={(e) => setForm({ ...form, priority: e.target.value as 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT' })}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              >
+                <option value="LOW">LOW</option>
+                <option value="NORMAL">NORMAL</option>
+                <option value="HIGH">HIGH</option>
+                <option value="URGENT">URGENT</option>
+              </select>
+            </label>
+            <label className="text-xs text-slate-400">
+              Due date (IST, optional)
+              <input
+                type="datetime-local"
+                aria-label="Due date"
+                value={form.dueAt}
+                onChange={(e) => setForm({ ...form, dueAt: e.target.value })}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              />
+            </label>
+            <label className="sm:col-span-2 text-xs text-slate-400">
+              Assign staff member
+              <select
+                required
+                aria-label="Assign staff member"
+                value={form.assignedTo}
+                disabled={rosterState === 'loading' || rosterState === 'error' || eligibleMembers.length === 0}
+                onChange={(e) => setForm({ ...form, assignedTo: e.target.value })}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white disabled:opacity-60"
+              >
+                <option value="">
+                  {rosterState === 'loading'
+                    ? 'Loading staff members…'
+                    : rosterState === 'error'
+                      ? 'Unable to load staff members'
+                      : eligibleMembers.length === 0
+                        ? 'No eligible staff members'
+                        : 'Select staff member…'}
+                </option>
+                {eligibleMembers.map((m) => (
+                  <option key={m.userId!} value={m.userId!}>
+                    {formatStaffLabel(m)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {rosterError && (
+              <div className="sm:col-span-2 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+                {rosterError}
+              </div>
+            )}
+            {rosterState === 'ready' && eligibleMembers.length === 0 && (
+              <div className="sm:col-span-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                No eligible active staff members are available for you to assign tasks to.
+              </div>
+            )}
+            <div className="sm:col-span-2 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={creating}
+                onClick={() => setShowCreate(false)}
+                className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={creating || rosterState !== 'ready' || eligibleMembers.length === 0}
+                className="rounded-lg bg-blue-600 px-5 py-2 text-xs font-bold text-white hover:bg-blue-500 disabled:opacity-50"
+              >
+                {creating ? 'Creating…' : 'Create Task'}
+              </button>
+            </div>
+          </form>
         )}
 
         {/* Metrics */}
@@ -329,16 +772,120 @@ export default function StaffTasksPage() {
               className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
             />
             <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={() => void handleStatusChange(selectedTask.id, 'IN_PROGRESS')} className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white">
+              <button disabled={taskBusy} type="button" onClick={() => void handleStatusChange(selectedTask.id, 'IN_PROGRESS')} className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
                 Mark In Progress
               </button>
-              <button type="button" onClick={() => void handleStatusChange(selectedTask.id, 'BLOCKED')} className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white">
+              <button disabled={taskBusy} type="button" onClick={() => void handleStatusChange(selectedTask.id, 'BLOCKED')} className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
                 Mark Blocked
               </button>
-              <button type="button" onClick={() => void handleStatusChange(selectedTask.id, 'COMPLETED')} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white">
+              <button disabled={taskBusy} type="button" onClick={() => void handleStatusChange(selectedTask.id, 'COMPLETED')} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
                 Mark Completed
               </button>
+              {overview.canCreate && selectedTask.status !== 'CANCELLED' && selectedTask.status !== 'COMPLETED' && (
+                <>
+                  <button
+                    disabled={taskBusy}
+                    type="button"
+                    onClick={() => setEditMode((v) => !v)}
+                    className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    {editMode ? 'Cancel Edit' : 'Edit Task'}
+                  </button>
+                  {confirmCancelTask ? (
+                    <button
+                      disabled={taskBusy}
+                      type="button"
+                      onClick={() => void handleStatusChange(selectedTask.id, 'CANCELLED')}
+                      className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+                    >
+                      Confirm Cancel
+                    </button>
+                  ) : (
+                    <button
+                      disabled={taskBusy}
+                      type="button"
+                      onClick={() => setConfirmCancelTask(true)}
+                      className="rounded-lg border border-red-500/40 px-3 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-950/60 disabled:opacity-50"
+                    >
+                      Cancel Task
+                    </button>
+                  )}
+                </>
+              )}
             </div>
+            {overview.canCreate && editMode && (
+              <form onSubmit={handleEditTask} className="space-y-2.5 rounded-xl border border-slate-700 bg-slate-950/70 p-3">
+                <input
+                  type="text"
+                  required
+                  minLength={3}
+                  maxLength={160}
+                  aria-label="Edit task title"
+                  value={editForm.title}
+                  onChange={(e) => setEditForm({ ...editForm, title: e.target.value })}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                />
+                <textarea
+                  rows={2}
+                  aria-label="Edit task description"
+                  value={editForm.description}
+                  onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    aria-label="Edit task priority"
+                    value={editForm.priority}
+                    onChange={(e) => setEditForm({ ...editForm, priority: e.target.value as 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT' })}
+                    className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                  >
+                    <option value="LOW">LOW</option>
+                    <option value="NORMAL">NORMAL</option>
+                    <option value="HIGH">HIGH</option>
+                    <option value="URGENT">URGENT</option>
+                  </select>
+                  <input
+                    type="datetime-local"
+                    aria-label="Edit task due date"
+                    value={editForm.dueAt}
+                    onChange={(e) => setEditForm({ ...editForm, dueAt: e.target.value })}
+                    className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={taskBusy}
+                  className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                >
+                  Save Changes
+                </button>
+              </form>
+            )}
+            {overview.canCreate && selectedTask.status !== 'CANCELLED' && selectedTask.status !== 'COMPLETED' && eligibleMembers.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                <select
+                  aria-label="Reassign task to"
+                  value={reassignTo}
+                  onChange={(e) => setReassignTo(e.target.value)}
+                  className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                >
+                  <option value="">Select new assignee…</option>
+                  {eligibleMembers.map((m) => (
+                    <option key={m.userId!} value={m.userId!}>
+                      {formatStaffLabel(m)}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={taskBusy || !reassignTo}
+                  onClick={() => void handleReassignTask()}
+                  className="rounded-lg border border-violet-500/40 bg-violet-500/15 px-3 py-1.5 text-xs font-semibold text-violet-200 disabled:opacity-50"
+                >
+                  Reassign
+                </button>
+              </div>
+            )}
             <div className="border-t border-slate-800 pt-3">
               <h3 className="text-xs font-bold uppercase text-slate-400">Activity History</h3>
               <ul className="mt-2 space-y-1.5 text-xs text-slate-300">

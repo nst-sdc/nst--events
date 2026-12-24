@@ -54,6 +54,7 @@ func (h *Handler) MountRoutes(r chi.Router, authn, optAuthn func(http.Handler) h
 		tr.Use(authn)
 		tr.Post("/events/{id}/register", h.registerSolo)
 		tr.Post("/events/{id}/teams", h.createTeamAndRegister)
+		tr.Get("/events/{id}/teams/lookup", h.lookupTeamByCode)
 		tr.Post("/events/{id}/teams/join-by-code", h.joinTeamByCode)
 		tr.Delete("/registrations/{id}", h.cancelRegistration)
 		tr.Get("/me/registrations", h.listMyRegistrations)
@@ -90,14 +91,15 @@ type clashInfo struct {
 
 func (h *Handler) requireProfileAndTerms(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
 	var termsVer int
-	err := tx.QueryRow(ctx, `SELECT terms_version FROM participant_profiles WHERE user_id = $1`, userID).Scan(&termsVer)
+	var termsAcceptedAt pgtype.Timestamptz
+	err := tx.QueryRow(ctx, `SELECT terms_version, terms_accepted_at FROM participant_profiles WHERE user_id = $1`, userID).Scan(&termsVer, &termsAcceptedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return httputil.Conflict("PROFILE_INCOMPLETE", "Complete your participant profile before registering")
 	}
 	if err != nil {
 		return err
 	}
-	if termsVer < profile.CurrentTermsVersion {
+	if !termsAcceptedAt.Valid || termsVer < profile.CurrentTermsVersion {
 		return httputil.Conflict("TERMS_OUTDATED", "Please accept the latest terms before registering")
 	}
 	return nil
@@ -135,6 +137,34 @@ func normalizeRegistrationType(raw string) sqlc.RegistrationType {
 		return sqlc.RegistrationTypeINDIVIDUAL
 	}
 	return sqlc.RegistrationType(upper)
+}
+
+func validateTeamBounds(teamMin, teamMax pgtype.Int4) error {
+	if teamMin.Valid && teamMin.Int32 < 1 {
+		return httputil.Conflict("INVALID_TEAM_CONFIG", "Event minimum team size configuration is invalid")
+	}
+	if teamMax.Valid && teamMax.Int32 < 1 {
+		return httputil.Conflict("INVALID_TEAM_CONFIG", "Event maximum team size configuration is invalid")
+	}
+	if teamMin.Valid && teamMax.Valid && teamMin.Int32 > teamMax.Int32 {
+		return httputil.Conflict("INVALID_TEAM_CONFIG", "Event team size configuration is invalid")
+	}
+	return nil
+}
+
+func isActiveTeamStatus(status string) bool {
+	return status == "FORMING" || status == "REGISTERED"
+}
+
+func isUniqueViolation(err error, constraintSubstr string) bool {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+		return false
+	}
+	if constraintSubstr == "" {
+		return true
+	}
+	return strings.Contains(strings.ToLower(pgErr.ConstraintName), strings.ToLower(constraintSubstr))
 }
 
 func (h *Handler) registerSolo(w http.ResponseWriter, r *http.Request) {
@@ -307,17 +337,20 @@ func (h *Handler) createTeamAndRegister(w http.ResponseWriter, r *http.Request) 
 		var vis, regState, regType string
 		var isPaid bool
 		var pricePaise int64
-		var maxCap, maxPart pgtype.Int4
+		var maxCap, maxPart, teamMin, teamMax pgtype.Int4
 		var startTime, endTime time.Time
 		if _, lErr := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, eventID); lErr != nil {
 			return lErr
 		}
 		if qErr := tx.QueryRow(ctx, `
 			SELECT COALESCE(fest_visibility::text, 'HIDDEN'), public.tekron_effective_state(registration_state,fest_visibility,registration_start_time,registration_end_time,end_time)::text, registration_type::text,
-			       is_paid, price_paise, max_capacity, max_participants, start_time, end_time
+			       is_paid, price_paise, max_capacity, max_participants, team_min, team_max, start_time, end_time
 			FROM events WHERE id = $1 AND deleted_at IS NULL
-		`, eventID).Scan(&vis, &regState, &regType, &isPaid, &pricePaise, &maxCap, &maxPart, &startTime, &endTime); qErr != nil {
-			return qErr
+		`, eventID).Scan(&vis, &regState, &regType, &isPaid, &pricePaise, &maxCap, &maxPart, &teamMin, &teamMax, &startTime, &endTime); qErr != nil {
+			if errors.Is(qErr, pgx.ErrNoRows) {
+				return httputil.NotFound("Event not found")
+			}
+			return fmt.Errorf("load event for team creation: %w", qErr)
 		}
 		if vis != "PUBLISHED" || regState != "OPEN" || time.Now().After(endTime) {
 			return httputil.Conflict("EVENT_CLOSED", "Registration is closed for this event")
@@ -325,35 +358,66 @@ func (h *Handler) createTeamAndRegister(w http.ResponseWriter, r *http.Request) 
 		if normalizeRegistrationType(regType) != sqlc.RegistrationTypeTEAM {
 			return httputil.Conflict("INDIVIDUAL_EVENT_ONLY", "This event does not use teams")
 		}
+		if bErr := validateTeamBounds(teamMin, teamMax); bErr != nil {
+			return bErr
+		}
 		if isPaid && h.cfg.PaymentsMode == "off" {
 			return httputil.Conflict("PAYMENTS_DISABLED", "Payments opening soon")
 		}
 
-		var alreadyReg bool
-		if qErr := tx.QueryRow(ctx, `
-			SELECT EXISTS (
-				SELECT 1 FROM event_registrations
-				WHERE event_id = $1 AND user_id = $2
-				  AND registration_status IN ('REGISTERED', 'PENDING_PAYMENT', 'WAITLISTED')
-				  AND deleted_at IS NULL
-			)
-		`, eventID, uid).Scan(&alreadyReg); qErr != nil {
-			return qErr
-		}
-		if alreadyReg {
+		normName := strings.ToLower(teamName)
+		var existingRegID uuid.UUID
+		var existingTeamID, existingLeaderID pgtype.UUID
+		var existingRegStatus, existingTeamName, existingNormName, existingJoinCode, existingTeamStatus, existingTicketCode pgtype.Text
+		var existingHoldExp, existingTeamDeletedAt pgtype.Timestamptz
+		qErr := tx.QueryRow(ctx, `
+			SELECT r.id, r.team_id, r.registration_status::text, r.ticket_code, r.hold_expires_at,
+			       t.name, t.normalized_name, t.join_code, t.leader_id, t.status::text, t.deleted_at
+			FROM event_registrations r
+			LEFT JOIN teams t ON t.id = r.team_id
+			WHERE r.event_id = $1 AND r.user_id = $2
+			  AND r.registration_status IN ('REGISTERED', 'PENDING_PAYMENT', 'WAITLISTED')
+			  AND r.deleted_at IS NULL
+			LIMIT 1
+		`, eventID, uid).Scan(
+			&existingRegID, &existingTeamID, &existingRegStatus, &existingTicketCode, &existingHoldExp,
+			&existingTeamName, &existingNormName, &existingJoinCode, &existingLeaderID, &existingTeamStatus, &existingTeamDeletedAt,
+		)
+		if qErr == nil {
+			if existingTeamID.Valid &&
+				existingLeaderID.Valid &&
+				uuid.UUID(existingLeaderID.Bytes) == uid &&
+				existingNormName.Valid &&
+				existingNormName.String == normName &&
+				!existingTeamDeletedAt.Valid &&
+				existingTeamStatus.Valid &&
+				isActiveTeamStatus(existingTeamStatus.String) {
+				resp = map[string]any{
+					"teamId":         uuid.UUID(existingTeamID.Bytes),
+					"teamName":       existingTeamName.String,
+					"joinCode":       existingJoinCode.String,
+					"registrationId": existingRegID,
+					"status":         existingRegStatus.String,
+					"ticketCode":     existingTicketCode.String,
+					"holdExpiresAt":  existingHoldExp,
+					"duplicate":      true,
+				}
+				return nil
+			}
 			return httputil.Conflict("ALREADY_REGISTERED", "You are already registered for this event")
+		} else if !errors.Is(qErr, pgx.ErrNoRows) {
+			return fmt.Errorf("check existing registration: %w", qErr)
 		}
 
 		var activeTeams, activeMembers int32
 		if qErr := tx.QueryRow(ctx, `SELECT public.tekron_event_active_team_count($1), public.tekron_event_active_seat_count($1)`, eventID).Scan(&activeTeams, &activeMembers); qErr != nil {
-			return qErr
+			return fmt.Errorf("count active seats: %w", qErr)
 		}
 		if (maxCap.Valid && activeTeams >= maxCap.Int32) || (maxPart.Valid && activeMembers >= maxPart.Int32) {
 			return httputil.Conflict("CAPACITY_FULL", "Event team/participant capacity is full")
 		}
 
 		teamID := uuid.New()
-		normName := strings.ToLower(teamName)
 		var joinCode string
 		var insertErr error
 		for attempt := 0; attempt < 5; attempt++ {
@@ -369,14 +433,16 @@ func (h *Handler) createTeamAndRegister(w http.ResponseWriter, r *http.Request) 
 			if insertErr == nil {
 				break
 			}
-			var pgErr *pgconn.PgError
-			if errors.As(insertErr, &pgErr) && pgErr.Code == "23505" && strings.Contains(strings.ToLower(pgErr.ConstraintName), "join_code") {
+			if isUniqueViolation(insertErr, "join_code") {
 				continue
 			}
-			return httputil.Conflict("TEAM_NAME_TAKEN", "Team name already exists for this event")
+			if isUniqueViolation(insertErr, "normalized_name") {
+				return httputil.Conflict("TEAM_NAME_TAKEN", "Team name already exists for this event")
+			}
+			return fmt.Errorf("insert team: %w", insertErr)
 		}
 		if insertErr != nil {
-			return insertErr
+			return fmt.Errorf("generate unique join code: %w", insertErr)
 		}
 
 		status := "REGISTERED"
@@ -399,9 +465,16 @@ func (h *Handler) createTeamAndRegister(w http.ResponseWriter, r *http.Request) 
 				id, event_id, user_id, team_id, registration_status, participation_role, price_quoted_paise, hold_expires_at, ticket_code, ticket_secret
 			) VALUES ($1, $2, $3, $4, $5::"RegistrationStatus", 'ATTENDEE', $6, $7, $8, $9)
 		`, regID, eventID, uid, teamID, status, pricePaise, holdExp, ticketCode, ticketSecret); iErr != nil {
-			return iErr
+			if isUniqueViolation(iErr, "") {
+				return httputil.Conflict("ALREADY_REGISTERED", "You are already registered for this event")
+			}
+			return fmt.Errorf("insert team leader registration: %w", iErr)
 		}
+		var teamStatus = "FORMING"
 		if status == "REGISTERED" {
+			if sErr := tx.QueryRow(ctx, `SELECT public.tekron_sync_team_status($1)`, teamID).Scan(&teamStatus); sErr != nil {
+				return fmt.Errorf("sync team status: %w", sErr)
+			}
 			if _, uErr := tx.Exec(ctx, `SELECT public.tekron_sync_registration_count($1)`, regID); uErr != nil {
 				return uErr
 			}
@@ -422,6 +495,7 @@ func (h *Handler) createTeamAndRegister(w http.ResponseWriter, r *http.Request) 
 		resp = map[string]any{
 			"teamId":         teamID,
 			"teamName":       teamName,
+			"teamStatus":     teamStatus,
 			"joinCode":       joinCode,
 			"registrationId": regID,
 			"status":         status,
@@ -436,6 +510,60 @@ func (h *Handler) createTeamAndRegister(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	httputil.WriteJSON(w, http.StatusCreated, resp)
+}
+
+func (h *Handler) lookupTeamByCode(w http.ResponseWriter, r *http.Request) {
+	uid, err := httputil.RequireUserID(r)
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	eventID, err := httputil.ParseUUIDParam(r, "id")
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	code := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("code")))
+	if code == "" {
+		httputil.HandleError(w, httputil.BadRequest("code is required"))
+		return
+	}
+	ctx := r.Context()
+	var resp struct {
+		TeamID          uuid.UUID `json:"teamId"`
+		TeamName        string    `json:"teamName"`
+		LeaderName      string    `json:"leaderName"`
+		MemberCount     int32     `json:"memberCount"`
+		TeamMax         *int32    `json:"teamMax"`
+		LeaderConfirmed bool      `json:"leaderConfirmed"`
+	}
+	var inactive bool
+	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
+		qErr := tx.QueryRow(ctx, `
+			SELECT team_id, team_name, leader_name, member_count, team_max, leader_confirmed
+			FROM public.tekron_lookup_team_by_code($1, $2)
+		`, eventID, code).Scan(&resp.TeamID, &resp.TeamName, &resp.LeaderName, &resp.MemberCount, &resp.TeamMax, &resp.LeaderConfirmed)
+		if errors.Is(qErr, pgx.ErrNoRows) {
+			if iErr := tx.QueryRow(ctx, `SELECT public.tekron_team_code_is_inactive($1, $2)`, eventID, code).Scan(&inactive); iErr != nil {
+				return fmt.Errorf("check inactive team code: %w", iErr)
+			}
+			return qErr
+		}
+		return qErr
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			if inactive {
+				httputil.HandleError(w, httputil.Conflict("TEAM_INACTIVE", "This team is no longer active"))
+				return
+			}
+			httputil.HandleError(w, httputil.NotFound("Invalid team code"))
+			return
+		}
+		httputil.HandleError(w, err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, resp)
 }
 
 func (h *Handler) joinTeamByCode(w http.ResponseWriter, r *http.Request) {
@@ -469,17 +597,20 @@ func (h *Handler) joinTeamByCode(w http.ResponseWriter, r *http.Request) {
 			return pErr
 		}
 		var vis, regState, regType string
-		var maxPart, teamMax pgtype.Int4
+		var maxPart, teamMin, teamMax pgtype.Int4
 		var startTime, endTime time.Time
 		if _, lErr := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, eventID); lErr != nil {
 			return lErr
 		}
 		if qErr := tx.QueryRow(ctx, `
 			SELECT COALESCE(fest_visibility::text, 'HIDDEN'), public.tekron_effective_state(registration_state,fest_visibility,registration_start_time,registration_end_time,end_time)::text, registration_type::text,
-			       max_participants, team_max, start_time, end_time
+			       max_participants, team_min, team_max, start_time, end_time
 			FROM events WHERE id = $1 AND deleted_at IS NULL
-		`, eventID).Scan(&vis, &regState, &regType, &maxPart, &teamMax, &startTime, &endTime); qErr != nil {
-			return qErr
+		`, eventID).Scan(&vis, &regState, &regType, &maxPart, &teamMin, &teamMax, &startTime, &endTime); qErr != nil {
+			if errors.Is(qErr, pgx.ErrNoRows) {
+				return httputil.NotFound("Event not found")
+			}
+			return fmt.Errorf("load event for team join: %w", qErr)
 		}
 		if vis != "PUBLISHED" || regState != "OPEN" || time.Now().After(endTime) {
 			return httputil.Conflict("EVENT_CLOSED", "Registration is closed for this event")
@@ -487,22 +618,70 @@ func (h *Handler) joinTeamByCode(w http.ResponseWriter, r *http.Request) {
 		if normalizeRegistrationType(regType) != sqlc.RegistrationTypeTEAM {
 			return httputil.Conflict("INDIVIDUAL_EVENT_ONLY", "This event does not use teams")
 		}
+		if bErr := validateTeamBounds(teamMin, teamMax); bErr != nil {
+			return bErr
+		}
 
 		var teamID uuid.UUID
-		var teamName string
+		var teamName, teamStatus string
+		var teamDeletedAt pgtype.Timestamptz
 		if qErr := tx.QueryRow(ctx, `
-			SELECT id, name FROM teams WHERE event_id = $1 AND join_code = $2 AND deleted_at IS NULL
-		`, eventID, code).Scan(&teamID, &teamName); qErr != nil {
+			SELECT id, name, status::text, deleted_at FROM teams WHERE event_id = $1 AND join_code = $2
+		`, eventID, code).Scan(&teamID, &teamName, &teamStatus, &teamDeletedAt); qErr != nil {
 			if errors.Is(qErr, pgx.ErrNoRows) {
+				var inactive bool
+				if iErr := tx.QueryRow(ctx, `SELECT public.tekron_team_code_is_inactive($1, $2)`, eventID, code).Scan(&inactive); iErr != nil {
+					return fmt.Errorf("check inactive team code: %w", iErr)
+				}
+				if inactive {
+					return httputil.Conflict("TEAM_INACTIVE", "This team is no longer active")
+				}
 				return httputil.NotFound("Invalid team code")
 			}
-			return qErr
+			return fmt.Errorf("lookup team by code: %w", qErr)
+		}
+		if teamDeletedAt.Valid || !isActiveTeamStatus(teamStatus) {
+			return httputil.Conflict("TEAM_INACTIVE", "This team is no longer active")
+		}
+
+		// Idempotent retry check before capacity checks so retrying after joining succeeds even if the team is now full.
+		var existingRegID uuid.UUID
+		var existingTeamID pgtype.UUID
+		var existingRegStatus, existingTicketCode pgtype.Text
+		qErr := tx.QueryRow(ctx, `
+			SELECT id, team_id, registration_status::text, ticket_code
+			FROM event_registrations
+			WHERE event_id = $1 AND user_id = $2
+			  AND registration_status IN ('REGISTERED', 'PENDING_PAYMENT', 'WAITLISTED')
+			  AND deleted_at IS NULL
+			LIMIT 1
+		`, eventID, uid).Scan(&existingRegID, &existingTeamID, &existingRegStatus, &existingTicketCode)
+		if qErr == nil {
+			if existingTeamID.Valid && uuid.UUID(existingTeamID.Bytes) == teamID {
+				members, mErr := loadMyTeamMembers(ctx, tx, teamID)
+				if mErr != nil {
+					return fmt.Errorf("load team members for retry: %w", mErr)
+				}
+				resp = map[string]any{
+					"registrationId": existingRegID,
+					"teamId":         teamID,
+					"teamName":       teamName,
+					"status":         existingRegStatus.String,
+					"ticketCode":     existingTicketCode.String,
+					"teamMembers":    members,
+					"duplicate":      true,
+				}
+				return nil
+			}
+			return httputil.Conflict("ALREADY_REGISTERED", "You are already registered for this event")
+		} else if !errors.Is(qErr, pgx.ErrNoRows) {
+			return fmt.Errorf("check existing registration: %w", qErr)
 		}
 
 		// Ensure leader's team registration is CONFIRMED (RLS-safe boolean helper, zero PII).
 		var leaderConfirmed bool
 		if qErr := tx.QueryRow(ctx, `SELECT public.tekron_team_has_confirmed_reg($1)`, teamID).Scan(&leaderConfirmed); qErr != nil {
-			return qErr
+			return fmt.Errorf("check leader confirmation: %w", qErr)
 		}
 		if !leaderConfirmed {
 			return httputil.Conflict("TEAM_PAYMENT_PENDING", "Team leader must complete payment before teammates can join")
@@ -510,13 +689,13 @@ func (h *Handler) joinTeamByCode(w http.ResponseWriter, r *http.Request) {
 
 		var teamMemberCount, totalEventMembers int32
 		if qErr := tx.QueryRow(ctx, `SELECT public.tekron_team_active_member_count($1)`, teamID).Scan(&teamMemberCount); qErr != nil {
-			return qErr
+			return fmt.Errorf("count team members: %w", qErr)
 		}
 		if teamMax.Valid && teamMemberCount >= teamMax.Int32 {
 			return httputil.Conflict("TEAM_FULL", "Team has reached maximum size")
 		}
 		if qErr := tx.QueryRow(ctx, `SELECT public.tekron_event_active_seat_count($1)`, eventID).Scan(&totalEventMembers); qErr != nil {
-			return qErr
+			return fmt.Errorf("count event seats: %w", qErr)
 		}
 		if maxPart.Valid && totalEventMembers >= maxPart.Int32 {
 			return httputil.Conflict("CAPACITY_FULL", "Event participant limit reached")
@@ -536,7 +715,14 @@ func (h *Handler) joinTeamByCode(w http.ResponseWriter, r *http.Request) {
 				id, event_id, user_id, team_id, registration_status, participation_role, ticket_code, ticket_secret
 			) VALUES ($1, $2, $3, $4, 'REGISTERED', 'ATTENDEE', $5, $6)
 		`, regID, eventID, uid, teamID, ticketCode, ticketSecret); iErr != nil {
-			return httputil.Conflict("ALREADY_REGISTERED", "You are already registered for this event")
+			if isUniqueViolation(iErr, "") {
+				return httputil.Conflict("ALREADY_REGISTERED", "You are already registered for this event")
+			}
+			return fmt.Errorf("insert team member registration: %w", iErr)
+		}
+		var nextTeamStatus string
+		if sErr := tx.QueryRow(ctx, `SELECT public.tekron_sync_team_status($1)`, teamID).Scan(&nextTeamStatus); sErr != nil {
+			return fmt.Errorf("sync team status: %w", sErr)
 		}
 		if _, uErr := tx.Exec(ctx, `SELECT public.tekron_sync_registration_count($1)`, regID); uErr != nil {
 			return uErr
@@ -554,12 +740,18 @@ func (h *Handler) joinTeamByCode(w http.ResponseWriter, r *http.Request) {
 		if cErr != nil {
 			return cErr
 		}
+		members, mErr := loadMyTeamMembers(ctx, tx, teamID)
+		if mErr != nil {
+			return mErr
+		}
 		resp = map[string]any{
 			"registrationId": regID,
 			"teamId":         teamID,
 			"teamName":       teamName,
+			"teamStatus":     nextTeamStatus,
 			"status":         "REGISTERED",
 			"ticketCode":     ticketCode,
+			"teamMembers":    members,
 			"clashes":        clashes,
 		}
 		return nil
@@ -590,15 +782,16 @@ func (h *Handler) cancelRegistration(w http.ResponseWriter, r *http.Request) {
 			return lErr
 		}
 		var ownerID, eventID uuid.UUID
+		var teamID pgtype.UUID
 		var regStatus string
 		var checkedInAt, refundCutoff pgtype.Timestamptz
 		var startTime time.Time
 		if qErr := tx.QueryRow(ctx, `
-			SELECT r.user_id, r.event_id, r.registration_status::text, r.checked_in_at, e.refund_cutoff_at, e.start_time
+			SELECT r.user_id, r.event_id, r.team_id, r.registration_status::text, r.checked_in_at, e.refund_cutoff_at, e.start_time
 			FROM event_registrations r
 			JOIN events e ON e.id = r.event_id
 			WHERE r.id = $1 AND r.deleted_at IS NULL FOR UPDATE OF r
-		`, regID).Scan(&ownerID, &eventID, &regStatus, &checkedInAt, &refundCutoff, &startTime); qErr != nil {
+		`, regID).Scan(&ownerID, &eventID, &teamID, &regStatus, &checkedInAt, &refundCutoff, &startTime); qErr != nil {
 			return qErr
 		}
 		if ownerID != uid {
@@ -612,6 +805,16 @@ func (h *Handler) cancelRegistration(w http.ResponseWriter, r *http.Request) {
 		}
 		if _, uErr := tx.Exec(ctx, `UPDATE event_registrations SET registration_status = 'CANCELLED', deleted_at = NOW() WHERE id = $1`, regID); uErr != nil {
 			return uErr
+		}
+		if teamID.Valid {
+			var teamOutcome string
+			if tErr := tx.QueryRow(ctx, `SELECT public.tekron_handle_leader_cancel($1, $2)`, uuid.UUID(teamID.Bytes), uid).Scan(&teamOutcome); tErr != nil {
+				return fmt.Errorf("handle leader cancel: %w", tErr)
+			}
+			var syncedStatus string
+			if sErr := tx.QueryRow(ctx, `SELECT public.tekron_sync_team_status($1)`, uuid.UUID(teamID.Bytes)).Scan(&syncedStatus); sErr != nil {
+				return fmt.Errorf("sync team status after cancel: %w", sErr)
+			}
 		}
 		if regStatus == "REGISTERED" {
 			if _, uErr := tx.Exec(ctx, `SELECT public.tekron_sync_registration_count($1)`, regID); uErr != nil {
@@ -662,6 +865,30 @@ func (h *Handler) cancelRegistration(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"cancelled": true, "refundQueued": refundQueued})
 }
 
+type teamMemberItem struct {
+	FullName string    `json:"fullName"`
+	IsLeader bool      `json:"isLeader"`
+	Status   string    `json:"status"`
+	JoinedAt time.Time `json:"joinedAt"`
+}
+
+func loadMyTeamMembers(ctx context.Context, tx pgx.Tx, teamID uuid.UUID) ([]teamMemberItem, error) {
+	rows, err := tx.Query(ctx, `SELECT full_name, is_leader, status, joined_at FROM public.tekron_my_team_members($1)`, teamID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	members := make([]teamMemberItem, 0, 4)
+	for rows.Next() {
+		var m teamMemberItem
+		if sErr := rows.Scan(&m.FullName, &m.IsLeader, &m.Status, &m.JoinedAt); sErr != nil {
+			return nil, sErr
+		}
+		members = append(members, m)
+	}
+	return members, rows.Err()
+}
+
 func (h *Handler) listMyRegistrations(w http.ResponseWriter, r *http.Request) {
 	uid, err := httputil.RequireUserID(r)
 	if err != nil {
@@ -670,25 +897,31 @@ func (h *Handler) listMyRegistrations(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	type regItem struct {
-		ID               uuid.UUID  `json:"id"`
-		EventID          uuid.UUID  `json:"eventId"`
-		EventTitle       string     `json:"eventTitle"`
-		EventSlug        string     `json:"eventSlug"`
-		RegistrationType string     `json:"registrationType"`
-		StartTime        time.Time  `json:"startTime"`
-		LocationName     *string    `json:"locationName"`
-		Status           string     `json:"status"`
-		TeamID           *uuid.UUID `json:"teamId"`
-		TeamName         *string    `json:"teamName"`
-		JoinCode         *string    `json:"joinCode"`
-		TicketCode       *string    `json:"ticketCode"`
-		CheckedInAt      *time.Time `json:"checkedInAt"`
+		ID               uuid.UUID        `json:"id"`
+		EventID          uuid.UUID        `json:"eventId"`
+		EventTitle       string           `json:"eventTitle"`
+		EventSlug        string           `json:"eventSlug"`
+		RegistrationType string           `json:"registrationType"`
+		StartTime        time.Time        `json:"startTime"`
+		EndTime          time.Time        `json:"endTime"`
+		LocationName     *string          `json:"locationName"`
+		Status           string           `json:"status"`
+		TeamID           *uuid.UUID       `json:"teamId"`
+		TeamName         *string          `json:"teamName"`
+		JoinCode         *string          `json:"joinCode"`
+		IsLeader         bool             `json:"isLeader"`
+		TeamMin          *int32           `json:"teamMin"`
+		TeamMax          *int32           `json:"teamMax"`
+		TeamMembers      []teamMemberItem `json:"teamMembers"`
+		TicketCode       *string          `json:"ticketCode"`
+		CheckedInAt      *time.Time       `json:"checkedInAt"`
 	}
 	out := make([]regItem, 0, 16)
 	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
 		rows, qErr := tx.Query(ctx, `
-			SELECT r.id, r.event_id, e.title, COALESCE(e.slug, ''), e.registration_type::text, e.start_time, e.location_name,
-			       r.registration_status::text, r.team_id, t.name, t.join_code, r.ticket_code, r.checked_in_at
+			SELECT r.id, r.event_id, e.title, COALESCE(e.slug, ''), e.registration_type::text, e.start_time, e.end_time, e.location_name,
+			       r.registration_status::text, r.team_id, t.name, t.join_code, COALESCE(t.leader_id = $1, false),
+			       e.team_min, e.team_max, r.ticket_code, r.checked_in_at
 			FROM event_registrations r
 			JOIN events e ON e.id = r.event_id
 			LEFT JOIN teams t ON t.id = r.team_id
@@ -701,12 +934,26 @@ func (h *Handler) listMyRegistrations(w http.ResponseWriter, r *http.Request) {
 		defer rows.Close()
 		for rows.Next() {
 			var item regItem
-			if sErr := rows.Scan(&item.ID, &item.EventID, &item.EventTitle, &item.EventSlug, &item.RegistrationType, &item.StartTime, &item.LocationName, &item.Status, &item.TeamID, &item.TeamName, &item.JoinCode, &item.TicketCode, &item.CheckedInAt); sErr != nil {
+			if sErr := rows.Scan(&item.ID, &item.EventID, &item.EventTitle, &item.EventSlug, &item.RegistrationType, &item.StartTime, &item.EndTime, &item.LocationName, &item.Status, &item.TeamID, &item.TeamName, &item.JoinCode, &item.IsLeader, &item.TeamMin, &item.TeamMax, &item.TicketCode, &item.CheckedInAt); sErr != nil {
 				return sErr
 			}
+			item.TeamMembers = []teamMemberItem{}
 			out = append(out, item)
 		}
-		return rows.Err()
+		if rErr := rows.Err(); rErr != nil {
+			return rErr
+		}
+		for i := range out {
+			if out[i].TeamID == nil {
+				continue
+			}
+			members, mErr := loadMyTeamMembers(ctx, tx, *out[i].TeamID)
+			if mErr != nil {
+				return mErr
+			}
+			out[i].TeamMembers = members
+		}
+		return nil
 	})
 	if err != nil {
 		httputil.HandleError(w, err)

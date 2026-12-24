@@ -75,6 +75,7 @@ export default function TekronStaffResultsPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
   const [withdrawReason, setWithdrawReason] = useState('');
+  const [handoverNotes, setHandoverNotes] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let active = true;
@@ -295,6 +296,11 @@ export default function TekronStaffResultsPage() {
 
   const toggleHandover = async (entryId: string, nextValue: boolean) => {
     if (!selectedEventId || busy) return;
+    const note = (handoverNotes[entryId] || '').trim();
+    if (nextValue && !note) {
+      setError('Please enter a handover note (e.g. receipt number or desk verifier) before marking handed over.');
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -305,7 +311,7 @@ export default function TekronStaffResultsPage() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             prizeHandedOver: nextValue,
-            note: nextValue ? 'Handed over at event desk' : 'Marked pending',
+            note: note || 'Marked pending',
           }),
         }
       );
@@ -314,6 +320,7 @@ export default function TekronStaffResultsPage() {
         setError(data?.detail || data?.title || 'Failed to update prize handover.');
         return;
       }
+      setHandoverNotes((prev) => ({ ...prev, [entryId]: '' }));
       setNotice(nextValue ? 'Prize marked as handed over.' : 'Prize reset to pending.');
       await fetchEventResults();
     } catch {
@@ -551,18 +558,30 @@ export default function TekronStaffResultsPage() {
                           {e.handoverNote ? ` • ${e.handoverNote}` : ''}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void toggleHandover(e.id, !e.prizeHandedOver)}
-                        className={`rounded-md px-3 py-1.5 font-semibold ${
-                          e.prizeHandedOver
-                            ? 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
-                            : 'border border-zinc-700 text-zinc-200 hover:bg-zinc-800'
-                        }`}
-                      >
-                        {e.prizeHandedOver ? 'Handed Over ✓' : 'Mark Handed Over'}
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!e.prizeHandedOver && (
+                          <input
+                            type="text"
+                            aria-label={`Handover note for ${e.userName || e.teamName || 'Entry'}`}
+                            placeholder="Handover note / receipt ref"
+                            value={handoverNotes[e.id] || ''}
+                            onChange={(ev) => setHandoverNotes((prev) => ({ ...prev, [e.id]: ev.target.value }))}
+                            className="w-48 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-white"
+                          />
+                        )}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void toggleHandover(e.id, !e.prizeHandedOver)}
+                          className={`rounded-md px-3 py-1.5 font-semibold disabled:opacity-50 ${
+                            e.prizeHandedOver
+                              ? 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
+                              : 'border border-zinc-700 text-zinc-200 hover:bg-zinc-800'
+                          }`}
+                        >
+                          {e.prizeHandedOver ? 'Handed Over ✓' : 'Mark Handed Over'}
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>

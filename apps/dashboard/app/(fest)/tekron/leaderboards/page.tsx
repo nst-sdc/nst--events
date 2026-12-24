@@ -35,13 +35,21 @@ export default function TekronLeaderboardsPage() {
     ])
       .then(async ([pRes, cRes]) => {
         if (!active) return;
+        let failed = false;
         if (pRes.ok) {
           const pj = await pRes.json();
           setPeople(Array.isArray(pj?.people) ? pj.people : []);
+        } else {
+          failed = true;
         }
         if (cRes.ok) {
           const cj = await cRes.json();
           setColleges(Array.isArray(cj?.colleges) ? cj.colleges : []);
+        } else {
+          failed = true;
+        }
+        if (failed) {
+          setError('Unable to load leaderboards right now.');
         }
       })
       .catch(() => {

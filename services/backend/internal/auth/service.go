@@ -24,7 +24,12 @@ import (
 	"github.com/nst-sdc/nst--events/services/backend/internal/database/sqlc"
 )
 
-const mobileAuthCodeTTL = 60 * time.Second
+const (
+	mobileAuthCodeTTL    = 60 * time.Second
+	mobileNonceTTL       = 5 * time.Minute
+	mobileNonceKeyPrefix = "oidc_nonce:"
+	mobileNonceKind      = "oidc_nonce"
+)
 
 // ReviewerWhitelistEmails lists store-review exception emails matching @nst/shared.
 var ReviewerWhitelistEmails = []string{
@@ -201,6 +206,52 @@ func (s *Service) LoginWithIDToken(
 		}
 		return TokenResponse{}, unauthorizedErr(err.Error())
 	}
+	return s.completeGoogleLogin(ctx, gUser, ipAddress, userAgent)
+}
+
+// LoginWithMobileIDToken validates a Google ID token for native mobile login and enforces
+// single-use server-issued OIDC nonce verification after signature/issuer/audience/expiry checks.
+func (s *Service) LoginWithMobileIDToken(
+	ctx context.Context,
+	rawIDToken string,
+	ipAddress string,
+	userAgent string,
+) (TokenResponse, error) {
+	if s.google == nil || s.pool == nil {
+		return TokenResponse{}, errors.New("auth: service dependencies not initialized")
+	}
+
+	// Verify signature, issuer, audience, expiry, email_verified, iat, and hd BEFORE consuming any nonce
+	// so forged/invalid tokens cannot burn a legitimate server-issued nonce.
+	gUser, err := s.google.VerifyIDToken(ctx, rawIDToken, "")
+	if err != nil {
+		if errors.Is(err, ErrEmailNotVerified) {
+			return TokenResponse{}, forbiddenErr(ErrEmailNotVerified.Error())
+		}
+		return TokenResponse{}, unauthorizedErr(err.Error())
+	}
+
+	nonce := strings.TrimSpace(gUser.Nonce)
+	if nonce == "" {
+		return TokenResponse{}, unauthorizedErr("Missing OAuth nonce")
+	}
+	consumed, err := s.ConsumeMobileNonce(ctx, nonce)
+	if err != nil {
+		return TokenResponse{}, err
+	}
+	if !consumed {
+		return TokenResponse{}, unauthorizedErr("Invalid, expired, or already-used OAuth nonce")
+	}
+
+	return s.completeGoogleLogin(ctx, gUser, ipAddress, userAgent)
+}
+
+func (s *Service) completeGoogleLogin(
+	ctx context.Context,
+	gUser VerifiedGoogleUser,
+	ipAddress string,
+	userAgent string,
+) (TokenResponse, error) {
 	if !gUser.EmailVerified {
 		return TokenResponse{}, forbiddenErr(ErrEmailNotVerified.Error())
 	}
@@ -549,9 +600,75 @@ func (s *Service) RedeemMobileAuthCode(ctx context.Context, code string) (*Token
 	return s.RedeemMobileAuthCodeWithPKCE(ctx, code, "")
 }
 
+// MobileNonceStorageKey returns the bounded (54-char) SHA-256 storage key for a raw mobile OIDC nonce.
+// Fits in mobile_auth_codes.code VARCHAR(64) while preserving the full 256-bit digest and namespace prefix.
+func MobileNonceStorageKey(rawNonce string) string {
+	sum := sha256.Sum256([]byte(rawNonce))
+	return mobileNonceKeyPrefix + base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+// CreateMobileNonce issues a cryptographically random, short-lived OIDC nonce stored as a
+// SHA-256 hashed single-use entry in the existing mobile_auth_codes table.
+func (s *Service) CreateMobileNonce(ctx context.Context) (string, int, error) {
+	if s.pool == nil {
+		return "", 0, errors.New("auth: pool not initialized")
+	}
+	rawNonce, err := GenerateRandomHex(32)
+	if err != nil {
+		return "", 0, fmt.Errorf("auth: generate mobile nonce: %w", err)
+	}
+	payload, err := json.Marshal(map[string]string{"kind": mobileNonceKind})
+	if err != nil {
+		return "", 0, fmt.Errorf("auth: marshal mobile nonce payload: %w", err)
+	}
+	key := MobileNonceStorageKey(rawNonce)
+	expiresAt := s.now().UTC().Add(mobileNonceTTL)
+	err = database.WithSystemTx(ctx, s.pool, func(_ pgx.Tx, q *sqlc.Queries) error {
+		return q.CreateMobileAuthCode(ctx, sqlc.CreateMobileAuthCodeParams{
+			Code:      key,
+			Column2:   string(payload),
+			ExpiresAt: expiresAt,
+		})
+	})
+	if err != nil {
+		return "", 0, fmt.Errorf("auth: store mobile nonce: %w", err)
+	}
+	return rawNonce, int(mobileNonceTTL.Seconds()), nil
+}
+
+// ConsumeMobileNonce atomically deletes and verifies a single-use server-issued mobile OIDC nonce.
+// Returns (false, nil) for missing, unknown, expired, or already-consumed nonces.
+func (s *Service) ConsumeMobileNonce(ctx context.Context, rawNonce string) (bool, error) {
+	trimmed := strings.TrimSpace(rawNonce)
+	if trimmed == "" || s.pool == nil {
+		return false, nil
+	}
+	key := MobileNonceStorageKey(trimmed)
+	var consumed bool
+	err := database.WithSystemTx(ctx, s.pool, func(tx pgx.Tx, _ *sqlc.Queries) error {
+		var matched string
+		qErr := tx.QueryRow(ctx, `
+			DELETE FROM mobile_auth_codes
+			WHERE code = $1
+			  AND payload->>'kind' = $2
+			  AND expires_at > now()
+			RETURNING code
+		`, key, mobileNonceKind).Scan(&matched)
+		if errors.Is(qErr, pgx.ErrNoRows) {
+			return nil
+		}
+		if qErr != nil {
+			return fmt.Errorf("auth: consume mobile nonce: %w", qErr)
+		}
+		consumed = matched != ""
+		return nil
+	})
+	return consumed, err
+}
+
 // RedeemMobileAuthCodeWithPKCE atomically redeems a single-use mobile auth code and verifies the PKCE S256 verifier.
 func (s *Service) RedeemMobileAuthCodeWithPKCE(ctx context.Context, code, codeVerifier string) (*TokenResponse, error) {
-	if strings.TrimSpace(code) == "" || s.pool == nil {
+	if strings.TrimSpace(code) == "" || strings.HasPrefix(strings.TrimSpace(code), mobileNonceKeyPrefix) || s.pool == nil {
 		return nil, nil
 	}
 	var payloadJSON string
@@ -568,6 +685,12 @@ func (s *Service) RedeemMobileAuthCodeWithPKCE(ctx context.Context, code, codeVe
 			return nil, nil
 		}
 		return nil, err
+	}
+	var kindCheck struct {
+		Kind string `json:"kind"`
+	}
+	if err := json.Unmarshal([]byte(payloadJSON), &kindCheck); err == nil && kindCheck.Kind == mobileNonceKind {
+		return nil, nil
 	}
 	var wrapped mobileAuthCodePayload
 	if err := json.Unmarshal([]byte(payloadJSON), &wrapped); err != nil {

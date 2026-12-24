@@ -2,8 +2,30 @@
 
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import React, { Suspense } from 'react';
+import React, { Suspense, useState } from 'react';
 import { API_BASE_URL } from '../../../../lib/api';
+
+const GENERIC_AUTH_ERROR = 'Sign-in could not be completed. Please try again.';
+
+const AUTH_ERROR_MESSAGES: Record<string, string> = {
+  authentication_failed: 'Google sign-in failed. Please try again.',
+  access_denied: 'Google sign-in was cancelled. Click Continue with Google whenever you are ready.',
+  INSTITUTIONAL_DOMAIN_NOT_ALLOWED:
+    'This Google account is not permitted to sign in right now. Please try another account.',
+  STUDENT_ACCESS_NOT_AUTHORIZED:
+    'Your account is not authorized to access this portal.',
+  'Account deactivated':
+    'This account has been deactivated. Contact the Tekron organisers if you believe this is a mistake.',
+};
+
+export function getAuthErrorMessage(raw: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  return Object.prototype.hasOwnProperty.call(AUTH_ERROR_MESSAGES, trimmed)
+    ? AUTH_ERROR_MESSAGES[trimmed]
+    : GENERIC_AUTH_ERROR;
+}
 
 function safeReturnTo(raw: string | null): string {
   if (!raw) return '/tekron/me';
@@ -20,10 +42,27 @@ function safeReturnTo(raw: string | null): string {
   return trimmed;
 }
 
+function clearErrorQueryParam() {
+  if (typeof window === 'undefined') return;
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has('error')) return;
+  url.searchParams.delete('error');
+  window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+}
+
 function SignInCard() {
   const params = useSearchParams();
   const returnTo = safeReturnTo(params?.get('returnTo') ?? null);
+  const rawError = params?.get('error') ?? null;
+  const [dismissedError, setDismissedError] = useState<string | null>(null);
+  const errorMessage =
+    rawError && dismissedError !== rawError ? getAuthErrorMessage(rawError) : null;
   const googleHref = `${API_BASE_URL}/auth/google?returnTo=${encodeURIComponent(returnTo)}`;
+
+  const handleDismiss = () => {
+    setDismissedError(rawError);
+    clearErrorQueryParam();
+  };
 
   return (
     <main className="mx-auto flex min-h-[70vh] max-w-md flex-col justify-center px-6 py-16">
@@ -39,8 +78,26 @@ function SignInCard() {
           Google to register, join teams, access your QR pass, and download certificates.
         </p>
 
+        {errorMessage && (
+          <div
+            role="alert"
+            className="mt-5 flex items-start justify-between gap-3 rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-red-200"
+          >
+            <span>{errorMessage}</span>
+            <button
+              type="button"
+              onClick={handleDismiss}
+              aria-label="Dismiss error"
+              className="shrink-0 font-semibold text-red-300 hover:text-white"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         <a
           href={googleHref}
+          onClick={handleDismiss}
           className="mt-7 flex w-full items-center justify-center rounded-lg bg-blue-600 px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
         >
           Continue with Google

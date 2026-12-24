@@ -626,7 +626,7 @@ export function EventEditor({
             )}
           </div>
           <p className="text-xs text-zinc-400">
-            Current payment gateway mode: <span className="font-semibold text-zinc-200">{stats?.paymentsMode || 'off'}</span> (live checkout gateway is configured in Milestone 4).
+            Current payment gateway mode: <span className="font-semibold text-zinc-200">{stats?.paymentsMode || 'off'}</span>.
           </p>
         </div>
       )}

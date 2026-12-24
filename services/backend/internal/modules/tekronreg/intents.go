@@ -36,8 +36,20 @@ func computeIntentCapacity(regType string, maxCap, maxParticipants *int, activeT
 		}
 		return seatsLeft, participantsLeft
 	}
+	hasCap := false
+	rem := 0
 	if maxCap != nil {
-		rem := *maxCap - activeParticipants
+		rem = *maxCap - activeParticipants
+		hasCap = true
+	}
+	if maxParticipants != nil {
+		pRem := *maxParticipants - activeParticipants
+		if !hasCap || pRem < rem {
+			rem = pRem
+			hasCap = true
+		}
+	}
+	if hasCap {
 		if rem < 0 {
 			rem = 0
 		}

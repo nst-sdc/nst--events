@@ -229,6 +229,34 @@ func TestAuthOAuthSkipSuccessfulRequestsAndAuthTokenSHA256(t *testing.T) {
 	if recTok2.Code != http.StatusTooManyRequests {
 		t.Fatalf("expected 429 on second hit for same refresh token, got %d", recTok2.Code)
 	}
+
+	// 3. POST /auth/mobile/nonce consumes quota even on 200 OK (unlike skipSuccessfulRequests OAuth routes)
+	nonceRL := NewMemoryRateLimiter(
+		"production",
+		time.Minute,
+		NewRateLimitSettingsCache(nil, RateLimitDefaults{Replicas: 1, UnauthMax: 2, AuthOAuthFailed: 100}, nil),
+		nil,
+		nil,
+	)
+	nonceHandler := nonceRL.Middleware("auth")(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	for i := range 2 {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/auth/mobile/nonce", nil)
+		req.RemoteAddr = "198.51.100.77:1000"
+		rec := httptest.NewRecorder()
+		nonceHandler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("nonce request %d expected 200, got %d", i+1, rec.Code)
+		}
+	}
+	reqNonceBlocked := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/auth/mobile/nonce", nil)
+	reqNonceBlocked.RemoteAddr = "198.51.100.77:1000"
+	recNonceBlocked := httptest.NewRecorder()
+	nonceHandler.ServeHTTP(recNonceBlocked, reqNonceBlocked)
+	if recNonceBlocked.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 on 3rd mobile nonce request, got %d", recNonceBlocked.Code)
+	}
 }
 
 func TestOverridePrecedenceExpiryWithoutNotifyAndOutageRetention(t *testing.T) {

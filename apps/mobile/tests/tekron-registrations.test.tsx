@@ -159,7 +159,7 @@ it('saves minimal onboarding with prefilled Google name, optional fields empty, 
       acceptTerms: true,
     }),
   });
-  expect(apiClient).toHaveBeenCalledTimes(7);
+  expect(apiClient).toHaveBeenCalledTimes(8);
   vi.mocked(apiClient)
     .mockResolvedValueOnce({ status: 'WAITLISTED' })
     .mockResolvedValueOnce({ registrations: [{ ...registered, status: 'WAITLISTED' }] });

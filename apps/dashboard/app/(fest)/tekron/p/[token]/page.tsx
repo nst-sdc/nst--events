@@ -2,6 +2,8 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import React from 'react';
 import { ProfileAvatar } from '../../../../../components/tekron/ProfileAvatar';
+import { getServerApiBase } from '../../../../../lib/api';
+import { safeExternalUrl } from '../../../../../lib/utils';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,7 +15,6 @@ export const metadata: Metadata = {
   },
 };
 
-const API_INTERNAL = process.env.API_INTERNAL_URL || 'http://localhost:3001';
 const TOKEN_PATTERN = /^[a-z0-9_-]{22,64}$/;
 
 interface PublicProfile {
@@ -32,23 +33,6 @@ interface PublicProfile {
   portfolioUrl?: string | null;
 }
 
-function safeExternalUrl(raw?: string | null, httpsOnly = true, allowedHosts?: string[]): string | null {
-  if (!raw) return null;
-  try {
-    const parsed = new URL(raw);
-    if (parsed.username || parsed.password) return null;
-    if (httpsOnly && parsed.protocol !== 'https:') return null;
-    if (!httpsOnly && parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
-    if (allowedHosts && allowedHosts.length > 0) {
-      const host = parsed.hostname.toLowerCase();
-      if (!allowedHosts.includes(host)) return null;
-    }
-    return parsed.toString();
-  } catch {
-    return null;
-  }
-}
-
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return 'T';
@@ -60,7 +44,7 @@ async function loadPublicProfile(token: string): Promise<PublicProfile | null> {
   if (!TOKEN_PATTERN.test(token)) return null;
   try {
     const res = await fetch(
-      `${API_INTERNAL}/v1/profiles/public/${encodeURIComponent(token)}`,
+      `${getServerApiBase()}/v1/profiles/public/${encodeURIComponent(token)}`,
       {
         cache: 'no-store',
         headers: {

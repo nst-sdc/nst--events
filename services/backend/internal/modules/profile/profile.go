@@ -626,24 +626,69 @@ func (h *Handler) deleteAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	var alreadyDeleted bool
 	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
-		// Block deletion if a payment is actively in CREATED state.
-		var activePayments int64
+		if _, lErr := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('acct-del:' || $1::text, 0))`, uid); lErr != nil {
+			return lErr
+		}
+
+		// Idempotent repeat deletion: do not re-mutate an already anonymized account.
+		var deletedAt *time.Time
+		if qErr := tx.QueryRow(ctx, `SELECT deleted_at FROM users WHERE id = $1 FOR UPDATE`, uid).Scan(&deletedAt); qErr != nil {
+			if errors.Is(qErr, pgx.ErrNoRows) {
+				return httputil.NotFound("Account not found")
+			}
+			return qErr
+		}
+		if deletedAt != nil {
+			alreadyDeleted = true
+			return nil
+		}
+
+		// Block deletion if any payment is actively in CREATED state.
+		var createdPayments int64
 		if qErr := tx.QueryRow(ctx, `
 			SELECT COUNT(*) FROM payments p
 			JOIN event_registrations r ON r.id = p.registration_id
 			WHERE r.user_id = $1 AND p.status = 'CREATED'
-		`, uid).Scan(&activePayments); qErr != nil {
+		`, uid).Scan(&createdPayments); qErr != nil {
 			return qErr
 		}
-		if activePayments > 0 {
+		if createdPayments > 0 {
 			return httputil.Conflict("PAYMENT_IN_PROGRESS", "Account deletion is blocked until pending payments settle")
 		}
 
-		// Cancel pending registrations, delete push tokens, clear profile PII, anonymize user.
+		// Block deletion if any refund is still pending settlement.
+		var pendingRefunds int64
+		if qErr := tx.QueryRow(ctx, `
+			SELECT COUNT(*) FROM payments p
+			JOIN event_registrations r ON r.id = p.registration_id
+			WHERE r.user_id = $1 AND p.status = 'REFUND_PENDING'
+		`, uid).Scan(&pendingRefunds); qErr != nil {
+			return qErr
+		}
+		if pendingRefunds > 0 {
+			return httputil.Conflict("REFUND_PENDING", "Account deletion is blocked until pending refunds complete")
+		}
+
+		// Block deletion while active REGISTERED event registrations remain.
+		var activeRegs int64
+		if qErr := tx.QueryRow(ctx, `
+			SELECT COUNT(*) FROM event_registrations
+			WHERE user_id = $1
+			  AND deleted_at IS NULL
+			  AND registration_status = 'REGISTERED'
+		`, uid).Scan(&activeRegs); qErr != nil {
+			return qErr
+		}
+		if activeRegs > 0 {
+			return httputil.Conflict("ACTIVE_REGISTRATIONS", "Account deletion is blocked while you have active event registrations. Cancel them first before deleting your account.")
+		}
+
+		// Cancel pending/waitlisted registrations, delete push tokens, clear profile PII, anonymize user.
 		if _, execErr := tx.Exec(ctx, `
 			UPDATE event_registrations SET registration_status = 'CANCELLED', deleted_at = NOW()
-			WHERE user_id = $1 AND registration_status IN ('PENDING_PAYMENT', 'WAITLISTED')
+			WHERE user_id = $1 AND deleted_at IS NULL AND registration_status IN ('PENDING_PAYMENT', 'WAITLISTED')
 		`, uid); execErr != nil {
 			return execErr
 		}
@@ -674,5 +719,5 @@ func (h *Handler) deleteAccount(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, err)
 		return
 	}
-	httputil.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true})
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "alreadyDeleted": alreadyDeleted})
 }

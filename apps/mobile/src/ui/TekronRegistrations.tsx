@@ -132,6 +132,15 @@ function Participant({ user, payments }: { user: string; payments: string }) {
     enabled: expanded && (!!selected || showProfileQR),
     queryFn: ({ signal }) => apiClient('/v1/me/profile', { signal }),
   });
+  const liveCapacity = useQuery<{
+    seatsLeft?: number | null;
+    teamsLeft?: number | null;
+    participantsLeft?: number | null;
+  }>({
+    queryKey: ['tekron', 'event-live', selected?.id],
+    enabled: expanded && !!selected,
+    queryFn: ({ signal }) => apiClient('/v1/tekron/events/' + encodeURIComponent(selected!.id) + '/live', { signal }),
+  });
   const achievements = useQuery<{ total: number; certificates: Certificate[] }>({
     queryKey: ['tekron', 'awards', user],
     enabled: expanded && awards,
@@ -377,6 +386,13 @@ function Participant({ user, payments }: { user: string; payments: string }) {
                 {selected.registration_type} · {selected.is_paid ? '₹' + selected.price_paise / 100 : 'Free'}{' '}
                 · {selected.registration_state}
               </Text>
+              {liveCapacity.data && (
+                <Text style={text}>
+                  {isTeam
+                    ? `Teams left: ${liveCapacity.data.teamsLeft ?? liveCapacity.data.seatsLeft ?? 'Open'} · Participants left: ${liveCapacity.data.participantsLeft ?? 'Open'}`
+                    : `Seats left: ${liveCapacity.data.seatsLeft ?? 'Open'}`}
+                </Text>
+              )}
               {selected.registration_state !== 'OPEN' ||
               (selected.is_paid && payments !== 'live' && payments !== 'test') ? (
                 <Text style={text}>Registration unavailable.</Text>

@@ -20,39 +20,46 @@ import (
 
 const tekronMaxJobAttempts = 5
 
+func (w *Worker) initTekronDeps(ctx context.Context) (payment.PaymentGateway, mailer.Mailer) {
+	w.tekronDepsOnce.Do(func() {
+		gw, gwErr := payment.SelectGateway(w.cfg.PaymentsMode, w.cfg.RazorpayKeyID, w.cfg.RazorpayKeySecret, "", "", false)
+		if gwErr != nil {
+			if w.logger != nil {
+				w.logger.ErrorContext(ctx, "payment gateway initialization failed closed; refusing FakeGateway fallback", slog.String("mode", w.cfg.PaymentsMode), slog.String("error", gwErr.Error()))
+			}
+			gw = payment.DisabledGateway{Reason: gwErr}
+		}
+		w.tekronGW = gw
+
+		switch strings.ToLower(strings.TrimSpace(w.cfg.MailerMode)) {
+		case "ses":
+			sesMailer, err := mailer.NewSESMailerContext(ctx, w.cfg.AWSRegion, w.cfg.AWSSESFromEmail, "", "", "", "")
+			if err != nil {
+				if w.logger != nil {
+					w.logger.ErrorContext(ctx, "failed to initialize SESMailer; email jobs will fail closed", slog.String("error", err.Error()))
+				}
+				w.tekronMailer = failingMailer{err: err}
+			} else {
+				w.tekronMailer = sesMailer
+			}
+		default:
+			if strings.EqualFold(w.cfg.NodeEnv, "production") {
+				err := fmt.Errorf("MAILER_MODE=%q is not permitted in production; refusing FakeMailer fallback", w.cfg.MailerMode)
+				if w.logger != nil {
+					w.logger.ErrorContext(ctx, "mailer initialization failed closed", slog.String("error", err.Error()))
+				}
+				w.tekronMailer = failingMailer{err: err}
+			} else {
+				w.tekronMailer = &mailer.FakeMailer{}
+			}
+		}
+	})
+	return w.tekronGW, w.tekronMailer
+}
+
 // ProcessTekronJobs expires stale payment holds and processes due Tekron jobs (refunds, waitlist promotion, email).
 func (w *Worker) ProcessTekronJobs(ctx context.Context) {
-	gw, gwErr := payment.SelectGateway(w.cfg.PaymentsMode, w.cfg.RazorpayKeyID, w.cfg.RazorpayKeySecret, "", "", false)
-	if gwErr != nil {
-		if w.logger != nil {
-			w.logger.ErrorContext(ctx, "payment gateway initialization failed closed; refusing FakeGateway fallback", slog.String("mode", w.cfg.PaymentsMode), slog.String("error", gwErr.Error()))
-		}
-		gw = payment.DisabledGateway{Reason: gwErr}
-	}
-
-	var m mailer.Mailer
-	switch strings.ToLower(strings.TrimSpace(w.cfg.MailerMode)) {
-	case "ses":
-		sesMailer, err := mailer.NewSESMailerContext(ctx, w.cfg.AWSRegion, w.cfg.AWSSESFromEmail, "", "", "", "")
-		if err != nil {
-			if w.logger != nil {
-				w.logger.ErrorContext(ctx, "failed to initialize SESMailer; email jobs will fail closed", slog.String("error", err.Error()))
-			}
-			m = failingMailer{err: err}
-		} else {
-			m = sesMailer
-		}
-	default:
-		if strings.EqualFold(w.cfg.NodeEnv, "production") {
-			err := fmt.Errorf("MAILER_MODE=%q is not permitted in production; refusing FakeMailer fallback", w.cfg.MailerMode)
-			if w.logger != nil {
-				w.logger.ErrorContext(ctx, "mailer initialization failed closed", slog.String("error", err.Error()))
-			}
-			m = failingMailer{err: err}
-		} else {
-			m = &mailer.FakeMailer{}
-		}
-	}
+	gw, m := w.initTekronDeps(ctx)
 
 	if w.pool != nil {
 		if err := w.QueueClockNotices(ctx); err != nil && w.logger != nil {

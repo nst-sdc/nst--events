@@ -82,6 +82,28 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
+  /auth/mobile/nonce:
+    post:
+      operationId: mobileIssueNonce
+      summary: Issue a short-lived single-use OIDC nonce for mobile Google login
+      tags: [Auth]
+      security: []
+      responses:
+        '200':
+          description: Issued single-use mobile OIDC nonce
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [nonce, expires_in]
+                properties:
+                  nonce:
+                    type: string
+                  expires_in:
+                    type: integer
+        '429':
+          description: Too many nonce requests
+
   /auth/mobile/login-id-token:
     post:
       operationId: mobileLoginWithIDToken
@@ -5086,6 +5108,29 @@ paths:
                 $ref: '#/components/schemas/TekronBooking'
         '409': { $ref: '#/components/responses/Conflict' }
 
+  /v1/tekron/events/{id}/teams/lookup:
+    get:
+      operationId: getV1TekronEventsByIdTeamsLookup
+      summary: Look up an active Tekron team by join code
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: code
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Team lookup result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
   /v1/tekron/events/{id}/teams/join-by-code:
     post:
       operationId: postV1TekronEventsByIdTeamsJoinByCode
@@ -5501,6 +5546,36 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+
+  /v1/support/tickets/{token}/messages:
+    post:
+      operationId: postV1SupportTicketsByTokenMessages
+      security: []
+      summary: Add a participant reply to a support ticket using its receipt token
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body:
+                  type: string
+                  minLength: 1
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /v1/staff/me/roles:
     get:
@@ -6023,6 +6098,53 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+
+  /v1/staff/support/tickets/{id}/messages:
+    get:
+      operationId: getV1StaffSupportTicketsByIdMessages
+      summary: List messages in a support ticket thread
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Messages
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      operationId: postV1StaffSupportTicketsByIdMessages
+      summary: Add a staff reply to a support ticket thread
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body:
+                  type: string
+                  minLength: 1
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /v1/registration-intents:
     post:

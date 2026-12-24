@@ -5,18 +5,16 @@ import { useRouter } from 'expo-router';
 import { useAppTheme } from '../../src/store/theme-store';
 import { Button } from '../../src/ui/Button';
 import { NstLogo } from '../../src/ui/NstLogo';
+import * as WebBrowser from 'expo-web-browser';
+import { GoogleSignin } from '@react-native-google-signin/google-signin';
 import { useAuthStore } from '../../src/store/auth';
-import { apiClient } from '../../src/infrastructure/api';
-import { GOOGLE_WEB_CLIENT_ID, GOOGLE_IOS_CLIENT_ID, SUPPORT_EMAIL, PRIVACY_POLICY_URL } from '../../src/infrastructure/config';
+import { apiClient, API_BASE_URL } from '../../src/infrastructure/api';
+import { beginMobilePKCETransaction, exchangeMobilePKCECode } from '../../src/lib/oauth-pkce';
+import { SUPPORT_EMAIL, PRIVACY_POLICY_URL } from '../../src/infrastructure/config';
 import { DevClubBadge } from '../../src/ui/brand/DevClubBadge';
 import { DevClubCreditsModal } from '../../src/ui/brand/DevClubCreditsModal';
 
-import { GoogleSignin, isErrorWithCode, statusCodes } from '@react-native-google-signin/google-signin';
-
-GoogleSignin.configure({
-  webClientId: GOOGLE_WEB_CLIENT_ID,
-  iosClientId: GOOGLE_IOS_CLIENT_ID,
-});
+const MOBILE_OAUTH_REDIRECT_URI = 'nstevents://(auth)/callback';
 
 interface AuthError {
   type: 'INSTITUTIONAL_DOMAIN_NOT_ALLOWED' | 'STUDENT_ACCESS_NOT_AUTHORIZED' | 'GENERIC';
@@ -41,17 +39,7 @@ export default function LoginGatewayScreen() {
   const handleGoogleLogin = async () => {
     setLoading(true);
     setAuthError(null);
-    let currentEmail = attemptedEmail;
-
-    if (!GOOGLE_WEB_CLIENT_ID) {
-      setAuthError({
-        type: 'GENERIC',
-        title: 'CONFIGURATION ERROR',
-        message: 'Google Web Client ID is not configured (missing EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID). Authentication cannot proceed.',
-      });
-      setLoading(false);
-      return;
-    }
+    const currentEmail = attemptedEmail;
 
     if (Platform.OS === 'web') {
       setAuthError({
@@ -64,36 +52,36 @@ export default function LoginGatewayScreen() {
     }
 
     try {
-      if (Platform.OS === 'android') {
-        await GoogleSignin.hasPlayServices();
-      }
-      const userInfo = await GoogleSignin.signIn();
-      const idToken = userInfo.data?.idToken || (userInfo as any).idToken;
-      const userEmail = userInfo.data?.user?.email || (userInfo as any).user?.email || '';
+      // @react-native-google-signin/google-signin (OSS v16) cannot pass a custom OIDC nonce.
+      // Use the server-mediated OAuth2 + PKCE (S256) flow (/auth/google?platform=mobile), which
+      // sends a cryptographically random server-issued nonce to Google, verifies it on callback,
+      // and returns a single-use PKCE-bound authorization code for /auth/mobile/exchange.
+      const pkceTx = await beginMobilePKCETransaction(API_BASE_URL);
+      const authResult = await WebBrowser.openAuthSessionAsync(
+        pkceTx.authorizeUrl,
+        MOBILE_OAUTH_REDIRECT_URI,
+      );
 
-      if (userEmail) {
-        currentEmail = userEmail;
-        setAttemptedEmail(userEmail);
+      if (authResult.type === 'cancel' || authResult.type === 'dismiss') {
+        if (typeof __DEV__ !== 'undefined' && __DEV__) {
+          console.log('[Auth] User cancelled OAuth flow');
+        }
+        return;
       }
-
-      if (!idToken) {
+      if (authResult.type !== 'success' || !authResult.url) {
+        useAuthStore.getState().setPendingDeepLink(null);
         setAuthError({
           type: 'GENERIC',
           title: 'AUTHENTICATION FAILED',
-          message: 'No ID token received from Google',
+          message: 'Failed to complete Google authentication',
         });
         return;
       }
 
       if (typeof __DEV__ !== 'undefined' && __DEV__) {
-        console.log('[Auth] Attempting token exchange with id_token...');
-        console.log('[Auth] ID Token Exchange Target Endpoint:', '/auth/mobile/login-id-token');
+        console.log('[Auth] Exchanging PKCE authorization code via /auth/mobile/exchange');
       }
-      // Send id_token directly to backend
-      const exchangeRes: any = await apiClient('/auth/mobile/login-id-token', {
-        method: 'POST',
-        body: JSON.stringify({ id_token: idToken }),
-      });
+      const exchangeRes = await exchangeMobilePKCECode(API_BASE_URL, authResult.url, pkceTx);
 
       if (!exchangeRes?.access_token || !exchangeRes?.refresh_token) {
         useAuthStore.getState().setPendingDeepLink(null);
@@ -111,6 +99,9 @@ export default function LoginGatewayScreen() {
       });
 
       if (userProfile?.id) {
+        if (userProfile.email) {
+          setAttemptedEmail(userProfile.email);
+        }
         if (typeof __DEV__ !== 'undefined' && __DEV__) {
           console.log('[Auth] Authentication handshake complete for user ID:', userProfile.id);
         }
@@ -138,14 +129,9 @@ export default function LoginGatewayScreen() {
       if (typeof __DEV__ !== 'undefined' && __DEV__) {
         console.error('[Auth] OAuth initiation error:', err);
       }
-      if (isErrorWithCode(err) && err.code === statusCodes.SIGN_IN_CANCELLED) {
-        if (typeof __DEV__ !== 'undefined' && __DEV__) {
-          console.log('[Auth] User cancelled OAuth flow');
-        }
-        return;
-      }
 
-      const errorCode = err?.body?.detail || err?.message;
+      const rawCode = String(err?.body?.detail || err?.message || '');
+      const errorCode = rawCode.replace(/^OAuth authorization failed:\s*/, '').trim();
 
       if (errorCode === 'INSTITUTIONAL_DOMAIN_NOT_ALLOWED') {
         setAuthError({

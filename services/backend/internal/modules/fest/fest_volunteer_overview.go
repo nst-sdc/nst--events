@@ -27,18 +27,19 @@ func (h *Handler) getVolunteerOverview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
 	type assignmentRow struct {
-		EventID        uuid.UUID `json:"eventId"`
-		Title          string    `json:"title"`
-		Slug           string    `json:"slug"`
-		Description    *string   `json:"description"`
-		DepartmentName string    `json:"departmentName"`
-		Venue          *string   `json:"venue"`
-		StartTime      time.Time `json:"startTime"`
-		EndTime        time.Time `json:"endTime"`
-		Status         string    `json:"status"`
-		CanCheckin     bool      `json:"canCheckin"`
-		CanSwag        bool      `json:"canSwag"`
-		SupervisorName *string   `json:"supervisorName"`
+		EventID        uuid.UUID  `json:"eventId"`
+		Title          string     `json:"title"`
+		Slug           string     `json:"slug"`
+		Description    *string    `json:"description"`
+		DepartmentID   *uuid.UUID `json:"departmentId"`
+		DepartmentName string     `json:"departmentName"`
+		Venue          *string    `json:"venue"`
+		StartTime      time.Time  `json:"startTime"`
+		EndTime        time.Time  `json:"endTime"`
+		Status         string     `json:"status"`
+		CanCheckin     bool       `json:"canCheckin"`
+		CanSwag        bool       `json:"canSwag"`
+		SupervisorName *string    `json:"supervisorName"`
 	}
 
 	var (
@@ -92,7 +93,7 @@ func (h *Handler) getVolunteerOverview(w http.ResponseWriter, r *http.Request) {
 		// Return ONLY active event_staff assignments for the authenticated volunteer.
 		rows, qErr := tx.Query(ctx, `
 			SELECT e.id, e.title, COALESCE(e.slug, ''), e.description,
-			       COALESCE(d.name, 'General'), e.location_name,
+			       e.department_id, COALESCE(d.name, 'General'), e.location_name,
 			       e.start_time, e.end_time, COALESCE(e.state::text, 'PUBLISHED'),
 			       es.can_checkin, es.can_swag,
 			       (SELECT COALESCE(u.full_name, fm.email)
@@ -122,7 +123,7 @@ func (h *Handler) getVolunteerOverview(w http.ResponseWriter, r *http.Request) {
 			var evState string
 			if sErr := rows.Scan(
 				&a.EventID, &a.Title, &a.Slug, &a.Description,
-				&a.DepartmentName, &a.Venue,
+				&a.DepartmentID, &a.DepartmentName, &a.Venue,
 				&a.StartTime, &a.EndTime, &evState,
 				&a.CanCheckin, &a.CanSwag, &a.SupervisorName,
 			); sErr != nil {

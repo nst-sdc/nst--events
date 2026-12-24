@@ -20,18 +20,29 @@ interface RosterMemberRow {
   fullName?: string | null;
   festRole?: string;
   fest_role?: string;
+  departmentId?: string | null;
   departmentName?: string | null;
   phone?: string | null;
   phoneVisible?: boolean;
   active?: boolean;
 }
 
+interface TicketMessageRow {
+  id: string;
+  senderType: 'PARTICIPANT' | 'STAFF';
+  senderLabel: string;
+  body: string;
+  createdAt: string;
+}
+
 interface SupportTicketRow {
   id: string;
   subject: string;
+  body?: string;
   status: string;
   category: string;
   email: string;
+  assignedTo?: string | null;
 }
 
 type FestRoleValue = 'SRC_2YR' | 'SRC_1YR' | 'HEAD' | 'SUBHEAD' | 'VOLUNTEER';
@@ -43,6 +54,7 @@ export default function TekronStaffPage() {
   const [authState, setAuthState] = useState<'loading' | 'unauthenticated' | 'forbidden' | 'ready' | 'error'>('loading');
   const [events, setEvents] = useState<StaffEventRow[]>([]);
   const [roster, setRoster] = useState<RosterMemberRow[]>([]);
+  const [departments, setDepartments] = useState<Array<{ id: string; name: string }>>([]);
   const [rosterScope, setRosterScope] = useState<'FEST' | 'DEPARTMENT' | null>(null);
   const [rosterDepts, setRosterDepts] = useState<string[]>([]);
   const [rosterSearch, setRosterSearch] = useState('');
@@ -53,6 +65,14 @@ export default function TekronStaffPage() {
 
   const [newEmail, setNewEmail] = useState('');
   const [newRole, setNewRole] = useState<FestRoleValue>('VOLUNTEER');
+  const [newDepartmentId, setNewDepartmentId] = useState('');
+  const [confirmDeactivateId, setConfirmDeactivateId] = useState<string | null>(null);
+  const [rosterBusyId, setRosterBusyId] = useState<string | null>(null);
+  const [ticketBusyId, setTicketBusyId] = useState<string | null>(null);
+  const [expandedTicketId, setExpandedTicketId] = useState<string | null>(null);
+  const [ticketMessages, setTicketMessages] = useState<Record<string, TicketMessageRow[]>>({});
+  const [staffReplyDrafts, setStaffReplyDrafts] = useState<Record<string, string>>({});
+  const [notice, setNotice] = useState<string | null>(null);
 
   const hasCap = useCallback((cap: string) => Boolean(capabilities[cap]), [capabilities]);
 
@@ -112,6 +132,14 @@ export default function TekronStaffPage() {
       );
       if (caps['staff.manage_dept'] || caps['dept.ops'] || caps['fest.ops']) {
         requests.push(
+          tekronFetch(`/v1/staff/departments?festId=${id}`).then(async (deptRes) => {
+            if (deptRes.ok) {
+              const deptJson = await deptRes.json();
+              setDepartments(Array.isArray(deptJson?.departments) ? deptJson.departments : []);
+            }
+          }),
+        );
+        requests.push(
           tekronFetch(`/v1/staff/roster?festId=${id}`).then(async (rosRes) => {
             if (rosRes.ok) {
               const rosJson = await rosRes.json();
@@ -153,14 +181,34 @@ export default function TekronStaffPage() {
     return () => window.clearTimeout(id);
   }, [loadWorkspace]);
 
+  const departmentOptions = Array.from(
+    [
+      ...departments.map((d) => [d.id, d.name] as const),
+      ...roster
+        .filter((m): m is RosterMemberRow & { departmentId: string; departmentName: string } =>
+          Boolean(m.departmentId && m.departmentName)
+        )
+        .map((m) => [m.departmentId, m.departmentName] as const),
+    ].reduce((map, [id, name]) => {
+      if (!map.has(id)) map.set(id, name);
+      return map;
+    }, new Map<string, string>()).entries()
+  ).map(([id, name]) => ({ id, name }));
+
   const handleAddMember = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!festId || !appointableRoles.includes(newRole)) return;
     setError(null);
+    setNotice(null);
     const res = await tekronFetch('/v1/staff/roster', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ festId, email: newEmail, festRole: newRole }),
+      body: JSON.stringify({
+        festId,
+        email: newEmail.trim(),
+        festRole: newRole,
+        ...(newDepartmentId ? { departmentId: newDepartmentId } : {}),
+      }),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
@@ -168,7 +216,99 @@ export default function TekronStaffPage() {
       return;
     }
     setNewEmail('');
+    setNewDepartmentId('');
+    setNotice('Staff member added to roster.');
     await loadWorkspace();
+  };
+
+  const handleDeactivateMember = async (memberId: string) => {
+    if (rosterBusyId) return;
+    setRosterBusyId(memberId);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await tekronFetch(`/v1/staff/roster/${encodeURIComponent(memberId)}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        setError(err.detail || 'Failed to deactivate staff member.');
+        return;
+      }
+      setConfirmDeactivateId(null);
+      setNotice('Staff member deactivated.');
+      await loadWorkspace();
+    } finally {
+      setRosterBusyId(null);
+    }
+  };
+
+  const handleUpdateTicketStatus = async (ticketId: string, status: string) => {
+    if (ticketBusyId) return;
+    setTicketBusyId(ticketId);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await tekronFetch(`/v1/staff/support/tickets/${encodeURIComponent(ticketId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        setError(err.detail || 'Failed to update ticket status.');
+        return;
+      }
+      setTickets((prev) => prev.map((t) => (t.id === ticketId ? { ...t, status } : t)));
+      setNotice(`Ticket status updated to ${status}.`);
+    } finally {
+      setTicketBusyId(null);
+    }
+  };
+
+  const toggleTicketThread = async (ticketId: string) => {
+    if (expandedTicketId === ticketId) {
+      setExpandedTicketId(null);
+      return;
+    }
+    setExpandedTicketId(ticketId);
+    setError(null);
+    const res = await tekronFetch(`/v1/staff/support/tickets/${encodeURIComponent(ticketId)}/messages`);
+    if (!res.ok) {
+      setError('Unable to load ticket conversation.');
+      return;
+    }
+    const json = await res.json();
+    setTicketMessages((prev) => ({ ...prev, [ticketId]: Array.isArray(json?.messages) ? json.messages : [] }));
+  };
+
+  const handleStaffReply = async (ticketId: string) => {
+    const body = (staffReplyDrafts[ticketId] || '').trim();
+    if (!body || body.length > 2000) {
+      setError('Reply must be between 1 and 2000 characters.');
+      return;
+    }
+    if (ticketBusyId) return;
+    setTicketBusyId(ticketId);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await tekronFetch(`/v1/staff/support/tickets/${encodeURIComponent(ticketId)}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data?.detail || 'Failed to send staff reply.');
+        return;
+      }
+      setTicketMessages((prev) => ({ ...prev, [ticketId]: [...(prev[ticketId] || []), data as TicketMessageRow] }));
+      setStaffReplyDrafts((prev) => ({ ...prev, [ticketId]: '' }));
+      setNotice('Reply sent.');
+    } finally {
+      setTicketBusyId(null);
+    }
   };
 
   if (authState === 'loading') {
@@ -269,7 +409,7 @@ export default function TekronStaffPage() {
               className="rounded-xl border border-blue-500/40 bg-blue-600/15 p-4 transition hover:border-blue-400"
             >
               <p className="text-sm font-bold text-white">Check-In Scanner →</p>
-              <p className="mt-1 text-xs text-zinc-300">Scan rotating QR tickets at event gates</p>
+              <p className="mt-1 text-xs text-zinc-300">Scan static QR passes at event gates</p>
             </Link>
           )}
           <Link
@@ -330,10 +470,13 @@ export default function TekronStaffPage() {
             </Link>
           )}
           {hasCap('audit.view') && (
-            <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-4">
-              <p className="text-sm font-bold text-white">Audit Logs</p>
-              <p className="mt-1 text-xs text-zinc-400">Global read-only audit access enabled</p>
-            </div>
+            <Link
+              href="/tekron/staff/audit"
+              className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-4 transition hover:border-zinc-600"
+            >
+              <p className="text-sm font-bold text-white">Audit Logs →</p>
+              <p className="mt-1 text-xs text-zinc-400">View scoped read-only audit history</p>
+            </Link>
           )}
           {hasCap('support.manage') && (
             <a
@@ -390,6 +533,11 @@ export default function TekronStaffPage() {
               </span>
             </div>
 
+            {notice && (
+              <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+                {notice}
+              </div>
+            )}
             {appointableRoles.length > 0 && (
               <form onSubmit={handleAddMember} className="flex flex-wrap gap-3">
                 <input
@@ -401,6 +549,7 @@ export default function TekronStaffPage() {
                   className="flex-1 min-w-[240px] rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
                 />
                 <select
+                  aria-label="Role"
                   value={appointableRoles.includes(newRole) ? newRole : appointableRoles[0]}
                   onChange={(e) => setNewRole(e.target.value as FestRoleValue)}
                   className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
@@ -411,6 +560,21 @@ export default function TekronStaffPage() {
                     </option>
                   ))}
                 </select>
+                {departmentOptions.length > 0 && (
+                  <select
+                    aria-label="Department"
+                    value={newDepartmentId}
+                    onChange={(e) => setNewDepartmentId(e.target.value)}
+                    className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
+                  >
+                    <option value="">Fest-wide / Default</option>
+                    {departmentOptions.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <button
                   type="submit"
                   className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500"
@@ -459,6 +623,7 @@ export default function TekronStaffPage() {
                           <th className="px-3 py-2.5">Department</th>
                           <th className="px-3 py-2.5">Status</th>
                           <th className="px-3 py-2.5">Contact</th>
+                          {appointableRoles.length > 0 && <th className="px-3 py-2.5 text-right">Actions</th>}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-zinc-800 bg-zinc-950">
@@ -486,6 +651,39 @@ export default function TekronStaffPage() {
                             <td className="px-3 py-2.5 text-zinc-400">
                               {m.phone ? m.phone : m.phoneVisible === false ? 'Hidden' : '—'}
                             </td>
+                            {appointableRoles.length > 0 && (
+                              <td className="px-3 py-2.5 text-right">
+                                {m.active !== false && (
+                                  confirmDeactivateId === m.id ? (
+                                    <span className="inline-flex gap-1.5">
+                                      <button
+                                        type="button"
+                                        disabled={rosterBusyId === m.id}
+                                        onClick={() => void handleDeactivateMember(m.id)}
+                                        className="rounded bg-red-600 px-2 py-1 text-[11px] font-semibold text-white disabled:opacity-50"
+                                      >
+                                        Confirm
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeactivateId(null)}
+                                        className="rounded border border-zinc-700 px-2 py-1 text-[11px] text-zinc-300"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeactivateId(m.id)}
+                                      className="rounded border border-red-500/40 px-2 py-1 text-[11px] font-semibold text-red-300 hover:bg-red-950/60"
+                                    >
+                                      Deactivate
+                                    </button>
+                                  )
+                                )}
+                              </td>
+                            )}
                           </tr>
                         ))}
                       </tbody>
@@ -505,17 +703,83 @@ export default function TekronStaffPage() {
           <section id="support">
             <h2 className="text-lg font-bold">Support Inbox ({tickets.length})</h2>
             <div className="mt-3 space-y-2">
-              {tickets.map((t) => (
-                <div key={t.id} className="rounded-lg border border-zinc-800 bg-zinc-900/60 p-4 text-sm">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold">{t.subject}</span>
-                    <span className="rounded bg-zinc-800 px-2 py-0.5 text-xs">{t.status}</span>
+              {tickets.length === 0 ? (
+                <p className="text-xs text-zinc-500">No support tickets yet.</p>
+              ) : (
+                tickets.map((t) => (
+                  <div key={t.id} className="rounded-lg border border-zinc-800 bg-zinc-900/60 p-4 text-sm space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-white">{t.subject}</span>
+                      <select
+                        aria-label={`Status for ${t.subject}`}
+                        value={t.status}
+                        disabled={ticketBusyId === t.id}
+                        onChange={(e) => void handleUpdateTicketStatus(t.id, e.target.value)}
+                        className="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-100 disabled:opacity-50"
+                      >
+                        <option value="OPEN">OPEN</option>
+                        <option value="IN_PROGRESS">IN_PROGRESS</option>
+                        <option value="RESOLVED">RESOLVED</option>
+                        <option value="CLOSED">CLOSED</option>
+                      </select>
+                    </div>
+                    <p className="text-xs text-zinc-400">
+                      {t.category} • {t.email}
+                    </p>
+                    {t.body && <p className="text-xs text-zinc-300">{t.body}</p>}
+                    <button
+                      type="button"
+                      onClick={() => void toggleTicketThread(t.id)}
+                      className="text-xs font-medium text-blue-400 hover:underline"
+                    >
+                      {expandedTicketId === t.id ? 'Hide Conversation' : 'View / Reply Conversation'}
+                    </button>
+                    {expandedTicketId === t.id && (
+                      <div className="space-y-2 border-t border-zinc-800 pt-2 text-xs">
+                        {(ticketMessages[t.id] || []).length === 0 ? (
+                          <p className="text-zinc-500">No messages yet.</p>
+                        ) : (
+                          (ticketMessages[t.id] || []).map((m) => (
+                            <div
+                              key={m.id}
+                              className={`rounded border p-2 ${
+                                m.senderType === 'STAFF'
+                                  ? 'border-blue-500/30 bg-blue-500/10 text-blue-100'
+                                  : 'border-zinc-800 bg-zinc-950 text-zinc-200'
+                              }`}
+                            >
+                              <div className="flex justify-between text-[10px] text-zinc-400">
+                                <span className="font-semibold">{m.senderLabel}</span>
+                                <span>{new Date(m.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</span>
+                              </div>
+                              <p className="mt-1">{m.body}</p>
+                            </div>
+                          ))
+                        )}
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          <input
+                            type="text"
+                            maxLength={2000}
+                            aria-label={`Reply to ${t.subject}`}
+                            placeholder="Write staff reply…"
+                            value={staffReplyDrafts[t.id] || ''}
+                            onChange={(e) => setStaffReplyDrafts((prev) => ({ ...prev, [t.id]: e.target.value }))}
+                            className="flex-1 min-w-[200px] rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-white"
+                          />
+                          <button
+                            type="button"
+                            disabled={ticketBusyId === t.id}
+                            onClick={() => void handleStaffReply(t.id)}
+                            className="rounded bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                          >
+                            Send Reply
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <p className="mt-1 text-xs text-zinc-400">
-                    {t.category} • {t.email}
-                  </p>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           </section>
         )}

@@ -5,6 +5,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import React, { useEffect, useState } from 'react';
 import { API_BASE_URL } from '../../lib/api';
 import { tekronFetch } from '../../lib/tekron-fetch';
+import { safeExternalUrl } from '../../lib/utils';
 
 const PUBLIC_TOKEN_PATTERN = /^[a-z0-9_-]{22,64}$/;
 
@@ -65,18 +66,6 @@ function parseTags(raw: string): string[] {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
-}
-
-function safePreviewPhotoUrl(raw?: string | null): string | null {
-  const trimmed = raw?.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
-    return parsed.toString();
-  } catch {
-    return null;
-  }
 }
 
 export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEditorProps) {
@@ -204,7 +193,7 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
     }
   };
 
-  const previewPhoto = safePreviewPhotoUrl(photoUrl) || safePreviewPhotoUrl(profile.avatar_url);
+  const previewPhoto = safeExternalUrl(photoUrl, true) || safeExternalUrl(profile.avatar_url, true);
 
   return (
     <section className="space-y-6 rounded-xl border border-zinc-800 bg-[#0b0f19] p-6">

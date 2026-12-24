@@ -75,7 +75,11 @@ export function FestCMSManager({ festSlug = 'tekron' }: { festSlug?: string }) {
         setFeedback({ ok: false, text: 'Fest CMS management requires SRC role.' });
         return;
       }
-      if (!res.ok) return;
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        setFeedback({ ok: false, text: d.detail || 'Failed to load Fest CMS data.' });
+        return;
+      }
       const data = await res.json();
       setSponsors(Array.isArray(data?.sponsors) ? data.sponsors : []);
       setSchedule(Array.isArray(data?.schedule) ? data.schedule : []);
@@ -88,7 +92,8 @@ export function FestCMSManager({ festSlug = 'tekron' }: { festSlug?: string }) {
   }, [festSlug]);
 
   useEffect(() => {
-    void refresh();
+    const timer = window.setTimeout(() => void refresh(), 0);
+    return () => window.clearTimeout(timer);
   }, [refresh]);
 
   const resetSponsorForm = () => {
@@ -230,7 +235,8 @@ export function FestCMSManager({ festSlug = 'tekron' }: { festSlug?: string }) {
         method: 'DELETE',
       });
       if (!res.ok) {
-        setFeedback({ ok: false, text: 'Failed to delete CMS item.' });
+        const d = await res.json().catch(() => ({}));
+        setFeedback({ ok: false, text: d.detail || 'Failed to delete CMS item.' });
         return;
       }
       setConfirmDelete(null);

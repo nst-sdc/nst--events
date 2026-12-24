@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { tekronFetch } from '@/lib/tekron-fetch';
 
@@ -28,6 +28,7 @@ interface Incident {
 }
 
 interface IncidentOverview {
+  festId?: string;
   role: string;
   canManage: boolean;
   total: number;
@@ -39,6 +40,30 @@ interface IncidentOverview {
   highCount: number;
   criticalCount: number;
   myReports: number;
+}
+
+interface StaffRosterMember {
+  id: string;
+  userId: string | null;
+  email: string;
+  fullName: string | null;
+  festRole: string;
+  departmentId: string | null;
+  departmentName: string | null;
+  active: boolean;
+}
+
+interface EventOption {
+  id: string;
+  title: string;
+  departmentId: string | null;
+  departmentName?: string | null;
+}
+
+function formatStaffLabel(m: StaffRosterMember): string {
+  const name = m.fullName?.trim() || m.email;
+  const role = m.festRole.replace('_', ' ');
+  return m.departmentName ? `${name} (${role} · ${m.departmentName})` : `${name} (${role})`;
 }
 
 interface ActivityEntry {
@@ -80,19 +105,28 @@ export default function StaffIncidentsPage() {
   const [selected, setSelected] = useState<Incident | null>(null);
   const [timeline, setTimeline] = useState<ActivityEntry[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [roster, setRoster] = useState<StaffRosterMember[]>([]);
+  const [eventOptions, setEventOptions] = useState<EventOption[]>([]);
+  const [extraDepts, setExtraDepts] = useState<Array<{ id: string; name: string }>>([]);
+  const [rosterState, setRosterState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [rosterError, setRosterError] = useState<string | null>(null);
+  const [assignDrafts, setAssignDrafts] = useState<Record<string, string>>({});
+  const [resolutionDrafts, setResolutionDrafts] = useState<Record<string, string>>({});
+  const [severityDrafts, setSeverityDrafts] = useState<Record<string, string>>({});
 
   const [form, setForm] = useState({
     title: '', description: '', category: 'TECHNICAL', severity: 'MEDIUM',
     departmentId: '', eventId: '', location: '',
   });
 
-  const loadData = useCallback(async (nextTab: 'all' | 'mine') => {
+  const loadData = useCallback(async (nextTab: 'all' | 'mine'): Promise<Incident[]> => {
     setError(null);
+    let nextIncidents: Incident[] = [];
     try {
       const ovRes = await tekronFetch('/v1/staff/incidents/overview?festSlug=tekron');
-      if (ovRes.status === 401) { setState('unauthenticated'); return; }
-      if (ovRes.status === 403) { setState('forbidden'); return; }
-      if (!ovRes.ok) { setState('error'); setError('Unable to load incidents.'); return; }
+      if (ovRes.status === 401) { setState('unauthenticated'); return nextIncidents; }
+      if (ovRes.status === 403) { setState('forbidden'); return nextIncidents; }
+      if (!ovRes.ok) { setState('error'); setError('Unable to load incidents.'); return nextIncidents; }
       const ov: IncidentOverview = await ovRes.json();
       setOverview(ov);
 
@@ -107,13 +141,87 @@ export default function StaffIncidentsPage() {
       const listRes = await tekronFetch(`/v1/staff/incidents?${p.toString()}`);
       if (listRes.ok) {
         const j = await listRes.json();
-        setIncidents(Array.isArray(j?.incidents) ? j.incidents : []);
+        nextIncidents = Array.isArray(j?.incidents) ? j.incidents : [];
+        setIncidents(nextIncidents);
       }
+
+      if (ov.canManage && ov.festId) {
+        setRosterState('loading');
+        setRosterError(null);
+        try {
+          const [rosRes, deptRes, evRes] = await Promise.all([
+            tekronFetch(`/v1/staff/roster?festId=${encodeURIComponent(ov.festId)}`),
+            tekronFetch(`/v1/staff/departments?festId=${encodeURIComponent(ov.festId)}`).catch(() => null),
+            tekronFetch(`/v1/staff/events?festId=${encodeURIComponent(ov.festId)}`).catch(() => null),
+          ]);
+          if (deptRes && deptRes.ok) {
+            const dj = await deptRes.json().catch(() => null);
+            setExtraDepts(Array.isArray(dj?.departments) ? dj.departments : []);
+          }
+          if (evRes && evRes.ok) {
+            const ej = await evRes.json().catch(() => null);
+            const rawEvents = Array.isArray(ej?.events) ? ej.events : [];
+            setEventOptions(
+              rawEvents.map((ev: { id: string; title: string; department_id?: string | null }) => ({
+                id: ev.id,
+                title: ev.title,
+                departmentId: ev.department_id ?? null,
+              }))
+            );
+          }
+          if (!rosRes.ok) {
+            setRoster([]);
+            setRosterState('error');
+            setRosterError(
+              rosRes.status === 403
+                ? 'You are not authorized to load the staff roster.'
+                : 'Unable to load eligible staff members.'
+            );
+          } else {
+            const rosJson = await rosRes.json();
+            setRoster(Array.isArray(rosJson?.members) ? rosJson.members : []);
+            setRosterState('ready');
+          }
+        } catch {
+          setRoster([]);
+          setRosterState('error');
+          setRosterError('Network error while loading eligible staff members.');
+        }
+      } else {
+        setRoster([]);
+        setRosterState('idle');
+        setRosterError(null);
+        try {
+          const volRes = await tekronFetch('/v1/staff/volunteer/overview?festSlug=tekron');
+          if (volRes.ok) {
+            const vj = await volRes.json().catch(() => null);
+            const assignments = Array.isArray(vj?.assignments) ? vj.assignments : [];
+            const opts: EventOption[] = assignments.map(
+              (a: { eventId: string; title: string; departmentId?: string | null; departmentName?: string }) => ({
+                id: a.eventId,
+                title: a.title,
+                departmentId: a.departmentId ?? null,
+                departmentName: a.departmentName ?? null,
+              })
+            );
+            setEventOptions(opts);
+            setExtraDepts(
+              opts
+                .filter((o): o is EventOption & { departmentId: string } => Boolean(o.departmentId))
+                .map((o) => ({ id: o.departmentId, name: o.departmentName || 'Department' }))
+            );
+          }
+        } catch {
+          // Keep existing event/dept lists empty if unavailable
+        }
+      }
+
       setState('ready');
     } catch {
       setState('error');
       setError('Network error while loading incidents.');
     }
+    return nextIncidents;
   }, [statusF, sevF, catF, deptF]);
 
   useEffect(() => {
@@ -131,10 +239,78 @@ export default function StaffIncidentsPage() {
     }
   };
 
+  const eligibleMembers = useMemo(
+    () => roster.filter((m) => m.active && Boolean(m.userId)),
+    [roster]
+  );
+
+  const departments = useMemo(() => {
+    const byId = new Map<string, string>();
+    for (const d of extraDepts) {
+      if (d.id && !byId.has(d.id)) {
+        byId.set(d.id, d.name?.trim() || 'Department');
+      }
+    }
+    for (const m of eligibleMembers) {
+      if (m.departmentId && !byId.has(m.departmentId)) {
+        byId.set(m.departmentId, m.departmentName?.trim() || 'Department');
+      }
+    }
+    for (const inc of incidents) {
+      if (inc.departmentId && !byId.has(inc.departmentId)) {
+        byId.set(inc.departmentId, inc.departmentName?.trim() || 'Department');
+      }
+    }
+    return Array.from(byId.entries())
+      .map(([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [extraDepts, eligibleMembers, incidents]);
+
+  const handleAssign = async (inc: Incident) => {
+    const selectedUserId = assignDrafts[inc.id] ?? inc.assignedTo ?? '';
+    setError(null);
+    setNotice(null);
+    if (!selectedUserId) {
+      setError('Please select an eligible staff member to assign.');
+      return;
+    }
+    if (!eligibleMembers.some((m) => m.userId === selectedUserId)) {
+      setError('Selected staff member is not eligible for assignment.');
+      return;
+    }
+    setBusyId(inc.id);
+    try {
+      const res = await tekronFetch(`/v1/staff/incidents/${inc.id}/assign`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ assignedTo: selectedUserId }),
+      });
+      if (!res.ok) {
+        const b = await res.json().catch(() => ({}));
+        setError(b?.detail || 'Failed to assign incident.');
+        return;
+      }
+      setNotice('Incident assigned.');
+      const refreshed = await loadData(tab);
+      if (selected?.id === inc.id) {
+        const fresh = refreshed.find((item) => item.id === inc.id);
+        await openTimeline(fresh ?? inc);
+      }
+    } catch {
+      setError('Network error while assigning incident.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleReport = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setNotice(null);
+    if (!form.departmentId.trim()) {
+      setError('Please select a department before submitting the incident.');
+      return;
+    }
     const res = await tekronFetch('/v1/staff/incidents', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -176,8 +352,11 @@ export default function StaffIncidentsPage() {
         return;
       }
       setNotice('Incident updated.');
-      await loadData(tab);
-      if (selected?.id === inc.id) await openTimeline(inc);
+      const refreshed = await loadData(tab);
+      if (selected?.id === inc.id) {
+        const fresh = refreshed.find((item) => item.id === inc.id);
+        await openTimeline(fresh ?? inc);
+      }
     } finally {
       setBusyId(null);
     }
@@ -275,10 +454,63 @@ export default function StaffIncidentsPage() {
               className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white">
               {['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
-            <input required placeholder="Department UUID" value={form.departmentId} onChange={(e) => setForm({ ...form, departmentId: e.target.value })}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" />
-            <input placeholder="Optional Event UUID (required for volunteers)" value={form.eventId} onChange={(e) => setForm({ ...form, eventId: e.target.value })}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" />
+            <label className="text-xs text-slate-400">
+              Department
+              <select
+                required
+                aria-label="Department"
+                value={form.departmentId}
+                disabled={overview?.canManage && (rosterState === 'loading' || (departments.length === 0 && rosterState === 'error'))}
+                onChange={(e) => setForm({ ...form, departmentId: e.target.value })}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white disabled:opacity-60"
+              >
+                <option value="">
+                  {rosterState === 'loading'
+                    ? 'Loading departments…'
+                    : departments.length === 0
+                      ? 'No departments available'
+                      : 'Select department…'}
+                </option>
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs text-slate-400">
+              Event {overview?.canManage ? '(Optional)' : '(Required for volunteers)'}
+              <select
+                required={!overview?.canManage}
+                aria-label="Event"
+                value={form.eventId}
+                onChange={(e) => {
+                  const nextEventId = e.target.value;
+                  const ev = eventOptions.find((o) => o.id === nextEventId);
+                  setForm({
+                    ...form,
+                    eventId: nextEventId,
+                    departmentId: ev?.departmentId || form.departmentId,
+                  });
+                }}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              >
+                <option value="">
+                  {eventOptions.length === 0
+                    ? 'No assigned events available'
+                    : overview?.canManage
+                      ? 'No specific event (optional)'
+                      : 'Select assigned event…'}
+                </option>
+                {eventOptions
+                  .filter((ev) => !form.departmentId || !ev.departmentId || ev.departmentId === form.departmentId)
+                  .map((ev) => (
+                    <option key={ev.id} value={ev.id}>
+                      {ev.title}
+                    </option>
+                  ))}
+              </select>
+            </label>
             <textarea placeholder="Concise factual description (avoid unnecessary personal/medical details)" value={form.description}
               onChange={(e) => setForm({ ...form, description: e.target.value })}
               className="sm:col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" rows={3} />
@@ -317,11 +549,34 @@ export default function StaffIncidentsPage() {
               {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
             {overview?.canManage && (
-              <input placeholder="Dept UUID" value={deptF} onChange={(e) => setDeptF(e.target.value)}
-                className="w-36 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs" />
+              <select
+                aria-label="Filter by department"
+                value={deptF}
+                onChange={(e) => setDeptF(e.target.value)}
+                disabled={rosterState === 'loading' || departments.length === 0}
+                className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs disabled:opacity-60"
+              >
+                <option value="">All Departments</option>
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
             )}
           </div>
         </div>
+
+        {overview?.canManage && rosterError && (
+          <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-xs text-rose-200">
+            {rosterError}
+          </div>
+        )}
+        {overview?.canManage && rosterState === 'ready' && eligibleMembers.length === 0 && (
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-200">
+            No eligible active staff members found for assignment. Staff must sign in once before they can be assigned incidents.
+          </div>
+        )}
 
         <div className="space-y-3">
           {incidents.length === 0 ? (
@@ -351,22 +606,113 @@ export default function StaffIncidentsPage() {
                     )}
                   </div>
                   <div className="text-xs text-slate-400">
-                    {inc.departmentName}{inc.eventTitle ? ` · ${inc.eventTitle}` : ''}{inc.location ? ` · ${inc.location}` : ''} · Reported by {inc.reporterName} · {fmtDT(inc.createdAt)}
+                    {inc.departmentName}{inc.eventTitle ? ` · ${inc.eventTitle}` : ''}{inc.location ? ` · ${inc.location}` : ''} · Reported by {inc.reporterName}
+                    {inc.assigneeName ? ` · Assigned to ${inc.assigneeName}` : ''} · {fmtDT(inc.createdAt)}
                   </div>
                   {inc.description && <p className="text-xs text-slate-300">{inc.description}</p>}
                 </div>
                 {overview?.canManage && (
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label={`Assign staff for ${inc.title}`}
+                      value={assignDrafts[inc.id] ?? inc.assignedTo ?? ''}
+                      disabled={busyId === inc.id || rosterState === 'loading' || rosterState === 'error' || eligibleMembers.length === 0}
+                      onChange={(e) => setAssignDrafts((prev) => ({ ...prev, [inc.id]: e.target.value }))}
+                      className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-100 disabled:opacity-60"
+                    >
+                      <option value="">
+                        {rosterState === 'loading'
+                          ? 'Loading staff…'
+                          : rosterState === 'error'
+                            ? 'Roster unavailable'
+                            : eligibleMembers.length === 0
+                              ? 'No eligible staff'
+                              : 'Select assignee…'}
+                      </option>
+                      {eligibleMembers.map((m) => (
+                        <option key={m.userId!} value={m.userId!}>
+                          {formatStaffLabel(m)}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      disabled={busyId === inc.id || rosterState !== 'ready' || eligibleMembers.length === 0}
+                      type="button"
+                      onClick={() => void handleAssign(inc)}
+                      className="rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1 text-xs font-bold text-violet-200 disabled:opacity-50"
+                    >
+                      Assign
+                    </button>
                     {inc.status === 'OPEN' && (
                       <button disabled={busyId === inc.id} type="button" onClick={() => void handleUpdate(inc, { status: 'ACKNOWLEDGED' })}
-                        className="rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-xs font-bold text-cyan-200">
+                        className="rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-xs font-bold text-cyan-200 disabled:opacity-50">
                         Acknowledge
                       </button>
                     )}
+                    {(inc.status === 'OPEN' || inc.status === 'ACKNOWLEDGED') && (
+                      <button disabled={busyId === inc.id} type="button" onClick={() => void handleUpdate(inc, { status: 'IN_PROGRESS' })}
+                        className="rounded-lg border border-blue-500/40 bg-blue-500/15 px-2.5 py-1 text-xs font-bold text-blue-200 disabled:opacity-50">
+                        Start
+                      </button>
+                    )}
+                    {inc.status !== 'CLOSED' && (
+                      <select
+                        aria-label={`Severity for ${inc.title}`}
+                        value={severityDrafts[inc.id] ?? inc.severity}
+                        disabled={busyId === inc.id}
+                        onChange={(e) => {
+                          const nextSev = e.target.value;
+                          setSeverityDrafts((prev) => ({ ...prev, [inc.id]: nextSev }));
+                          void handleUpdate(inc, { severity: nextSev });
+                        }}
+                        className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 disabled:opacity-50"
+                      >
+                        {['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].map((s) => (
+                          <option key={s} value={s}>{s}</option>
+                        ))}
+                      </select>
+                    )}
                     {inc.status !== 'RESOLVED' && inc.status !== 'CLOSED' && (
-                      <button disabled={busyId === inc.id} type="button" onClick={() => void handleUpdate(inc, { status: 'RESOLVED', resolutionNotes: 'Resolved by staff' })}
-                        className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-bold text-emerald-200">
-                        Resolve
+                      <>
+                        <input
+                          type="text"
+                          aria-label={`Resolution note for ${inc.title}`}
+                          placeholder="Resolution note"
+                          value={resolutionDrafts[inc.id] ?? ''}
+                          onChange={(e) => setResolutionDrafts((prev) => ({ ...prev, [inc.id]: e.target.value }))}
+                          className="w-36 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100"
+                        />
+                        <button
+                          disabled={busyId === inc.id}
+                          type="button"
+                          onClick={() => {
+                            const note = (resolutionDrafts[inc.id] || '').trim();
+                            if (!note) {
+                              setError('Please enter a resolution note before resolving.');
+                              return;
+                            }
+                            void handleUpdate(inc, { status: 'RESOLVED', resolutionNotes: note });
+                          }}
+                          className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-bold text-emerald-200 disabled:opacity-50"
+                        >
+                          Resolve
+                        </button>
+                      </>
+                    )}
+                    {inc.status === 'RESOLVED' && (
+                      <button disabled={busyId === inc.id} type="button" onClick={() => void handleUpdate(inc, { status: 'CLOSED' })}
+                        className="rounded-lg border border-slate-600 bg-slate-800 px-2.5 py-1 text-xs font-bold text-slate-200 disabled:opacity-50">
+                        Close
+                      </button>
+                    )}
+                    {inc.status !== 'RESOLVED' && inc.status !== 'CLOSED' && inc.escalatedToRole !== 'SRC' && (
+                      <button
+                        disabled={busyId === inc.id}
+                        type="button"
+                        onClick={() => void handleUpdate(inc, { escalatedToRole: 'SRC' })}
+                        className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-xs font-bold text-rose-200 disabled:opacity-50"
+                      >
+                        Escalate
                       </button>
                     )}
                   </div>

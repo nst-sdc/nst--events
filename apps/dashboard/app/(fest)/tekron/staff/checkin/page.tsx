@@ -7,6 +7,7 @@ import { ProfileAvatar } from '../../../../../components/tekron/ProfileAvatar';
 import { TekronAuthButton } from '../../../../../components/tekron/TekronAuthButton';
 import { API_BASE_URL } from '../../../../../lib/api';
 import { tekronFetch } from '../../../../../lib/tekron-fetch';
+import { safeExternalUrl } from '../../../../../lib/utils';
 
 interface StaffEvent {
   id: string;
@@ -48,18 +49,6 @@ interface CheckInBanner {
 }
 
 const STATIC_TICKET_TOKEN_PATTERN = /^[a-z0-9]{32,64}$/;
-
-function safePhotoUrl(raw?: string | null): string | null {
-  const trimmed = raw?.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
-    return parsed.toString();
-  } catch {
-    return null;
-  }
-}
 
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -278,7 +267,7 @@ export default function TekronStaffCheckInPage() {
           title: 'Checked In',
           message: `${item.name} (${item.organisation}) checked in successfully.`,
           participantName: item.name,
-          photoUrl: safePhotoUrl(data.photoUrl),
+          photoUrl: safeExternalUrl(data.photoUrl, true),
           eventName: selectedEvent?.title,
           ticketCode: payload.method === 'MANUAL' ? payload.ticketCode : undefined,
           method: item.method,

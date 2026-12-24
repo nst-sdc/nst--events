@@ -61,6 +61,12 @@ func TestComputeIntentCapacity(t *testing.T) {
 	if participantsLeft != nil {
 		t.Fatalf("expected nil participantsLeft for INDIVIDUAL, got %v", *participantsLeft)
 	}
+
+	// INDIVIDUAL event with maxParticipants only still computes seatsLeft.
+	seatsLeft, participantsLeft = computeIntentCapacity("INDIVIDUAL", nil, intPtr(15), 0, 4)
+	if seatsLeft == nil || *seatsLeft != 11 || participantsLeft != nil {
+		t.Fatalf("expected seatsLeft=11 participantsLeft=nil, got seats=%v participants=%v", seatsLeft, participantsLeft)
+	}
 }
 
 func TestMountRoutesUsesOptAuthnForRegistrationIntents(t *testing.T) {

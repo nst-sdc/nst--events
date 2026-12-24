@@ -72,13 +72,19 @@ export function CheckInScanner({ disabled, processing, onScanToken }: CheckInSca
 
   useEffect(() => {
     if (!cameraActive || disabled) return;
+    if (videoRef.current && streamRef.current && videoRef.current.srcObject !== streamRef.current) {
+      videoRef.current.srcObject = streamRef.current;
+      void videoRef.current.play()?.catch?.(() => {});
+    }
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let zxingControls: { stop: () => void } | null = null;
 
     const ctor = (window as unknown as { BarcodeDetector?: BarcodeDetectorCtor }).BarcodeDetector;
     if (ctor) {
-      setDecoderMode('native');
+      const modeTimer = window.setTimeout(() => {
+        if (!cancelled) setDecoderMode('native');
+      }, 0);
       const detector = new ctor({ formats: ['qr_code'] });
       const tick = async () => {
         if (cancelled) return;
@@ -96,8 +102,15 @@ export function CheckInScanner({ disabled, processing, onScanToken }: CheckInSca
         }
       };
       timer = setTimeout(() => void tick(), 250);
+      return () => {
+        cancelled = true;
+        window.clearTimeout(modeTimer);
+        if (timer) clearTimeout(timer);
+      };
     } else {
-      setDecoderMode('zxing');
+      const modeTimer = window.setTimeout(() => {
+        if (!cancelled) setDecoderMode('zxing');
+      }, 0);
       import('@zxing/browser')
         .then(async ({ BrowserQRCodeReader }) => {
           if (cancelled || !videoRef.current) return;
@@ -118,19 +131,18 @@ export function CheckInScanner({ disabled, processing, onScanToken }: CheckInSca
             );
           }
         });
-    }
-
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-      if (zxingControls) {
-        try {
-          zxingControls.stop();
-        } catch {
-          // Ignore cleanup errors
+      return () => {
+        cancelled = true;
+        window.clearTimeout(modeTimer);
+        if (zxingControls) {
+          try {
+            zxingControls.stop();
+          } catch {
+            // Ignore cleanup errors
+          }
         }
-      }
-    };
+      };
+    }
   }, [cameraActive, disabled, handleDecodedValue]);
 
   const startCamera = async () => {

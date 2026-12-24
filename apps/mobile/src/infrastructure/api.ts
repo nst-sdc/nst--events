@@ -87,6 +87,7 @@ const executeFetch = async (url: string, init: RequestInit): Promise<Response> =
 const isPublicAuthEndpoint = (endpoint: string): boolean => {
   const path = endpoint.split('?')[0];
   return (
+    path === '/auth/mobile/nonce' ||
     path === '/auth/mobile/login-id-token' ||
     path === '/auth/mobile/exchange' ||
     path === '/auth/refresh'

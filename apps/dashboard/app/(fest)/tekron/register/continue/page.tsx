@@ -28,7 +28,9 @@ interface IntentPayload {
     isPaid: boolean;
     pricePaise: number;
     maxCapacity?: number | null;
+    maxParticipants?: number | null;
     seatsLeft?: number | null;
+    participantsLeft?: number | null;
     waitlistEnabled?: boolean;
     registrationCount: number;
     registrationState: string;
@@ -60,12 +62,13 @@ function ContinueRegistrationContent() {
   const params = useSearchParams();
   const router = useRouter();
   const intentId = params?.get('intent') ?? '';
+  const initialJoinParam = (params?.get('join') ?? '').trim().toUpperCase().slice(0, 12);
 
   const [state, setState] = useState<PageState>(intentId ? 'LOADING' : 'MISSING_INTENT');
   const [data, setData] = useState<IntentPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [teamName, setTeamName] = useState('');
-  const [joinCode, setJoinCode] = useState('');
+  const [joinCode, setJoinCode] = useState(initialJoinParam);
   const [submitting, setSubmitting] = useState(false);
   const [resultInfo, setResultInfo] = useState<{
     registrationId: string;
@@ -92,7 +95,8 @@ function ContinueRegistrationContent() {
         if (!active) return;
 
         if (claimRes.status === 401) {
-          const ret = `/tekron/register/continue?intent=${encodeURIComponent(intentId)}`;
+          const joinSuffix = initialJoinParam ? `&join=${encodeURIComponent(initialJoinParam)}` : '';
+          const ret = `/tekron/register/continue?intent=${encodeURIComponent(intentId)}${joinSuffix}`;
           router.replace(`/tekron/sign-in?returnTo=${encodeURIComponent(ret)}`);
           return;
         }
@@ -134,11 +138,8 @@ function ContinueRegistrationContent() {
           return;
         }
         if (payload?.intent?.status === 'COMPLETED' && payload?.intent?.registrationId) {
-          setResultInfo({
-            registrationId: payload.intent.registrationId,
-            status: 'REGISTERED',
-          });
-          setState('SUBMITTED');
+          setError('This registration request was already submitted. Check My Tekron for its current status.');
+          setState('ERROR');
           return;
         }
         if (!payload.profileCompleted || !payload.termsCurrent) {
@@ -158,7 +159,7 @@ function ContinueRegistrationContent() {
     return () => {
       active = false;
     };
-  }, [intentId, reloadTick, router]);
+  }, [intentId, initialJoinParam, reloadTick, router]);
 
   const handleConfirmRegistration = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -277,7 +278,7 @@ function ContinueRegistrationContent() {
         <OnboardingModal
           open
           mode={data.profileCompleted ? 'terms' : 'profile'}
-          onClose={() => {}}
+          onClose={() => router.push(`/tekron/${data.event.slug}`)}
           onComplete={reload}
         />
       </main>
@@ -374,10 +375,20 @@ function ContinueRegistrationContent() {
           </div>
           {data.event.seatsLeft !== null && data.event.seatsLeft !== undefined && (
             <div className="flex justify-between">
-              <dt className="text-zinc-400">Seats Remaining</dt>
+              <dt className="text-zinc-400">
+                {data.event.registrationType === 'TEAM' ? 'Team Slots Remaining' : 'Seats Remaining'}
+              </dt>
               <dd className="font-semibold text-zinc-200">{data.event.seatsLeft}</dd>
             </div>
           )}
+          {data.event.registrationType === 'TEAM' &&
+            data.event.participantsLeft !== null &&
+            data.event.participantsLeft !== undefined && (
+              <div className="flex justify-between">
+                <dt className="text-zinc-400">Participant Slots Remaining</dt>
+                <dd className="font-semibold text-zinc-200">{data.event.participantsLeft}</dd>
+              </div>
+            )}
         </dl>
 
         {data.event.seatsLeft === 0 && (
