@@ -72,13 +72,19 @@ export function CheckInScanner({ disabled, processing, onScanToken }: CheckInSca
 
   useEffect(() => {
     if (!cameraActive || disabled) return;
+    if (videoRef.current && streamRef.current && videoRef.current.srcObject !== streamRef.current) {
+      videoRef.current.srcObject = streamRef.current;
+      void videoRef.current.play()?.catch?.(() => {});
+    }
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let zxingControls: { stop: () => void } | null = null;
 
     const ctor = (window as unknown as { BarcodeDetector?: BarcodeDetectorCtor }).BarcodeDetector;
     if (ctor) {
-      setDecoderMode('native');
+      const modeTimer = window.setTimeout(() => {
+        if (!cancelled) setDecoderMode('native');
+      }, 0);
       const detector = new ctor({ formats: ['qr_code'] });
       const tick = async () => {
         if (cancelled) return;
@@ -96,8 +102,15 @@ export function CheckInScanner({ disabled, processing, onScanToken }: CheckInSca
         }
       };
       timer = setTimeout(() => void tick(), 250);
+      return () => {
+        cancelled = true;
+        window.clearTimeout(modeTimer);
+        if (timer) clearTimeout(timer);
+      };
     } else {
-      setDecoderMode('zxing');
+      const modeTimer = window.setTimeout(() => {
+        if (!cancelled) setDecoderMode('zxing');
+      }, 0);
       import('@zxing/browser')
         .then(async ({ BrowserQRCodeReader }) => {
           if (cancelled || !videoRef.current) return;
@@ -118,19 +131,18 @@ export function CheckInScanner({ disabled, processing, onScanToken }: CheckInSca
             );
           }
         });
-    }
-
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-      if (zxingControls) {
-        try {
-          zxingControls.stop();
-        } catch {
-          // Ignore cleanup errors
+      return () => {
+        cancelled = true;
+        window.clearTimeout(modeTimer);
+        if (zxingControls) {
+          try {
+            zxingControls.stop();
+          } catch {
+            // Ignore cleanup errors
+          }
         }
-      }
-    };
+      };
+    }
   }, [cameraActive, disabled, handleDecodedValue]);
 
   const startCamera = async () => {
@@ -189,7 +201,7 @@ export function CheckInScanner({ disabled, processing, onScanToken }: CheckInSca
         <div>
           <h2 className="text-base font-bold text-white">QR Ticket Scanner</h2>
           <p className="text-xs text-zinc-400">
-            Scan participant&apos;s rotating 30s QR pass or use a USB QR reader.
+            Scan participant&apos;s Tekron entry pass QR or use a USB QR reader.
             {decoderMode === 'zxing' ? ' (Cross-browser ZXing decoder active)' : ''}
           </p>
         </div>
@@ -245,7 +257,7 @@ export function CheckInScanner({ disabled, processing, onScanToken }: CheckInSca
           value={manualToken}
           onChange={(e) => setManualToken(e.target.value)}
           disabled={disabled || processing}
-          placeholder="Paste or scan QR token (uuid.hmac)"
+          placeholder="Paste or scan ticket token"
           aria-label="QR token input"
           className="min-w-[220px] flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-xs text-white focus:border-blue-500 focus:outline-none"
         />

@@ -47,7 +47,7 @@ func checkWebhookReuse(ctx context.Context, t *testing.T, admin, worker *pgxpool
 	routes.Route("/v1", func(r chi.Router) {
 		authn := func(next http.Handler) http.Handler { return next }
 		payment.NewHandler(app, runtime, payment.FakeGateway{WebhookSecret: secret}).MountRoutes(r, authn)
-		tekronreg.NewHandler(app, runtime).MountRoutes(r, authn)
+		tekronreg.NewHandler(app, runtime).MountRoutes(r, authn, authn)
 	})
 	hold, err := admin.Begin(ctx)
 	if err != nil {

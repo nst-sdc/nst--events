@@ -99,8 +99,11 @@ export function EventStaffManager({ festId, events }: EventStaffManagerProps) {
   useEffect(() => {
     if (!effectiveEventId) return;
     let active = true;
-    tekronFetch(`/v1/staff/events/${effectiveEventId}/staff`)
-      .then(async (res) => {
+    const load = async () => {
+      setLoading(true);
+      setFeedback(null);
+      try {
+        const res = await tekronFetch(`/v1/staff/events/${effectiveEventId}/staff`);
         if (!active) return;
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
@@ -116,12 +119,16 @@ export function EventStaffManager({ festId, events }: EventStaffManagerProps) {
         if (!active) return;
         setStaff(Array.isArray(data?.staff) ? data.staff : []);
         setEligible(Array.isArray(data?.eligibleMembers) ? data.eligibleMembers : []);
-      })
-      .catch(() => {
+      } catch {
         if (active) setFeedback({ ok: false, text: 'Network error while loading event volunteers.' });
-      });
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    const timer = window.setTimeout(() => void load(), 0);
     return () => {
       active = false;
+      window.clearTimeout(timer);
     };
   }, [effectiveEventId]);
 

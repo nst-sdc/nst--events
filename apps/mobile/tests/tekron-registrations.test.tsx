@@ -63,7 +63,11 @@ const registered = {
   ticketCode: 'TEST-1',
   startTime: '2027-01-29T05:30:00Z',
 };
-const ready = { completed: true, currentTermsVersion: 1, profile: { terms_version: 1 } };
+const ready = {
+  completed: true,
+  currentTermsVersion: 1,
+  profile: { terms_version: 1, terms_accepted_at: '2026-12-24T00:00:00Z' },
+};
 const press = async (label: string) => fireEvent.press(await screen.findByText(label));
 async function mount() {
   useAuthStore.setState({ userId: 'test-member', isLoggedIn: true });
@@ -104,16 +108,40 @@ async function selectEvent(team: boolean, complete: boolean) {
   return dispose;
 }
 
-it('saves onboarding with consent and waits for an explicit solo confirmation', async () => {
-  const dispose = await selectEvent(false, false);
+it('saves minimal onboarding with prefilled Google name, optional fields empty, and mandatory consent', async () => {
+  vi.mocked(apiClient)
+    .mockReset()
+    .mockResolvedValueOnce(config)
+    .mockResolvedValueOnce({ registrations: [] })
+    .mockResolvedValueOnce({
+      events: [
+        {
+          id: 'e',
+          title: 'Design',
+          start_time: registered.startTime,
+          registration_type: 'INDIVIDUAL',
+          registration_state: 'OPEN',
+          is_paid: false,
+          price_paise: 0,
+        },
+      ],
+    })
+    .mockResolvedValueOnce({
+      completed: false,
+      currentTermsVersion: 1,
+      profile: { terms_version: 0, full_name: 'Google User' },
+    });
+  const dispose = await mount();
+  await press('My Tekron registrations');
+  await press('Browse Tekron events');
+  await press('Design ·');
   await screen.findByText('Save profile');
-  for (const [field, value] of [
-    ['Full name', 'Test Person'],
-    ['Organisation', 'Campus'],
-    ['Phone', '9000000000'],
-  ]) {
-    fireEvent.changeText(screen.getByPlaceholderText(field), value);
-  }
+  const nameInput = screen.getByPlaceholderText('Full name');
+  expect((document.querySelector('input[placeholder="Full name"]') as HTMLInputElement).value).toBe('Google User');
+  fireEvent.changeText(nameInput, 'Edited Person');
+  // Terms unchecked blocks submit even with valid name.
+  const saveBtn = document.querySelector('button[aria-disabled="true"], button:disabled');
+  expect(saveBtn?.textContent).toContain('Save profile');
   await press('I accept');
   vi.mocked(apiClient)
     .mockResolvedValueOnce({})
@@ -124,20 +152,21 @@ it('saves onboarding with consent and waits for an explicit solo confirmation', 
   expect(apiClient).toHaveBeenCalledWith('/v1/me/profile', {
     method: 'PATCH',
     body: JSON.stringify({
-      fullName: 'Test Person',
-      organisationName: 'Campus',
-      phone: '9000000000',
+      fullName: 'Edited Person',
+      organisationName: '',
+      phone: '',
+      yearOrRole: null,
       acceptTerms: true,
     }),
   });
-  expect(apiClient).toHaveBeenCalledTimes(7);
+  expect(apiClient).toHaveBeenCalledTimes(8);
   vi.mocked(apiClient)
     .mockResolvedValueOnce({ status: 'WAITLISTED' })
     .mockResolvedValueOnce({ registrations: [{ ...registered, status: 'WAITLISTED' }] });
   await press('Confirm registration');
   await screen.findByText('Added to the waitlist');
   expect(apiClient).toHaveBeenCalledWith('/v1/tekron/events/e/register', { method: 'POST', body: '{}' });
-  expect(screen.queryByText('Show live pass')).toBeNull();
+  expect(screen.queryByText('Show entry pass')).toBeNull();
   await dispose();
 });
 
@@ -171,26 +200,27 @@ it.each([true, false])(
   },
 );
 
-it('rejects a mismatched pass, renders a live QR on retry and confirms cancellation before release', async () => {
+it('rejects a malformed pass, renders a static QR on retry and confirms cancellation before release', async () => {
+  const validToken = '0123456789abcdef0123456789abcdef';
   vi.mocked(apiClient)
     .mockReset()
     .mockResolvedValueOnce(config)
     .mockResolvedValueOnce({ registrations: [registered] })
-    .mockResolvedValueOnce({ token: 'other.123456', refreshInMs: 25000 })
-    .mockResolvedValueOnce({ token: 'r.123456', refreshInMs: 25000 })
+    .mockResolvedValueOnce({ token: 'other.123456' })
+    .mockResolvedValueOnce({ token: validToken })
     .mockResolvedValueOnce({ refundQueued: true })
     .mockResolvedValueOnce({ registrations: [] });
   const dispose = await mount();
   await press('My Tekron registrations');
-  await press('Show live pass');
-  await screen.findByText('Retry live pass');
+  await press('Show entry pass');
+  await screen.findByText('Retry entry pass');
   await React.act(async () => {
-    fireEvent.press(screen.getByText('Retry live pass'));
+    fireEvent.press(screen.getByText('Retry entry pass'));
   });
-  await waitFor(() => expect(screen.getByLabelText('Live Tekron QR pass')).toBeTruthy());
+  await waitFor(() => expect(screen.getByLabelText('Tekron event entry pass QR')).toBeTruthy());
   expect(apiClient).toHaveBeenLastCalledWith('/v1/me/tickets/r/secret?format=qr', expect.anything());
-  expect(document.body.textContent).not.toContain('r.123456');
-  await press('Hide live pass');
+  expect(document.body.textContent).not.toContain(validToken);
+  await press('Hide entry pass');
   await press('Cancel booking');
   await press('Keep booking');
   expect(apiClient).toHaveBeenCalledTimes(4);
@@ -228,41 +258,25 @@ it.each(['http://qa.invalid', 'https://a@b', 'https://a\\b', 'https://a:bad', 'h
   (origin) => expect(checkoutDestination(origin)).toBeNull(),
 );
 
-it('clears a pass on background, rejects expired material and aborts on logout', async () => {
-  const state = vi.spyOn(AppState, 'addEventListener');
-  const pass = { token: 'r.123456', refreshInMs: 25000 };
+it('aborts pending static pass fetch on logout without rotating timers', async () => {
+  const validToken = '0123456789abcdef0123456789abcdef';
   vi.mocked(apiClient)
     .mockReset()
     .mockResolvedValueOnce(config)
     .mockResolvedValueOnce({ registrations: [registered] })
-    .mockResolvedValueOnce(pass)
-    .mockImplementationOnce(async () => {
-      vi.advanceTimersByTime(26000);
-      return pass;
-    })
-    .mockResolvedValueOnce(pass);
+    .mockResolvedValueOnce({ token: validToken });
   const dispose = await mount();
   try {
     await press('My Tekron registrations');
-    await screen.findByText('Show live pass');
-    await React.act(async () => fireEvent.press(screen.getByText('Show live pass')));
-    await waitFor(() => expect(screen.getByLabelText('Live Tekron QR pass')).toBeTruthy());
-    const change = state.mock.calls.find(([name]) => name === 'change')![1];
-    vi.useFakeTimers();
-    React.act(() => change('background'));
-    expect(document.querySelector('[aria-label="Live Tekron QR pass"]')).toBeNull();
-    await React.act(async () => change('active'));
-    expect(document.querySelector('[aria-label="Live Tekron QR pass"]')).toBeNull();
-    await React.act(async () => vi.advanceTimersByTimeAsync(1000).then(() => undefined));
-    expect(screen.getByLabelText('Live Tekron QR pass')).toBeTruthy();
+    await screen.findByText('Show entry pass');
+    await React.act(async () => fireEvent.press(screen.getByText('Show entry pass')));
+    await waitFor(() => expect(screen.getByLabelText('Tekron event entry pass QR')).toBeTruthy());
     const options = vi.mocked(apiClient).mock.calls.at(-1)![1];
     expect(options?.cache).toBe('no-store');
     React.act(() => useAuthStore.setState({ userId: null, isLoggedIn: false }));
     expect(options?.signal?.aborted).toBe(true);
-    expect(document.querySelector('[aria-label="Live Tekron QR pass"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Tekron event entry pass QR"]')).toBeNull();
   } finally {
-    vi.useRealTimers();
-    state.mockRestore();
     await dispose();
   }
 });
@@ -276,6 +290,36 @@ it('submits only once while the first booking is pending', async () => {
     fireEvent.press(button);
     expect(apiClient).toHaveBeenCalledTimes(1);
   } finally {
+    await dispose();
+  }
+});
+
+it('loads /v1/me/profile and displays permanent profile QR when toggled', async () => {
+  const token = '0123456789abcdef0123456789abcdef';
+  vi.stubEnv('EXPO_PUBLIC_WEB_APP_URL', 'https://events.nstsdc.org');
+  vi.mocked(apiClient)
+    .mockReset()
+    .mockResolvedValueOnce(config)
+    .mockResolvedValueOnce({ registrations: [] })
+    .mockResolvedValueOnce({
+      completed: true,
+      currentTermsVersion: 1,
+      profile: { terms_version: 1, public_token: token },
+    });
+
+  const dispose = await mount();
+  try {
+    await press('My Tekron registrations');
+    await press('My profile QR');
+    await waitFor(() =>
+      expect(screen.getByLabelText('Permanent Tekron profile QR code')).toBeTruthy(),
+    );
+    expect(screen.getByText(`https://events.nstsdc.org/tekron/p/${token}`)).toBeTruthy();
+    expect(apiClient).toHaveBeenCalledWith('/v1/me/profile', expect.anything());
+    await press('Hide profile QR');
+    expect(() => screen.getByLabelText('Permanent Tekron profile QR code')).toThrow();
+  } finally {
+    vi.unstubAllEnvs();
     await dispose();
   }
 });

@@ -3,9 +3,11 @@
 import Link from 'next/link';
 import React, { useCallback, useEffect, useState } from 'react';
 import { CheckInScanner } from '../../../../../components/tekron/CheckInScanner';
+import { ProfileAvatar } from '../../../../../components/tekron/ProfileAvatar';
 import { TekronAuthButton } from '../../../../../components/tekron/TekronAuthButton';
 import { API_BASE_URL } from '../../../../../lib/api';
 import { tekronFetch } from '../../../../../lib/tekron-fetch';
+import { safeExternalUrl } from '../../../../../lib/utils';
 
 interface StaffEvent {
   id: string;
@@ -39,10 +41,20 @@ interface CheckInBanner {
   title: string;
   message: string;
   participantName?: string;
+  photoUrl?: string | null;
   eventName?: string;
   ticketCode?: string | null;
   method?: string;
   serverTime?: string;
+}
+
+const STATIC_TICKET_TOKEN_PATTERN = /^[a-z0-9]{32,64}$/;
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'T';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
 interface RecentCheckIn {
@@ -64,8 +76,8 @@ function formatCheckInError(status: number, data: { code?: string; detail?: stri
     return 'SELF_CHECK_IN: You cannot check yourself in. Another volunteer must scan your ticket.';
   }
   if (status === 403) return detail || 'You do not have check-in permission for this event.';
-  if (combined.includes('ALREADY_CHECKED_IN')) return detail || 'Participant is already checked in.';
-  if (combined.includes('EXPIRED_TICKET')) return 'QR code expired. Ask participant to refresh their ticket.';
+  if (combined.includes('ALREADY_CHECKED_IN')) return 'Already Checked In.';
+  if (combined.includes('INVALID_TICKET')) return 'Invalid QR ticket token.';
   if (combined.includes('OUTSIDE_WINDOW')) return 'Check-in window is not active for this event.';
   if (combined.includes('NOT_REGISTERED')) return 'Ticket or registration was not found.';
   if (combined.includes('WRONG_EVENT')) return 'This ticket belongs to a different event.';
@@ -211,7 +223,7 @@ export default function TekronStaffCheckInPage() {
       payload: { method: 'QR'; token: string } | { method: 'MANUAL'; registrationId: string; ticketCode?: string | null }
     ) => {
       if (!selectedEventId || processingScan) return;
-      if (payload.method === 'QR' && !payload.token.includes('.')) {
+      if (payload.method === 'QR' && !STATIC_TICKET_TOKEN_PATTERN.test(payload.token.trim())) {
         setBanner({
           ok: false,
           title: 'Invalid QR Token',
@@ -255,6 +267,7 @@ export default function TekronStaffCheckInPage() {
           title: 'Checked In',
           message: `${item.name} (${item.organisation}) checked in successfully.`,
           participantName: item.name,
+          photoUrl: safeExternalUrl(data.photoUrl, true),
           eventName: selectedEvent?.title,
           ticketCode: payload.method === 'MANUAL' ? payload.ticketCode : undefined,
           method: item.method,
@@ -468,16 +481,23 @@ export default function TekronStaffCheckInPage() {
                 </div>
                 <p className="mt-1 text-sm">{banner.message}</p>
                 {banner.ok && banner.participantName && (
-                  <p className="mt-1 text-xs opacity-90">
-                    {banner.participantName}
-                    {banner.eventName ? ` • ${banner.eventName}` : ''}
-                    {banner.ticketCode ? ` • Ticket ${banner.ticketCode}` : ''}
-                    {banner.serverTime
-                      ? ` • ${new Date(banner.serverTime).toLocaleTimeString('en-IN', {
-                          timeZone: 'Asia/Kolkata',
-                        })}`
-                      : ''}
-                  </p>
+                  <div className="mt-3 flex items-center gap-3">
+                    <ProfileAvatar
+                      src={banner.photoUrl ?? null}
+                      alt={banner.participantName}
+                      initials={getInitials(banner.participantName)}
+                    />
+                    <p className="text-xs opacity-90">
+                      {banner.participantName}
+                      {banner.eventName ? ` • ${banner.eventName}` : ''}
+                      {banner.ticketCode ? ` • Ticket ${banner.ticketCode}` : ''}
+                      {banner.serverTime
+                        ? ` • ${new Date(banner.serverTime).toLocaleTimeString('en-IN', {
+                            timeZone: 'Asia/Kolkata',
+                          })}`
+                        : ''}
+                    </p>
+                  </div>
                 )}
               </div>
             )}

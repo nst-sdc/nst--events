@@ -58,6 +58,33 @@ func RunFormReleaseSweep(ctx context.Context, qtxFactory func(context.Context, f
 	return enqueued, err
 }
 
+// RunExpiredPaymentReservationCleanup deletes definitively expired payment_order_reservations
+// rows that have no active hold, captured/confirmed payment, or uncertain submission.
+func RunExpiredPaymentReservationCleanup(
+	ctx context.Context,
+	qtxFactory func(context.Context, func(pgx.Tx, *sqlc.Queries) error) error,
+	ttlSeconds, batchSize int,
+	logger *slog.Logger,
+) (int, error) {
+	if ttlSeconds <= 0 {
+		ttlSeconds = 1800
+	}
+	if batchSize <= 0 {
+		batchSize = 100
+	}
+	var cleaned int
+	err := qtxFactory(ctx, func(tx pgx.Tx, _ *sqlc.Queries) error {
+		return tx.QueryRow(ctx, `SELECT public.tekron_cleanup_expired_payment_reservations($1, $2)`, ttlSeconds, batchSize).Scan(&cleaned)
+	})
+	if err != nil {
+		return 0, fmt.Errorf("cleanup expired payment reservations: %w", err)
+	}
+	if cleaned > 0 && logger != nil {
+		logger.InfoContext(ctx, "expired payment reservations cleaned up", slog.Int("count", cleaned), slog.Int("ttl_seconds", ttlSeconds))
+	}
+	return cleaned, nil
+}
+
 // RunRateLimitOverridesPurge deletes expired rate_limit_overrides rows.
 func RunRateLimitOverridesPurge(ctx context.Context, q *sqlc.Queries) (int64, error) {
 	return q.PurgeExpiredRateLimitOverrides(ctx)

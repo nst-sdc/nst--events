@@ -182,10 +182,54 @@ func (h *Handler) updateEventTimings(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, result)
 }
 
+func authorizedFestIDsForCap(subj festauthz.Subject, cap festauthz.Capability, requested *uuid.UUID, denyMsg string) ([]uuid.UUID, error) {
+	if requested != nil {
+		if !festauthz.Allow(subj, cap, festauthz.Target{FestID: *requested}) {
+			return nil, httputil.Forbidden(denyMsg)
+		}
+		return []uuid.UUID{*requested}, nil
+	}
+	seen := make(map[uuid.UUID]struct{}, len(subj.Memberships))
+	ids := make([]uuid.UUID, 0, len(subj.Memberships))
+	for _, m := range subj.Memberships {
+		if m.FestID == uuid.Nil {
+			continue
+		}
+		if _, ok := seen[m.FestID]; ok {
+			continue
+		}
+		if festauthz.Allow(subj, cap, festauthz.Target{FestID: m.FestID}) {
+			seen[m.FestID] = struct{}{}
+			ids = append(ids, m.FestID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, httputil.Forbidden(denyMsg)
+	}
+	return ids, nil
+}
+
+func parseOptionalFestID(r *http.Request) (*uuid.UUID, error) {
+	raw := strings.TrimSpace(r.URL.Query().Get("festId"))
+	if raw == "" {
+		return nil, nil
+	}
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		return nil, httputil.BadRequest("Valid festId is required")
+	}
+	return &id, nil
+}
+
 func (h *Handler) listStaffAuditLogs(w http.ResponseWriter, r *http.Request) {
 	uid, err := httputil.RequireUserID(r)
 	if err != nil {
 		httputil.HandleError(w, err)
+		return
+	}
+	requestedFestID, pErr := parseOptionalFestID(r)
+	if pErr != nil {
+		httputil.HandleError(w, pErr)
 		return
 	}
 	ctx := r.Context()
@@ -205,16 +249,63 @@ func (h *Handler) listStaffAuditLogs(w http.ResponseWriter, r *http.Request) {
 		if sErr != nil {
 			return sErr
 		}
-		if !festauthz.Allow(subj, festauthz.CapViewAuditLogs, festauthz.Target{}) {
-			return httputil.Forbidden("Audit log access requires SRC_2YR, SRC_1YR, HEAD, or SUBHEAD role")
+		festIDs, aErr := authorizedFestIDsForCap(subj, festauthz.CapViewAuditLogs, requestedFestID, "Audit log access requires SRC_2YR, SRC_1YR, HEAD, or SUBHEAD role")
+		if aErr != nil {
+			return aErr
+		}
+		festIDStrs := make([]string, 0, len(festIDs))
+		for _, id := range festIDs {
+			festIDStrs = append(festIDStrs, id.String())
 		}
 		rows, qErr := tx.Query(ctx, `
-			SELECT id, actor_id, action, entity_type, entity_id,
-			       COALESCE(previous_state, '{}'::jsonb), COALESCE(new_state, '{}'::jsonb), created_at
-			FROM audit_logs
-			ORDER BY created_at DESC
+			SELECT al.id, al.actor_id, al.action, al.entity_type, al.entity_id,
+			       COALESCE(al.previous_state, '{}'::jsonb), COALESCE(al.new_state, '{}'::jsonb), al.created_at
+			FROM audit_logs al
+			WHERE (
+				(al.entity_type IN ('EVENT', 'TEKRON_EVENT', 'TEKRON_POINTS') AND EXISTS (
+					SELECT 1 FROM events e WHERE e.id = al.entity_id AND e.fest_id = ANY($1::uuid[])
+				))
+				OR (al.entity_type = 'TEKRON_EVENT' AND (
+					EXISTS (SELECT 1 FROM sponsors s WHERE s.id = al.entity_id AND s.fest_id = ANY($1::uuid[]))
+					OR EXISTS (SELECT 1 FROM schedule_items si WHERE si.id = al.entity_id AND si.fest_id = ANY($1::uuid[]))
+					OR EXISTS (SELECT 1 FROM faq_items fi WHERE fi.id = al.entity_id AND fi.fest_id = ANY($1::uuid[]))
+				))
+				OR (al.entity_type = 'TEKRON_RESULT' AND EXISTS (
+					SELECT 1 FROM fest_results fr JOIN events e ON e.id = fr.event_id
+					WHERE fr.id = al.entity_id AND e.fest_id = ANY($1::uuid[])
+				))
+				OR (al.entity_type = 'TEKRON_RESULT_ENTRY' AND EXISTS (
+					SELECT 1 FROM fest_result_entries fre
+					JOIN fest_results fr ON fr.id = fre.result_id
+					JOIN events e ON e.id = fr.event_id
+					WHERE fre.id = al.entity_id AND e.fest_id = ANY($1::uuid[])
+				))
+				OR (al.entity_type = 'TEKRON_PAYMENT' AND EXISTS (
+					SELECT 1 FROM payments p
+					JOIN event_registrations er ON er.id = p.registration_id
+					JOIN events e ON e.id = er.event_id
+					WHERE p.id = al.entity_id AND e.fest_id = ANY($1::uuid[])
+				))
+				OR (al.entity_type = 'CHECK_IN' AND EXISTS (
+					SELECT 1 FROM check_ins ci
+					JOIN events e ON e.id = ci.event_id
+					WHERE ci.id = al.entity_id AND e.fest_id = ANY($1::uuid[])
+				))
+				OR (al.entity_type = 'EVENT_REGISTRATION' AND EXISTS (
+					SELECT 1 FROM event_registrations er
+					JOIN events e ON e.id = er.event_id
+					WHERE er.id = al.entity_id AND e.fest_id = ANY($1::uuid[])
+				))
+				OR (al.entity_type IN ('TEKRON_RESULT', 'TEKRON_RESULT_ENTRY', 'TEKRON_PAYMENT', 'CHECK_IN', 'EVENT_REGISTRATION', 'TEKRON_POINTS')
+					AND al.new_state ? 'eventId'
+					AND EXISTS (
+						SELECT 1 FROM events e
+						WHERE e.id::text = al.new_state->>'eventId' AND e.fest_id = ANY($1::uuid[])
+					))
+			)
+			ORDER BY al.created_at DESC
 			LIMIT 200
-		`)
+		`, festIDStrs)
 		if qErr != nil {
 			return qErr
 		}
@@ -241,6 +332,11 @@ func (h *Handler) listStaffRefunds(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, err)
 		return
 	}
+	requestedFestID, pErr := parseOptionalFestID(r)
+	if pErr != nil {
+		httputil.HandleError(w, pErr)
+		return
+	}
 	ctx := r.Context()
 	type refundRow struct {
 		ID              uuid.UUID `json:"id"`
@@ -260,8 +356,13 @@ func (h *Handler) listStaffRefunds(w http.ResponseWriter, r *http.Request) {
 		if sErr != nil {
 			return sErr
 		}
-		if !festauthz.Allow(subj, festauthz.CapViewRefundHistory, festauthz.Target{}) {
-			return httputil.Forbidden("Refund history requires SRC_2YR, SRC_1YR, HEAD, or SUBHEAD role")
+		festIDs, aErr := authorizedFestIDsForCap(subj, festauthz.CapViewRefundHistory, requestedFestID, "Refund history requires SRC_2YR, SRC_1YR, HEAD, or SUBHEAD role")
+		if aErr != nil {
+			return aErr
+		}
+		festIDStrs := make([]string, 0, len(festIDs))
+		for _, id := range festIDs {
+			festIDStrs = append(festIDStrs, id.String())
 		}
 		rows, qErr := tx.Query(ctx, `
 			SELECT p.id, p.registration_id, e.id, e.title, p.amount_paise, p.status::text,
@@ -270,9 +371,10 @@ func (h *Handler) listStaffRefunds(w http.ResponseWriter, r *http.Request) {
 			JOIN event_registrations r ON r.id = p.registration_id
 			JOIN events e ON e.id = r.event_id
 			WHERE p.status IN ('REFUND_PENDING', 'REFUNDED')
+			  AND e.fest_id = ANY($1::uuid[])
 			ORDER BY p.updated_at DESC
 			LIMIT 200
-		`)
+		`, festIDStrs)
 		if qErr != nil {
 			return qErr
 		}

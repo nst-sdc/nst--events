@@ -26,6 +26,9 @@ export function TekronFooter() {
           <Link href="/tekron/me" className="hover:text-white transition-colors">
             My Tekron
           </Link>
+          <Link href="/tekron/support" className="hover:text-white transition-colors">
+            Support
+          </Link>
           <Link href="/tekron/sign-in" className="hover:text-white transition-colors">
             Sign In
           </Link>

@@ -93,13 +93,28 @@ func (h *Handler) verifyCertificate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	var cert sqlc.GetCertificateByIDRow
-	err = database.WithSystemTx(ctx, h.pool, func(_ pgx.Tx, q *sqlc.Queries) error {
-		row, qErr := q.GetCertificateByID(ctx, certID)
+	var (
+		id             uuid.UUID
+		nameSnapshot   string
+		eventTitle     string
+		eventStartTime time.Time
+		kind           string
+		placementLabel *string
+		issuedAt       time.Time
+		revokedAt      *time.Time
+	)
+	err = database.WithSystemTx(ctx, h.pool, func(tx pgx.Tx, _ *sqlc.Queries) error {
+		qErr := tx.QueryRow(ctx, `
+			SELECT id, name_snapshot, event_title, event_start_time, kind::text,
+			       placement_label, issued_at, revoked_at
+			FROM public.tekron_verify_certificate($1)
+		`, certID).Scan(
+			&id, &nameSnapshot, &eventTitle, &eventStartTime, &kind,
+			&placementLabel, &issuedAt, &revokedAt,
+		)
 		if errors.Is(qErr, pgx.ErrNoRows) {
 			return httputil.NotFound("Certificate not found")
 		}
-		cert = row
 		return qErr
 	})
 	if err != nil {
@@ -107,29 +122,19 @@ func (h *Handler) verifyCertificate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	status := "VALID"
-	var revokeReason *string
-	if cert.RevokedAt.Valid {
+	if revokedAt != nil {
 		status = "REVOKED"
-		_ = database.WithSystemTx(ctx, h.pool, func(tx pgx.Tx, _ *sqlc.Queries) error {
-			return tx.QueryRow(ctx, `SELECT revoke_reason FROM certificates WHERE id = $1`, certID).Scan(&revokeReason)
-		})
-	}
-	var revokedAt *time.Time
-	if cert.RevokedAt.Valid {
-		tVal := cert.RevokedAt.Time
-		revokedAt = &tVal
 	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"status":         status,
-		"id":             cert.ID,
-		"name":           cert.NameSnapshot,
-		"eventTitle":     cert.EventTitle,
-		"eventStartTime": cert.EventStartTime,
-		"kind":           cert.Kind,
-		"placementLabel": cert.PlacementLabel,
-		"issuedAt":       cert.IssuedAt,
+		"id":             id,
+		"name":           nameSnapshot,
+		"eventTitle":     eventTitle,
+		"eventStartTime": eventStartTime,
+		"kind":           kind,
+		"placementLabel": placementLabel,
+		"issuedAt":       issuedAt,
 		"revokedAt":      revokedAt,
-		"revokeReason":   revokeReason,
 	})
 }
 
@@ -226,19 +231,43 @@ func (h *Handler) issueForEvent(w http.ResponseWriter, r *http.Request) {
 		if !allowed {
 			return httputil.Forbidden("Staff permission required")
 		}
-		tag, execErr := tx.Exec(ctx, `
-			INSERT INTO certificates (id, event_id, user_id, kind, name_snapshot, issued_at)
-			SELECT gen_random_uuid(), $1, ci.user_id, 'PARTICIPATION', u.full_name, $2
-			FROM check_ins ci
-			JOIN event_registrations r ON r.id = ci.registration_id AND r.registration_status = 'REGISTERED'
-			JOIN users u ON u.id = ci.user_id AND u.deleted_at IS NULL
-			WHERE ci.event_id = $1
-			ON CONFLICT (event_id, user_id, kind) DO NOTHING
-		`, eventID, time.Now().UTC())
-		if execErr != nil {
-			return execErr
+		var certEnabled bool
+		var endTime time.Time
+		if qErr := tx.QueryRow(ctx, `
+			SELECT cert_enabled, end_time
+			FROM events
+			WHERE id = $1 AND deleted_at IS NULL
+		`, eventID).Scan(&certEnabled, &endTime); qErr != nil {
+			if errors.Is(qErr, pgx.ErrNoRows) {
+				return httputil.NotFound("Event not found")
+			}
+			return qErr
 		}
-		issuedCount = tag.RowsAffected()
+		if !certEnabled {
+			return httputil.Conflict("CERTIFICATES_DISABLED", "Certificates are not enabled for this event")
+		}
+		if time.Now().UTC().Before(endTime) {
+			return httputil.Conflict("EVENT_NOT_ENDED", "Certificates can only be issued after the event has ended")
+		}
+		var count int32
+		if iErr := tx.QueryRow(ctx, `
+			SELECT public.tekron_issue_participation_certificates($1, $2, $3)
+		`, eventID, uid, r.RemoteAddr).Scan(&count); iErr != nil {
+			msg := iErr.Error()
+			switch {
+			case strings.Contains(msg, "UNAUTHORIZED"), strings.Contains(msg, "ACTOR_MISMATCH"), strings.Contains(msg, "FORBIDDEN"):
+				return httputil.Forbidden("Staff permission required")
+			case strings.Contains(msg, "CERTIFICATES_DISABLED"):
+				return httputil.Conflict("CERTIFICATES_DISABLED", "Certificates are not enabled for this event")
+			case strings.Contains(msg, "EVENT_NOT_ENDED"):
+				return httputil.Conflict("EVENT_NOT_ENDED", "Certificates can only be issued after the event has ended")
+			case strings.Contains(msg, "EVENT_NOT_FOUND"):
+				return httputil.NotFound("Event not found")
+			default:
+				return fmt.Errorf("issue participation certificates: %w", iErr)
+			}
+		}
+		issuedCount = int64(count)
 		return nil
 	})
 	if err != nil {

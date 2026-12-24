@@ -74,17 +74,17 @@ describe('Tekron Staff Check-In Dashboard', () => {
       expect(screen.getByText('30%')).toBeTruthy();
     });
 
-    // Invalid QR token (missing dot separator)
+    // Invalid QR token (legacy rotating format with dot separator)
     const tokenInput = screen.getByLabelText('QR token input');
-    fireEvent.change(tokenInput, { target: { value: 'invalid-no-dot' } });
+    fireEvent.change(tokenInput, { target: { value: 'invalid.no-dot' } });
     fireEvent.submit(tokenInput.closest('form')!);
     expect(screen.getByText('Invalid QR Token')).toBeTruthy();
 
-    // Valid format token returning ALREADY_CHECKED_IN
-    fireEvent.change(tokenInput, { target: { value: 'reg-1.abcdef1234567890' } });
+    // Valid static opaque token returning ALREADY_CHECKED_IN
+    fireEvent.change(tokenInput, { target: { value: '0123456789abcdef0123456789abcdef' } });
     fireEvent.submit(tokenInput.closest('form')!);
     await waitFor(() => {
-      expect(screen.getByText('Already checked in at 9:15AM')).toBeTruthy();
+      expect(screen.getByText('Already Checked In.')).toBeTruthy();
     });
   });
 
@@ -236,23 +236,53 @@ describe('Tekron Staff Check-In Dashboard', () => {
     });
   });
 
-  it('matches Go shared QR test vector using WebCrypto HMAC-SHA256', async () => {
-    const secret = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
-    const regId = '11111111-2222-3333-4444-555555555555';
-    const step = Math.floor(1797695550 / 30);
-    const enc = new TextEncoder();
-    const key = await crypto.subtle.importKey(
-      'raw',
-      enc.encode(secret),
-      { name: 'HMAC', hash: 'SHA-256' },
-      false,
-      ['sign']
-    );
-    const sig = await crypto.subtle.sign('HMAC', key, enc.encode(`${regId}:${step}`));
-    const hex = Array.from(new Uint8Array(sig).slice(0, 16), (b) => b.toString(16).padStart(2, '0')).join('');
-    expect(`${regId}.${hex}`).toBe(
-      '11111111-2222-3333-4444-555555555555.144f3ffee9cc14cffd077cbd3ec5d456'
-    );
+  it('displays participant photo and name on successful QR check-in', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/users/me')) return new Response('{}', { status: 401 });
+      if (url.endsWith('/v1/fests/tekron')) {
+        return new Response(JSON.stringify({ fest: { id: 'fest-1' } }), { status: 200 });
+      }
+      if (url.includes('/v1/staff/events')) {
+        return new Response(
+          JSON.stringify({
+            events: [{ id: 'ev-1', title: 'Hackathon', start_time: '2027-01-29T09:00:00Z' }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/check-in-stats')) {
+        return new Response(JSON.stringify({ confirmed_count: 1, checked_in_count: 0 }), { status: 200 });
+      }
+      if (url.includes('/check-ins') && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            checkInId: 'ci-1',
+            name: 'Meera Nair',
+            photoUrl: 'https://images.example.com/meera.png',
+            organisation: 'NST',
+            method: 'QR',
+            serverTime: '2027-01-29T09:30:00Z',
+          }),
+          { status: 201 }
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<TekronStaffCheckInPage />);
+    await waitFor(() => expect(screen.getByText('Hackathon (HIDDEN)')).toBeTruthy());
+
+    const tokenInput = screen.getByLabelText('QR token input');
+    fireEvent.change(tokenInput, { target: { value: '0123456789abcdef0123456789abcdef' } });
+    fireEvent.submit(tokenInput.closest('form')!);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Meera Nair \(NST\) checked in successfully/i)).toBeTruthy();
+      const img = document.querySelector('img[alt="Meera Nair"]');
+      expect(img?.getAttribute('src')).toBe('https://images.example.com/meera.png');
+    });
   });
 
   it('falls back to ZXing when BarcodeDetector is unavailable and stops camera tracks on Stop/unmount', async () => {

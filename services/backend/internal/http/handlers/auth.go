@@ -18,6 +18,8 @@ import (
 	"github.com/nst-sdc/nst--events/services/backend/internal/http/problem"
 )
 
+const mobileOAuthCallbackURL = "nstevents://(auth)/callback"
+
 // AuthHandler serves /auth/* endpoints with Node.js behavioral parity.
 type AuthHandler struct {
 	svc     *auth.Service
@@ -44,6 +46,7 @@ func (h *AuthHandler) Routes() chi.Router {
 	r := chi.NewRouter()
 	r.Get("/google", h.handleGoogleInit)
 	r.Get("/google/callback", h.handleGoogleCallback)
+	r.Post("/mobile/nonce", h.handleMobileNonce)
 	r.Post("/mobile/login-id-token", h.handleMobileLoginIDToken)
 	r.Post("/mobile/exchange", h.handleMobileExchange)
 	r.With(middleware.ValidateClientPlatform).Post("/refresh", h.handleRefresh)
@@ -133,7 +136,7 @@ func (h *AuthHandler) handleGoogleCallback(w http.ResponseWriter, r *http.Reques
 
 		escaped := url.QueryEscape(errCode)
 		if platform == "mobile" {
-			http.Redirect(w, r, "nst-events://(auth)/callback?error="+escaped, http.StatusSeeOther)
+			http.Redirect(w, r, mobileOAuthCallbackURL+"?error="+escaped, http.StatusSeeOther)
 			return
 		}
 		http.Redirect(w, r, resolveAuthErrorRedirect(h.cfg.WebAppURL, errReturnTo, errCode), http.StatusSeeOther)
@@ -222,7 +225,7 @@ func (h *AuthHandler) handleGoogleCallback(w http.ResponseWriter, r *http.Reques
 			fail(r.Context(), cErr, http.StatusInternalServerError)
 			return
 		}
-		http.Redirect(w, r, "nst-events://(auth)/callback?code="+url.QueryEscape(mobileCode), http.StatusSeeOther)
+		http.Redirect(w, r, mobileOAuthCallbackURL+"?code="+url.QueryEscape(mobileCode), http.StatusSeeOther)
 		return
 	}
 
@@ -292,6 +295,26 @@ func resolvePostLoginRedirect(webAppURL, returnTo string, user *auth.UserSummary
 	return base + "/dashboard"
 }
 
+func (h *AuthHandler) handleMobileNonce(w http.ResponseWriter, r *http.Request) {
+	nonce, expiresIn, err := h.svc.CreateMobileNonce(r.Context())
+	if err != nil {
+		if h.logger != nil {
+			h.logger.ErrorContext(r.Context(), "mobile nonce issuance failed",
+				slog.String("request_id", middleware.GetRequestID(r.Context())),
+				slog.String("error", err.Error()),
+			)
+		}
+		writeAuthProblem(w, http.StatusInternalServerError, "INTERNAL_SERVER_ERROR", "Failed to generate OAuth nonce")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"nonce":      nonce,
+		"expires_in": expiresIn,
+	})
+}
+
 func (h *AuthHandler) handleMobileLoginIDToken(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		IDToken string `json:"id_token"`
@@ -308,7 +331,9 @@ func (h *AuthHandler) handleMobileLoginIDToken(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	res, err := h.svc.LoginWithIDToken(r.Context(), body.IDToken, "", middleware.ClientIP(r), r.UserAgent())
+	// Nonce claim is extracted from the verified Google ID token and atomically matched/consumed
+	// against server-issued state; any client-supplied expected nonce is ignored.
+	res, err := h.svc.LoginWithMobileIDToken(r.Context(), body.IDToken, middleware.ClientIP(r), r.UserAgent())
 	if err != nil {
 		h.logEvent(r, auth.EventInput{
 			EventType:     "LOGIN_FAILED",

@@ -57,10 +57,16 @@ export default function TekronStaffEventsPage() {
     if (evRes.ok) {
       const data = await evRes.json();
       setEvents(Array.isArray(data?.events) ? data.events : []);
+      setError(null);
+    } else {
+      const errData = await evRes.json().catch(() => ({}));
+      setError(errData.detail || 'Unable to load Tekron events.');
     }
     if (deptRes.ok) {
       const dData = await deptRes.json();
       setDepartments(Array.isArray(dData?.departments) ? dData.departments : []);
+    } else if (evRes.ok) {
+      setError('Events loaded, but department names could not be fetched.');
     }
   }, []);
 

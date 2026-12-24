@@ -21,6 +21,7 @@ export async function tekronFetch(pathOrUrl: string, init: TekronFetchInit = {})
   const url = pathOrUrl.startsWith('http') ? pathOrUrl : `${API_BASE_URL}${pathOrUrl}`;
   const isAuthEndpoint = url.includes('/auth/refresh') || url.includes('/auth/logout');
   const authStore = getWebAuthStore();
+  const hadSession = Boolean(authStore.accessToken);
 
   // Proactively exchange the HttpOnly refreshToken cookie on first authenticated call after OAuth redirect.
   if (!isAuthEndpoint && !authStore.accessToken && !authStore.isLoggingOut) {
@@ -57,7 +58,7 @@ export async function tekronFetch(pathOrUrl: string, init: TekronFetchInit = {})
         credentials: 'include',
         headers: buildHeaders(refreshed.token),
       });
-    } else if (refreshed.status === 'SESSION_DEAD' && redirectOnSessionDead) {
+    } else if (refreshed.status === 'SESSION_DEAD' && hadSession && redirectOnSessionDead) {
       authStore.logout();
     }
   }

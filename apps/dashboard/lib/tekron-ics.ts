@@ -16,42 +16,63 @@ function formatICSDate(iso: string): string {
   return d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
 }
 
-export function buildEventICS(event: {
+export interface TekronICSEvent {
   id: string;
   title: string;
   startTime: string;
   endTime?: string | null;
   locationName?: string | null;
-}): string {
+}
+
+function buildVEvent(event: TekronICSEvent, stamp: string): string | null {
   const start = formatICSDate(event.startTime);
+  if (!start) return null;
+  const startMs = Date.parse(event.startTime);
   const end = event.endTime
     ? formatICSDate(event.endTime)
-    : formatICSDate(new Date(new Date(event.startTime).getTime() + 2 * 60 * 60 * 1000).toISOString());
+    : formatICSDate(new Date(startMs + 2 * 60 * 60 * 1000).toISOString());
+  if (!end) return null;
 
   return [
-    'BEGIN:VCALENDAR',
-    'VERSION:2.0',
-    'PRODID:-//NST SDC//Tekron 3.0//EN',
-    'CALSCALE:GREGORIAN',
     'BEGIN:VEVENT',
     `UID:tekron-${event.id}@events.nstsdc.org`,
-    `DTSTAMP:${formatICSDate(new Date().toISOString())}`,
+    `DTSTAMP:${stamp}`,
     `DTSTART:${start}`,
     `DTEND:${end}`,
     `SUMMARY:${escapeICS(event.title)} — Tekron 3.0`,
     `LOCATION:${escapeICS(event.locationName || 'NST Campus, Pune')}`,
     'END:VEVENT',
+  ].join('\r\n');
+}
+
+export function buildEventICS(event: TekronICSEvent): string {
+  const vevent = buildVEvent(event, formatICSDate(new Date().toISOString()));
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//NST SDC//Tekron 3.0//EN',
+    'CALSCALE:GREGORIAN',
+    ...(vevent ? [vevent] : []),
     'END:VCALENDAR',
   ].join('\r\n');
 }
 
-export function downloadEventICS(event: {
-  id: string;
-  title: string;
-  startTime: string;
-  endTime?: string | null;
-  locationName?: string | null;
-}): void {
+export function buildScheduleICS(events: TekronICSEvent[]): string {
+  const stamp = formatICSDate(new Date().toISOString());
+  const vevents = events
+    .map((ev) => buildVEvent(ev, stamp))
+    .filter((v): v is string => Boolean(v));
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//NST SDC//Tekron 3.0//EN',
+    'CALSCALE:GREGORIAN',
+    ...vevents,
+    'END:VCALENDAR',
+  ].join('\r\n');
+}
+
+export function downloadEventICS(event: TekronICSEvent): void {
   const content = buildEventICS(event);
   const blob = new Blob([content], { type: 'text/calendar;charset=utf-8' });
   const url = URL.createObjectURL(blob);
@@ -62,4 +83,44 @@ export function downloadEventICS(event: {
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+export function downloadScheduleICS(events: TekronICSEvent[], filename = 'tekron-schedule.ics'): void {
+  const content = buildScheduleICS(events);
+  const blob = new Blob([content], { type: 'text/calendar;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export interface ScheduleConflictMap {
+  [id: string]: string[];
+}
+
+export function findScheduleConflicts(events: TekronICSEvent[]): ScheduleConflictMap {
+  const parsed = events
+    .map((e) => {
+      const start = Date.parse(e.startTime);
+      const end = e.endTime ? Date.parse(e.endTime) : start + 2 * 60 * 60 * 1000;
+      return { id: e.id, title: e.title, start, end };
+    })
+    .filter((e) => Number.isFinite(e.start) && Number.isFinite(e.end) && e.end > e.start);
+
+  const conflicts: ScheduleConflictMap = {};
+  for (let i = 0; i < parsed.length; i++) {
+    for (let j = i + 1; j < parsed.length; j++) {
+      const a = parsed[i];
+      const b = parsed[j];
+      if (a.start < b.end && a.end > b.start) {
+        (conflicts[a.id] ??= []).push(b.title);
+        (conflicts[b.id] ??= []).push(a.title);
+      }
+    }
+  }
+  return conflicts;
 }

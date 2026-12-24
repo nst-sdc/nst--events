@@ -17,6 +17,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nst-sdc/nst--events/services/backend/internal/config"
 	"github.com/nst-sdc/nst--events/services/backend/internal/database/sqlc"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/mailer"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/payment"
 	"github.com/nst-sdc/nst--events/services/backend/internal/worker/expo"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"golang.org/x/sync/errgroup"
@@ -33,6 +35,10 @@ type Worker struct {
 	initialized  atomic.Bool
 	shuttingDown atomic.Bool
 	dbFailures   atomic.Int32
+
+	tekronDepsOnce sync.Once
+	tekronGW       payment.PaymentGateway
+	tekronMailer   mailer.Mailer
 
 	batchMu sync.Mutex
 	batchWg sync.WaitGroup
@@ -145,6 +151,11 @@ func (w *Worker) Run(ctx context.Context) {
 func (w *Worker) runMaintenanceSweeps(ctx context.Context, lastAuthRet, lastNotifRet *time.Time) {
 	if _, err := RunFormReleaseSweep(ctx, w.withTx, w.logger); err != nil && w.logger != nil && ctx.Err() == nil {
 		w.logger.WarnContext(ctx, "form release sweep failed", slog.String("error", err.Error()))
+	}
+	if cleaned, err := RunExpiredPaymentReservationCleanup(ctx, w.withTx, 1800, 100, w.logger); err != nil && w.logger != nil && ctx.Err() == nil {
+		w.logger.WarnContext(ctx, "expired payment reservation cleanup failed", slog.String("error", err.Error()))
+	} else if cleaned > 0 && w.metrics != nil {
+		w.metrics.TekronReservationsCleaned.Add(float64(cleaned))
 	}
 	if _, err := RunRateLimitOverridesPurge(ctx, w.queries()); err != nil && w.logger != nil && ctx.Err() == nil {
 		w.logger.WarnContext(ctx, "rate limit overrides purge failed", slog.String("error", err.Error()))

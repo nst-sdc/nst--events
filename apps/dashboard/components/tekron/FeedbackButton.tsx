@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { tekronFetch } from '../../lib/tekron-fetch';
 
 export function FeedbackButton({ eventId, eventTitle }: { eventId: string; eventTitle: string }) {
@@ -10,9 +10,25 @@ export function FeedbackButton({ eventId, eventTitle }: { eventId: string; event
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const submittingRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    tekronFetch(`/v1/me/feedback/${encodeURIComponent(eventId)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data?.submitted) setDone(true);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [eventId]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current || done) return;
+    submittingRef.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -36,6 +52,7 @@ export function FeedbackButton({ eventId, eventTitle }: { eventId: string; event
     } catch {
       setError('Network error while submitting feedback.');
     } finally {
+      submittingRef.current = false;
       setBusy(false);
     }
   };

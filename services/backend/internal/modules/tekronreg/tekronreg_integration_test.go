@@ -45,7 +45,8 @@ func TestTekronRegistrationTypesIntegration(t *testing.T) {
 
 	h := NewHandler(appPool, config.Config{PaymentsMode: "test"})
 	r := chi.NewRouter()
-	h.MountRoutes(r, func(next http.Handler) http.Handler { return next })
+	passAuth := func(next http.Handler) http.Handler { return next }
+	h.MountRoutes(r, passAuth, passAuth)
 
 	suffix := uuid.NewString()[:8]
 	festID := uuid.New()

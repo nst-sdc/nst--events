@@ -64,6 +64,9 @@ func (h *Handler) getStaffCMS(w http.ResponseWriter, r *http.Request) {
 			}
 			sponsors = append(sponsors, s)
 		}
+		if err := sRows.Err(); err != nil {
+			return err
+		}
 
 		type schedRow struct {
 			ID        uuid.UUID  `json:"id"`
@@ -88,6 +91,9 @@ func (h *Handler) getStaffCMS(w http.ResponseWriter, r *http.Request) {
 			}
 			schedule = append(schedule, sc)
 		}
+		if err := scRows.Err(); err != nil {
+			return err
+		}
 
 		type faqRow struct {
 			ID        uuid.UUID `json:"id"`
@@ -108,6 +114,9 @@ func (h *Handler) getStaffCMS(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			faqs = append(faqs, fq)
+		}
+		if err := fqRows.Err(); err != nil {
+			return err
 		}
 
 		payload = map[string]any{"festId": f.ID, "sponsors": sponsors, "schedule": schedule, "faqs": faqs}
@@ -208,17 +217,20 @@ func (h *Handler) updateSponsor(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, q *sqlc.Queries) error {
 		var festID uuid.UUID
-		if qErr := tx.QueryRow(ctx, `SELECT fest_id FROM sponsors WHERE id = $1`, id).Scan(&festID); qErr != nil {
+		var prevName string
+		if qErr := tx.QueryRow(ctx, `SELECT fest_id, name FROM sponsors WHERE id = $1`, id).Scan(&festID, &prevName); qErr != nil {
 			return httputil.NotFound("Sponsor not found")
 		}
 		if rErr := h.requireCMS(ctx, tx, q, uid, festID); rErr != nil {
 			return rErr
 		}
-		_, uErr := tx.Exec(ctx, `
+		if _, uErr := tx.Exec(ctx, `
 			UPDATE sponsors SET name = $2, logo_url = $3, link = $4, tier = $5, sort_order = $6, visible = $7, updated_at = NOW()
 			WHERE id = $1
-		`, id, strings.TrimSpace(body.Name), strings.TrimSpace(body.LogoURL), body.Link, strings.TrimSpace(body.Tier), body.SortOrder, body.Visible)
-		return uErr
+		`, id, strings.TrimSpace(body.Name), strings.TrimSpace(body.LogoURL), body.Link, strings.TrimSpace(body.Tier), body.SortOrder, body.Visible); uErr != nil {
+			return uErr
+		}
+		return writeAuditLog(ctx, tx, uid, id, "CMS_SPONSOR_UPDATE", map[string]any{"name": prevName}, map[string]any{"name": strings.TrimSpace(body.Name), "tier": strings.TrimSpace(body.Tier), "visible": body.Visible}, r.RemoteAddr)
 	})
 	if err != nil {
 		httputil.HandleError(w, err)
@@ -257,10 +269,13 @@ func (h *Handler) createScheduleItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var evID pgtype.UUID
-	if body.EventID != nil && *body.EventID != "" {
-		if parsed, pErr := uuid.Parse(*body.EventID); pErr == nil {
-			evID = pgtype.UUID{Bytes: parsed, Valid: true}
+	if body.EventID != nil && strings.TrimSpace(*body.EventID) != "" {
+		parsed, pErr := uuid.Parse(strings.TrimSpace(*body.EventID))
+		if pErr != nil || parsed == uuid.Nil {
+			httputil.HandleError(w, httputil.BadRequest("Invalid eventId UUID"))
+			return
 		}
+		evID = pgtype.UUID{Bytes: parsed, Valid: true}
 	}
 	vis := true
 	if body.Visible != nil {
@@ -327,17 +342,20 @@ func (h *Handler) updateScheduleItem(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, q *sqlc.Queries) error {
 		var festID uuid.UUID
-		if qErr := tx.QueryRow(ctx, `SELECT fest_id FROM schedule_items WHERE id = $1`, id).Scan(&festID); qErr != nil {
+		var prevTitle string
+		if qErr := tx.QueryRow(ctx, `SELECT fest_id, title FROM schedule_items WHERE id = $1`, id).Scan(&festID, &prevTitle); qErr != nil {
 			return httputil.NotFound("Schedule item not found")
 		}
 		if rErr := h.requireCMS(ctx, tx, q, uid, festID); rErr != nil {
 			return rErr
 		}
-		_, uErr := tx.Exec(ctx, `
+		if _, uErr := tx.Exec(ctx, `
 			UPDATE schedule_items SET title = $2, starts_at = $3, ends_at = $4, venue = $5, sort_order = $6, visible = $7, updated_at = NOW()
 			WHERE id = $1
-		`, id, strings.TrimSpace(body.Title), body.StartsAt.UTC(), body.EndsAt.UTC(), body.Venue, body.SortOrder, body.Visible)
-		return uErr
+		`, id, strings.TrimSpace(body.Title), body.StartsAt.UTC(), body.EndsAt.UTC(), body.Venue, body.SortOrder, body.Visible); uErr != nil {
+			return uErr
+		}
+		return writeAuditLog(ctx, tx, uid, id, "CMS_SCHEDULE_UPDATE", map[string]any{"title": prevTitle}, map[string]any{"title": strings.TrimSpace(body.Title), "visible": body.Visible}, r.RemoteAddr)
 	})
 	if err != nil {
 		httputil.HandleError(w, err)
@@ -430,17 +448,20 @@ func (h *Handler) updateFAQItem(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, q *sqlc.Queries) error {
 		var festID uuid.UUID
-		if qErr := tx.QueryRow(ctx, `SELECT fest_id FROM faq_items WHERE id = $1`, id).Scan(&festID); qErr != nil {
+		var prevQ string
+		if qErr := tx.QueryRow(ctx, `SELECT fest_id, question FROM faq_items WHERE id = $1`, id).Scan(&festID, &prevQ); qErr != nil {
 			return httputil.NotFound("FAQ not found")
 		}
 		if rErr := h.requireCMS(ctx, tx, q, uid, festID); rErr != nil {
 			return rErr
 		}
-		_, uErr := tx.Exec(ctx, `
+		if _, uErr := tx.Exec(ctx, `
 			UPDATE faq_items SET question = $2, answer = $3, sort_order = $4, visible = $5, updated_at = NOW()
 			WHERE id = $1
-		`, id, strings.TrimSpace(body.Question), strings.TrimSpace(body.Answer), body.SortOrder, body.Visible)
-		return uErr
+		`, id, strings.TrimSpace(body.Question), strings.TrimSpace(body.Answer), body.SortOrder, body.Visible); uErr != nil {
+			return uErr
+		}
+		return writeAuditLog(ctx, tx, uid, id, "CMS_FAQ_UPDATE", map[string]any{"question": prevQ}, map[string]any{"question": strings.TrimSpace(body.Question), "visible": body.Visible}, r.RemoteAddr)
 	})
 	if err != nil {
 		httputil.HandleError(w, err)
@@ -474,8 +495,19 @@ func (h *Handler) deleteFestCMSRow(w http.ResponseWriter, r *http.Request, table
 		if permErr := h.requireCMS(ctx, tx, nil, uid, festID); permErr != nil {
 			return permErr
 		}
-		_, dErr := tx.Exec(ctx, `DELETE FROM `+table+` WHERE id = $1`, id)
-		return dErr
+		if _, dErr := tx.Exec(ctx, `DELETE FROM `+table+` WHERE id = $1`, id); dErr != nil {
+			return dErr
+		}
+		action := "CMS_DELETE"
+		switch table {
+		case "sponsors":
+			action = "CMS_SPONSOR_DELETE"
+		case "schedule_items":
+			action = "CMS_SCHEDULE_DELETE"
+		case "faq_items":
+			action = "CMS_FAQ_DELETE"
+		}
+		return writeAuditLog(ctx, tx, uid, id, action, map[string]any{"table": table, "festId": festID.String()}, nil, r.RemoteAddr)
 	})
 	if err != nil {
 		httputil.HandleError(w, err)

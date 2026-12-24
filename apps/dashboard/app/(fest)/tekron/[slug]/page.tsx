@@ -1,11 +1,12 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import React from 'react';
+import { PublishedEventResults } from '../../../../components/tekron/PublishedEventResults';
 import { RegisterPanel, type TekronEventSummary } from '../../../../components/tekron/RegisterPanel';
+import { getServerApiBase } from '../../../../lib/api';
 
 export const revalidate = 30;
-
-const API_INTERNAL = process.env.API_INTERNAL_URL || 'http://localhost:3001';
 
 // Registry mapping event slugs to custom hardcoded React components.
 // Add bespoke per-event page components here as designs are finalized.
@@ -16,7 +17,7 @@ const CUSTOM_EVENT_COMPONENTS: Record<
 
 async function loadEvent(slug: string) {
   try {
-    const res = await fetch(`${API_INTERNAL}/v1/fests/tekron/events/${encodeURIComponent(slug)}`, {
+    const res = await fetch(`${getServerApiBase()}/v1/fests/tekron/events/${encodeURIComponent(slug)}`, {
       headers: { 'X-App-Version': '1.0.0', 'X-Client-Platform': 'web' },
       next: { revalidate: 30 },
     });
@@ -25,6 +26,45 @@ async function loadEvent(slug: string) {
   } catch {
     return null;
   }
+}
+
+const siteUrl = (process.env.NEXT_PUBLIC_APP_URL || 'https://events.nstsdc.org').replace(/\/$/, '');
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  const data = await loadEvent(slug);
+  if (!data?.event || data.preview) {
+    return {
+      title: 'Event Not Found',
+      robots: { index: false, follow: false },
+    };
+  }
+  const ev = data.event as { title: string; slug?: string; description?: string | null; location_name?: string | null };
+  const rawDesc =
+    (typeof ev.description === 'string' && ev.description.trim()) ||
+    `Explore ${ev.title} at Tekron 3.0 by Newton School of Technology (NST SDC)${ev.location_name ? ` at ${ev.location_name}` : ''}.`;
+  const description = rawDesc.length > 160 ? `${rawDesc.slice(0, 157)}…` : rawDesc;
+  const url = `${siteUrl}/tekron/${encodeURIComponent(ev.slug || slug)}`;
+  return {
+    title: ev.title,
+    description,
+    openGraph: {
+      type: 'website',
+      siteName: 'NST Events',
+      title: `${ev.title} | Tekron 3.0`,
+      description,
+      url,
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title: `${ev.title} | Tekron 3.0`,
+      description,
+    },
+  };
 }
 
 export default async function TekronEventPage({
@@ -64,8 +104,13 @@ export default async function TekronEventPage({
             <div>
               <h1 className="text-3xl font-extrabold tracking-tight text-white">{event.title}</h1>
               <p className="mt-2 text-sm text-zinc-400">
-                {event.location_name || 'NST Campus'} •{' '}
-                {new Date(event.start_time).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST
+                {event.location_name || 'NST Campus'}
+                {event.start_time && !Number.isNaN(Date.parse(event.start_time)) && (
+                  <>
+                    {' • '}
+                    {new Date(event.start_time).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST
+                  </>
+                )}
               </p>
             </div>
 
@@ -110,6 +155,8 @@ export default async function TekronEventPage({
                 <p className="mt-2 text-sm text-zinc-200">{content.contact}</p>
               </div>
             )}
+
+            <PublishedEventResults eventSlug={event.slug || slug} />
           </div>
 
           <div className="lg:col-span-1">

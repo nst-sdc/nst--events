@@ -124,7 +124,7 @@ func TestTekronM2RegistrationTeamWaitlistAndWorkerReliability(t *testing.T) {
 	r := chi.NewRouter()
 	passAuth := func(next http.Handler) http.Handler { return next }
 	r.Route("/v1", func(sub chi.Router) {
-		tekronreg.NewHandler(appPool, config.Config{PaymentsMode: "test"}).MountRoutes(sub, passAuth)
+		tekronreg.NewHandler(appPool, config.Config{PaymentsMode: "test"}).MountRoutes(sub, passAuth, passAuth)
 	})
 	do := func(actor uuid.UUID, method, path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(ctx, method, path, bytes.NewBufferString(body))

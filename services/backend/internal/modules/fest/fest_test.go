@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/nst-sdc/nst--events/services/backend/internal/config"
 	"github.com/nst-sdc/nst--events/services/backend/internal/database/sqlc"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/festauthz"
 )
 
 func TestCanAccessStaffEventRoleMatrix(t *testing.T) {
@@ -63,5 +64,86 @@ func TestEventStaffEndpointsRequireAuth(t *testing.T) {
 	r.ServeHTTP(delRec, delReq)
 	if delRec.Code != http.StatusUnauthorized {
 		t.Fatalf("DELETE revoke staff without user context = %d, want 401", delRec.Code)
+	}
+}
+
+func TestAuthorizedFestIDsForCapScoping(t *testing.T) {
+	festA := uuid.New()
+	festB := uuid.New()
+	subj := festauthz.Subject{
+		UserID: uuid.New(),
+		Memberships: []festauthz.Membership{
+			{FestID: festA, Role: festauthz.RoleHEAD},
+			{FestID: festA, Role: festauthz.RoleSUBHEAD}, // duplicate fest should be deduplicated
+		},
+	}
+
+	// Omitted festId returns only the authorized fest(s), deduplicated.
+	ids, err := authorizedFestIDsForCap(subj, festauthz.CapViewAuditLogs, nil, "denied")
+	if err != nil {
+		t.Fatalf("unexpected error for authorized fest: %v", err)
+	}
+	if len(ids) != 1 || ids[0] != festA {
+		t.Fatalf("got %v, want [%v]", ids, festA)
+	}
+
+	// Explicit authorized festId succeeds.
+	ids, err = authorizedFestIDsForCap(subj, festauthz.CapViewRefundHistory, &festA, "denied")
+	if err != nil || len(ids) != 1 || ids[0] != festA {
+		t.Fatalf("expected festA allowed, got ids=%v err=%v", ids, err)
+	}
+
+	// Cross-fest request is rejected with 403.
+	if _, err := authorizedFestIDsForCap(subj, festauthz.CapViewAuditLogs, &festB, "denied"); err == nil {
+		t.Fatal("expected cross-fest audit-log access to be denied")
+	}
+	if _, err := authorizedFestIDsForCap(subj, festauthz.CapViewRefundHistory, &festB, "denied"); err == nil {
+		t.Fatal("expected cross-fest refund access to be denied")
+	}
+
+	// Volunteer has no audit/refund capability.
+	vol := festauthz.Subject{
+		UserID:      uuid.New(),
+		Memberships: []festauthz.Membership{{FestID: festA, Role: festauthz.RoleVOLUNTEER}},
+	}
+	if _, err := authorizedFestIDsForCap(vol, festauthz.CapViewAuditLogs, nil, "denied"); err == nil {
+		t.Fatal("expected volunteer to be denied audit-log access")
+	}
+}
+
+func TestParseOptionalFestID(t *testing.T) {
+	reqEmpty := httptest.NewRequest(http.MethodGet, "/v1/staff/audit-logs", nil)
+	if id, err := parseOptionalFestID(reqEmpty); err != nil || id != nil {
+		t.Fatalf("expected nil, nil for empty festId, got id=%v err=%v", id, err)
+	}
+
+	want := uuid.New()
+	reqValid := httptest.NewRequest(http.MethodGet, "/v1/staff/audit-logs?festId="+want.String(), nil)
+	if id, err := parseOptionalFestID(reqValid); err != nil || id == nil || *id != want {
+		t.Fatalf("expected %v, got id=%v err=%v", want, id, err)
+	}
+
+	reqBad := httptest.NewRequest(http.MethodGet, "/v1/staff/audit-logs?festId=not-a-uuid", nil)
+	if _, err := parseOptionalFestID(reqBad); err == nil {
+		t.Fatal("expected error for invalid festId")
+	}
+}
+
+func TestAuditLogsAndRefundsRejectInvalidFestID(t *testing.T) {
+	h := NewHandler(nil, config.Config{})
+	r := chi.NewRouter()
+	h.MountStaffRoutes(r, func(next http.Handler) http.Handler { return next })
+
+	for _, path := range []string{
+		"/staff/audit-logs?festId=invalid",
+		"/staff/refunds?festId=invalid",
+	} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		// Auth runs before festId parsing when user context is absent.
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s without auth: got %d, want 401", path, rec.Code)
+		}
 	}
 }

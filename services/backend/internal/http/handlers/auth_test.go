@@ -94,4 +94,44 @@ func TestAuthHandlersStateNonceAndLogout(t *testing.T) {
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("logout valid: got %d want 204", rec.Code)
 	}
+
+	// 5. Mobile OAuth error redirect uses canonical nstevents://(auth)/callback scheme
+	challenge := auth.ComputePKCES256Challenge(strings.Repeat("v", 43))
+	req = httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodGet,
+		"/google?platform=mobile&code_challenge="+url.QueryEscape(challenge)+"&code_challenge_method=S256",
+		nil,
+	)
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("GET /google?platform=mobile: got %d want 302", rec.Code)
+	}
+	var mobileStateCookie *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == auth.OAuthStateCookieName {
+			mobileStateCookie = c
+		}
+	}
+	if mobileStateCookie == nil {
+		t.Fatal("expected oauth_state cookie for mobile init")
+	}
+	mobileRawState, _ := cc.UnsignCookieValue(mobileStateCookie.Value)
+	req = httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodGet,
+		"/google/callback?code=abc&state="+url.QueryEscape(mobileRawState),
+		nil,
+	)
+	req.AddCookie(mobileStateCookie)
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("mobile callback error redirect: got %d want 303", rec.Code)
+	}
+	loc := rec.Header().Get("Location")
+	if !strings.HasPrefix(loc, "nstevents://(auth)/callback?error=") {
+		t.Fatalf("expected canonical mobile redirect URI nstevents://(auth)/callback?error=..., got %q", loc)
+	}
 }

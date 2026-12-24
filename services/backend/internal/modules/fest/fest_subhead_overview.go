@@ -44,19 +44,19 @@ func (h *Handler) getSubheadOverview(w http.ResponseWriter, r *http.Request) {
 		GlobalRefPending   int `json:"globalRefundPending"`
 	}
 	type subheadEventRow struct {
-		ID                 uuid.UUID `json:"id"`
-		Title              string    `json:"title"`
-		Slug               string    `json:"slug"`
-		DepartmentID       uuid.UUID `json:"departmentId"`
-		DepartmentName     string    `json:"departmentName"`
-		StartTime          time.Time `json:"startTime"`
-		EndTime            time.Time `json:"endTime"`
-		Status             string    `json:"status"`
-		RegistrationCount  int       `json:"registrationCount"`
-		AssignedStaffCount int       `json:"assignedStaffCount"`
-		CanCheckin         bool      `json:"canCheckin"`
-		CanSwag            bool      `json:"canSwag"`
-		TimingChangedCount int       `json:"timingChangedCount"`
+		ID                 uuid.UUID  `json:"id"`
+		Title              string     `json:"title"`
+		Slug               string     `json:"slug"`
+		DepartmentID       *uuid.UUID `json:"departmentId"`
+		DepartmentName     string     `json:"departmentName"`
+		StartTime          time.Time  `json:"startTime"`
+		EndTime            time.Time  `json:"endTime"`
+		Status             string     `json:"status"`
+		RegistrationCount  int        `json:"registrationCount"`
+		AssignedStaffCount int        `json:"assignedStaffCount"`
+		CanCheckin         bool       `json:"canCheckin"`
+		CanSwag            bool       `json:"canSwag"`
+		TimingChangedCount int        `json:"timingChangedCount"`
 	}
 	type deptInfo struct {
 		ID   uuid.UUID `json:"id"`

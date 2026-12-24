@@ -409,25 +409,85 @@ func (h *Handler) adjustPoints(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, q *sqlc.Queries) error {
+		var festID pgtype.UUID
+		if qErr := tx.QueryRow(ctx, `SELECT fest_id FROM events WHERE id = $1 AND deleted_at IS NULL`, evID).Scan(&festID); qErr != nil {
+			if errors.Is(qErr, pgx.ErrNoRows) {
+				return httputil.NotFound("Event not found")
+			}
+			return qErr
+		}
+		if !festID.Valid {
+			return httputil.NotFound("Tekron event not found")
+		}
+
 		u, qErr := q.GetUserByID(ctx, uid)
 		if qErr != nil {
 			return qErr
 		}
 		if u.GlobalRole != sqlc.GlobalRolePLATFORMADMIN {
 			var isSRC bool
-			if qErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM fest_members WHERE user_id = $1 AND fest_role IN ('SRC', 'SRC_1YR', 'SRC_2YR') AND active = true)`, uid).Scan(&isSRC); qErr != nil {
+			if qErr := tx.QueryRow(ctx, `
+				SELECT EXISTS (
+					SELECT 1 FROM fest_members
+					WHERE user_id = $1 AND fest_id = $2
+					  AND fest_role IN ('SRC', 'SRC_1YR', 'SRC_2YR')
+					  AND active = true
+				)
+			`, uid, uuid.UUID(festID.Bytes)).Scan(&isSRC); qErr != nil {
 				return qErr
 			}
 			if !isSRC {
 				return httputil.Forbidden("SRC role required to adjust points")
 			}
 		}
-		_, execErr := tx.Exec(ctx, `
+
+		var prevPoints int
+		var hadPrev bool
+		if qErr := tx.QueryRow(ctx, `
+			SELECT points FROM points_ledger
+			WHERE event_id = $1 AND user_id = $2 AND source = 'ADJUSTMENT'
+		`, evID, targetUID).Scan(&prevPoints); qErr == nil {
+			hadPrev = true
+		} else if !errors.Is(qErr, pgx.ErrNoRows) {
+			return qErr
+		}
+
+		reason := strings.TrimSpace(body.Reason)
+		var newPoints int
+		if qErr := tx.QueryRow(ctx, `
 			INSERT INTO points_ledger (id, event_id, user_id, source, points, reason)
 			VALUES (gen_random_uuid(), $1, $2, 'ADJUSTMENT', $3, $4)
 			ON CONFLICT (event_id, user_id, source) DO UPDATE
 			SET points = points_ledger.points + EXCLUDED.points, reason = EXCLUDED.reason
-		`, evID, targetUID, body.Points, strings.TrimSpace(body.Reason))
+			RETURNING points
+		`, evID, targetUID, body.Points, reason).Scan(&newPoints); qErr != nil {
+			return qErr
+		}
+
+		var prevStateJSON string
+		if hadPrev {
+			prevBytes, _ := json.Marshal(map[string]any{
+				"eventId": evID,
+				"userId":  targetUID,
+				"points":  prevPoints,
+			})
+			prevStateJSON = string(prevBytes)
+		} else {
+			prevStateJSON = "{}"
+		}
+		newBytes, _ := json.Marshal(map[string]any{
+			"festId":         uuid.UUID(festID.Bytes),
+			"eventId":        evID,
+			"userId":         targetUID,
+			"delta":          body.Points,
+			"previousPoints": prevPoints,
+			"newPoints":      newPoints,
+			"reason":         reason,
+		})
+		_, execErr := tx.Exec(ctx, `
+			INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, previous_state, new_state, ip_address)
+			VALUES ($1, 'POINTS_ADJUSTED', 'TEKRON_POINTS', $2, $3::jsonb, $4::jsonb, $5)
+		`, uid, evID, prevStateJSON, string(newBytes), r.RemoteAddr)
 		return execErr
 	})
 	if err != nil {

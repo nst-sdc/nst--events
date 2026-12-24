@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import React, { useEffect, useState } from 'react';
 
-import { API_BASE_URL } from '../../lib/api';
+import { API_BASE_URL, refreshToken } from '../../lib/api';
 import { getWebAuthStore } from '../../lib/auth-store';
 import { tekronFetch } from '../../lib/tekron-fetch';
 
@@ -20,20 +20,27 @@ export function TekronAuthButton({ returnTo }: { returnTo?: string }) {
 
   useEffect(() => {
     let active = true;
-    tekronFetch('/users/me', { redirectOnSessionDead: false })
-      .then(async (res) => {
-        if (!res.ok) return null;
-        return res.json();
-      })
-      .then((data) => {
-        if (!active) return;
+    const authStore = getWebAuthStore();
+    const checkSession = async () => {
+      try {
+        if (!authStore.accessToken) {
+          const ref = await refreshToken();
+          if (!active) return;
+          if (ref.status !== 'SUCCESS') return;
+          authStore.setAccessToken(ref.token);
+        }
+        const res = await tekronFetch('/users/me', { redirectOnSessionDead: false });
+        if (!active || !res.ok) return;
+        const data = await res.json();
         const u = data?.user ?? data;
-        if (u && u.email) setUser(u);
-      })
-      .catch(() => {})
-      .finally(() => {
+        if (active && u && u.email) setUser(u);
+      } catch {
+        // Stay signed out on passive check failure; never redirect public pages.
+      } finally {
         if (active) setLoaded(true);
-      });
+      }
+    };
+    void checkSession();
     return () => {
       active = false;
     };

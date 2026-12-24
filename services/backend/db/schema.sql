@@ -965,7 +965,7 @@ $$;
 
 CREATE FUNCTION public.can_checkin(p_event_id uuid) RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO 'public'
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $$
   SELECT public.is_src((SELECT fest_id FROM events WHERE id = p_event_id))
     OR EXISTS (
@@ -2255,7 +2255,7 @@ $$;
 
 CREATE FUNCTION public.is_dept_staff(p_event_id uuid) RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO 'public'
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $$
   SELECT EXISTS (
     SELECT 1 FROM events e
@@ -2353,7 +2353,7 @@ $$;
 
 CREATE FUNCTION public.is_fest_member(p_fest_id uuid) RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO 'public'
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $$
   SELECT current_setting('app.global_role', true) = 'PLATFORM_ADMIN'
     OR EXISTS (
@@ -4982,6 +4982,110 @@ END
 $$;
 
 --
+-- Name: tekron_assign_static_ticket_token(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_assign_static_ticket_token() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' AND OLD.ticket_token IS NOT NULL AND NEW.ticket_token IS DISTINCT FROM OLD.ticket_token THEN
+    RAISE EXCEPTION 'ticket_token is immutable' USING ERRCODE = '23514';
+  END IF;
+  IF NEW.registration_status = 'REGISTERED' AND NEW.ticket_token IS NULL THEN
+    NEW.ticket_token := encode(public.gen_random_bytes(16), 'hex');
+  ELSIF NEW.registration_status <> 'REGISTERED' AND (TG_OP = 'INSERT' OR OLD.ticket_token IS NULL) THEN
+    NEW.ticket_token := NULL;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+--
+-- Name: tekron_cleanup_expired_payment_reservations(integer, integer); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_cleanup_expired_payment_reservations(p_ttl_seconds integer DEFAULT 1800, p_batch_size integer DEFAULT 100) RETURNS integer
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE
+  v_ttl integer := GREATEST(COALESCE(p_ttl_seconds, 1800), 60);
+  v_limit integer := LEAST(GREATEST(COALESCE(p_batch_size, 100), 1), 500);
+  v_deleted integer := 0;
+  rec record;
+BEGIN
+  FOR rec IN
+    SELECT
+      res.registration_id,
+      res.receipt,
+      res.amount_paise,
+      res.gateway,
+      res.is_test,
+      res.created_at,
+      r.registration_status::text AS reg_status
+    FROM public.payment_order_reservations res
+    JOIN public.event_registrations r ON r.id = res.registration_id
+    WHERE res.created_at < (clock_timestamp() - make_interval(secs => v_ttl))
+      AND (
+        r.deleted_at IS NOT NULL
+        OR r.registration_status IN ('CANCELLED', 'EXPIRED')
+        OR (
+          r.registration_status = 'PENDING_PAYMENT'
+          AND r.hold_expires_at IS NOT NULL
+          AND r.hold_expires_at < clock_timestamp()
+        )
+      )
+      AND NOT EXISTS (
+        SELECT 1
+        FROM public.payments p
+        WHERE p.registration_id = res.registration_id
+          AND (
+            p.idempotency_key = res.idempotency_key
+            OR p.status IN ('CREATED', 'PAID', 'REFUND_PENDING', 'REFUNDED', 'DISPUTED', 'MISMATCH')
+            OR COALESCE(p.refund_error, '') = 'SUBMISSION_UNCERTAIN'
+          )
+      )
+    ORDER BY res.created_at ASC
+    LIMIT v_limit
+    FOR UPDATE OF res SKIP LOCKED
+  LOOP
+    INSERT INTO public.audit_logs (
+      actor_id,
+      action,
+      entity_type,
+      entity_id,
+      previous_state,
+      ip_address
+    ) VALUES (
+      NULL,
+      'RESERVATION_EXPIRED_CLEANUP',
+      'TEKRON_PAYMENT_RESERVATION',
+      rec.registration_id,
+      jsonb_build_object(
+        'receipt', rec.receipt,
+        'amountPaise', rec.amount_paise,
+        'gateway', rec.gateway,
+        'isTest', rec.is_test,
+        'registrationStatus', rec.reg_status,
+        'createdAt', rec.created_at
+      ),
+      'worker'
+    );
+
+    DELETE FROM public.payment_order_reservations
+    WHERE registration_id = rec.registration_id
+      AND receipt = rec.receipt;
+
+    v_deleted := v_deleted + 1;
+  END LOOP;
+
+  RETURN v_deleted;
+END;
+$$;
+
+--
 -- Name: tekron_clock_notice(timestamp with time zone, timestamp with time zone, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -5310,6 +5414,75 @@ CREATE FUNCTION public.tekron_gate_ticket(ev uuid, reg uuid) RETURNS TABLE(parti
 $$;
 
 --
+-- Name: tekron_gate_ticket_by_token(uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_gate_ticket_by_token(ev uuid, tok text) RETURNS TABLE(reg_id uuid, participant uuid, status text, full_name text, photo_url text, organisation text, team text, starts timestamp with time zone, ends timestamp with time zone, checked_in_at timestamp with time zone, wrong_event boolean)
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $_$
+BEGIN
+  IF NOT public.tekron_gate_allowed(ev, 'scan') THEN
+    RETURN;
+  END IF;
+  IF tok IS NULL OR tok !~ '^[a-z0-9]{32,64}$' THEN
+    RETURN;
+  END IF;
+
+  RETURN QUERY
+  SELECT
+    r.id,
+    r.user_id,
+    r.registration_status::text,
+    u.full_name,
+    COALESCE(NULLIF(pp.photo_url, ''), u.avatar_url) AS photo_url,
+    COALESCE(o.name, pp.organisation_raw, 'Independent'),
+    t.name,
+    e.start_time,
+    e.end_time,
+    r.checked_in_at,
+    false AS wrong_event
+  FROM public.event_registrations r
+  JOIN public.events e ON e.id = r.event_id
+  JOIN public.users u ON u.id = r.user_id AND u.deleted_at IS NULL
+  LEFT JOIN public.participant_profiles pp ON pp.user_id = u.id
+  LEFT JOIN public.organisations o ON o.id = pp.organisation_id
+  LEFT JOIN public.teams t ON t.id = r.team_id
+  WHERE r.ticket_token = tok
+    AND r.event_id = ev
+    AND r.deleted_at IS NULL
+    AND e.state = 'PUBLISHED'
+    AND e.fest_visibility = 'PUBLISHED'
+  FOR UPDATE OF r;
+
+  IF FOUND THEN
+    RETURN;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM public.event_registrations r
+    WHERE r.ticket_token = tok
+      AND r.event_id <> ev
+      AND r.deleted_at IS NULL
+  ) THEN
+    RETURN QUERY SELECT
+      NULL::uuid,
+      NULL::uuid,
+      ''::text,
+      ''::text,
+      NULL::text,
+      ''::text,
+      NULL::text,
+      NULL::timestamp with time zone,
+      NULL::timestamp with time zone,
+      NULL::timestamp with time zone,
+      true;
+  END IF;
+END;
+$_$;
+
+--
 -- Name: tekron_gate_undo(uuid, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -5339,6 +5512,132 @@ END
 $$;
 
 --
+-- Name: tekron_get_public_profile(text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_get_public_profile(p_token text) RETURNS TABLE(public_token text, full_name text, photo_url text, college text, branch text, academic_year text, bio text, skills text[], interests text[], instagram_url text, linkedin_url text, github_url text, portfolio_url text)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $_$
+  SELECT
+    pp.public_token,
+    u.full_name,
+    COALESCE(NULLIF(pp.photo_url, ''), u.avatar_url) AS photo_url,
+    COALESCE(o.name, NULLIF(pp.organisation_raw, '')) AS college,
+    pp.branch,
+    pp.academic_year,
+    pp.bio,
+    pp.skills,
+    pp.interests,
+    pp.instagram_url,
+    pp.linkedin_url,
+    pp.github_url,
+    pp.portfolio_url
+  FROM public.participant_profiles pp
+  JOIN public.users u ON u.id = pp.user_id AND u.deleted_at IS NULL
+  LEFT JOIN public.organisations o ON o.id = pp.organisation_id
+  WHERE pp.public_token = p_token
+    AND p_token ~ '^[a-z0-9_-]{22,64}$'
+  LIMIT 1
+$_$;
+
+--
+-- Name: tekron_guard_payment_status_runtime(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_guard_payment_status_runtime() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+  IF current_user IN ('nst_app', 'nst_worker') THEN
+    IF OLD.status = 'REFUNDED' AND NEW.status IS DISTINCT FROM OLD.status THEN
+      RAISE EXCEPTION 'Cannot transition payment status out of REFUNDED'
+        USING ERRCODE = '22023';
+    END IF;
+    IF NEW.amount_paise IS DISTINCT FROM OLD.amount_paise
+       OR NEW.registration_id IS DISTINCT FROM OLD.registration_id
+       OR NEW.gateway IS DISTINCT FROM OLD.gateway
+       OR NEW.gateway_order_id IS DISTINCT FROM OLD.gateway_order_id
+       OR NEW.is_test IS DISTINCT FROM OLD.is_test
+       OR NEW.idempotency_key IS DISTINCT FROM OLD.idempotency_key
+       OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+      RAISE EXCEPTION 'Immutable payment fields cannot be modified'
+        USING ERRCODE = '42501';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+--
+-- Name: tekron_handle_leader_cancel(uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_handle_leader_cancel(p_team_id uuid, p_leaving_user_id uuid) RETURNS text
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE
+  v_leader_id uuid;
+  v_next_leader uuid;
+BEGIN
+  IF p_team_id IS NULL OR p_leaving_user_id IS NULL OR p_leaving_user_id IS DISTINCT FROM public.current_user_id() THEN
+    RETURN 'unchanged';
+  END IF;
+
+  SELECT t.leader_id INTO v_leader_id
+  FROM public.teams t
+  WHERE t.id = p_team_id
+    AND t.deleted_at IS NULL
+  FOR UPDATE;
+
+  IF NOT FOUND OR v_leader_id IS DISTINCT FROM p_leaving_user_id THEN
+    RETURN 'unchanged';
+  END IF;
+
+  SELECT r.user_id INTO v_next_leader
+  FROM public.event_registrations r
+  WHERE r.team_id = p_team_id
+    AND r.user_id <> p_leaving_user_id
+    AND r.registration_status = 'REGISTERED'
+    AND r.deleted_at IS NULL
+  ORDER BY r.registered_at ASC, r.id ASC
+  LIMIT 1;
+
+  IF FOUND THEN
+    UPDATE public.teams
+    SET leader_id = v_next_leader
+    WHERE id = p_team_id;
+
+    INSERT INTO public.audit_logs (actor_id, action, entity_type, entity_id, new_state)
+    VALUES (
+      p_leaving_user_id,
+      'TEAM_LEADERSHIP_TRANSFERRED',
+      'TEAM',
+      p_team_id,
+      jsonb_build_object('previousLeaderId', p_leaving_user_id, 'newLeaderId', v_next_leader)
+    );
+    RETURN 'transferred';
+  END IF;
+
+  UPDATE public.teams
+  SET status = 'CANCELLED', deleted_at = NOW()
+  WHERE id = p_team_id;
+
+  INSERT INTO public.audit_logs (actor_id, action, entity_type, entity_id, new_state)
+  VALUES (
+    p_leaving_user_id,
+    'TEAM_CANCELLED',
+    'TEAM',
+    p_team_id,
+    jsonb_build_object('reason', 'leader_cancelled_no_confirmed_members')
+  );
+  RETURN 'cancelled';
+END;
+$$;
+
+--
 -- Name: tekron_increment_event_registration_count(uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -5349,6 +5648,89 @@ CREATE FUNCTION public.tekron_increment_event_registration_count(p_event_id uuid
   UPDATE public.events SET registration_count=registration_count+1
   WHERE id=p_event_id AND fest_id IS NOT NULL AND deleted_at IS NULL
     AND p_event_id::text=public.worker_target('waitlist.promote','eventId')
+$$;
+
+--
+-- Name: tekron_issue_participation_certificates(uuid, uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_issue_participation_certificates(p_event_id uuid, p_actor_id uuid, p_ip_address text DEFAULT ''::text) RETURNS integer
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE
+  v_actor_id uuid;
+  v_cert_enabled boolean;
+  v_end_time timestamptz;
+  v_issued integer := 0;
+BEGIN
+  v_actor_id := public.current_user_id();
+  IF v_actor_id IS NULL THEN
+    RAISE EXCEPTION 'UNAUTHORIZED' USING ERRCODE = '42501';
+  END IF;
+
+  IF p_actor_id IS NOT NULL AND p_actor_id IS DISTINCT FROM v_actor_id THEN
+    RAISE EXCEPTION 'ACTOR_MISMATCH' USING ERRCODE = '42501';
+  END IF;
+
+  IF NOT public.tekron_event_lead(p_event_id) THEN
+    RAISE EXCEPTION 'FORBIDDEN' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT e.cert_enabled, e.end_time
+    INTO v_cert_enabled, v_end_time
+  FROM public.events e
+  WHERE e.id = p_event_id
+    AND e.deleted_at IS NULL
+  FOR SHARE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'EVENT_NOT_FOUND' USING ERRCODE = 'P0002';
+  END IF;
+
+  IF NOT v_cert_enabled THEN
+    RAISE EXCEPTION 'CERTIFICATES_DISABLED' USING ERRCODE = 'U0060';
+  END IF;
+
+  IF clock_timestamp() < v_end_time THEN
+    RAISE EXCEPTION 'EVENT_NOT_ENDED' USING ERRCODE = 'U0061';
+  END IF;
+
+  INSERT INTO public.certificates (id, event_id, user_id, kind, name_snapshot, issued_at)
+  SELECT gen_random_uuid(), p_event_id, ci.user_id, 'PARTICIPATION', u.full_name, clock_timestamp()
+  FROM public.check_ins ci
+  JOIN public.event_registrations r
+    ON r.id = ci.registration_id
+   AND r.registration_status = 'REGISTERED'
+   AND r.deleted_at IS NULL
+  JOIN public.users u
+    ON u.id = ci.user_id
+   AND u.deleted_at IS NULL
+  WHERE ci.event_id = p_event_id
+  ON CONFLICT (event_id, user_id, kind) DO NOTHING;
+
+  GET DIAGNOSTICS v_issued = ROW_COUNT;
+
+  IF v_issued > 0 THEN
+    INSERT INTO public.audit_logs (
+      actor_id,
+      action,
+      entity_type,
+      entity_id,
+      new_state,
+      ip_address
+    ) VALUES (
+      v_actor_id,
+      'CERTIFICATES_ISSUED',
+      'TEKRON_EVENT',
+      p_event_id,
+      jsonb_build_object('issued', v_issued, 'kind', 'PARTICIPATION'),
+      NULLIF(btrim(p_ip_address), '')
+    );
+  END IF;
+
+  RETURN v_issued;
+END;
 $$;
 
 --
@@ -5414,6 +5796,70 @@ END
 $$;
 
 --
+-- Name: tekron_lookup_team_by_code(uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_lookup_team_by_code(p_event_id uuid, p_join_code text) RETURNS TABLE(team_id uuid, team_name text, leader_name text, member_count integer, team_max integer, leader_confirmed boolean)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+  SELECT
+    t.id,
+    t.name,
+    u.full_name,
+    public.tekron_team_active_member_count(t.id),
+    e.team_max,
+    public.tekron_team_has_confirmed_reg(t.id)
+  FROM public.teams t
+  JOIN public.events e ON e.id = t.event_id
+  JOIN public.users u ON u.id = t.leader_id AND u.deleted_at IS NULL
+  WHERE t.event_id = p_event_id
+    AND t.join_code = upper(btrim(p_join_code))
+    AND t.deleted_at IS NULL
+    AND t.status IN ('FORMING', 'REGISTERED')
+    AND e.deleted_at IS NULL
+    AND e.fest_visibility = 'PUBLISHED'
+  LIMIT 1;
+$$;
+
+--
+-- Name: tekron_my_team_members(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_my_team_members(p_team_id uuid) RETURNS TABLE(full_name text, is_leader boolean, status text, joined_at timestamp with time zone)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+  SELECT
+    u.full_name,
+    (t.leader_id = r.user_id) AS is_leader,
+    r.registration_status::text AS status,
+    r.registered_at AS joined_at
+  FROM public.teams t
+  JOIN public.event_registrations r
+    ON r.team_id = t.id
+   AND r.deleted_at IS NULL
+   AND r.registration_status IN ('REGISTERED', 'PENDING_PAYMENT')
+  JOIN public.users u
+    ON u.id = r.user_id
+   AND u.deleted_at IS NULL
+  WHERE t.id = p_team_id
+    AND t.deleted_at IS NULL
+    AND (
+      t.leader_id = public.current_user_id()
+      OR EXISTS (
+        SELECT 1
+        FROM public.event_registrations mine
+        WHERE mine.team_id = t.id
+          AND mine.user_id = public.current_user_id()
+          AND mine.deleted_at IS NULL
+          AND mine.registration_status IN ('REGISTERED', 'PENDING_PAYMENT')
+      )
+    )
+  ORDER BY (t.leader_id = r.user_id) DESC, r.registered_at ASC;
+$$;
+
+--
 -- Name: tekron_notice_current(uuid, text, uuid, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -5456,6 +5902,22 @@ CREATE FUNCTION public.tekron_payment_report(event_filter text, status_filter te
    AND (status_filter='' OR p.status::text=status_filter)
    AND (term='' OR strpos(lower(u.full_name),term)>0 OR strpos(lower(u.email),term)>0 OR strpos(lower(p.gateway_order_id),term)>0)
  ORDER BY p.created_at DESC,p.id LIMIT 200;
+$$;
+
+--
+-- Name: tekron_prevent_public_token_change(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_prevent_public_token_change() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+  IF NEW.public_token IS DISTINCT FROM OLD.public_token THEN
+    RAISE EXCEPTION 'public_token is immutable' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END;
 $$;
 
 --
@@ -5594,6 +6056,55 @@ END
 $$;
 
 --
+-- Name: tekron_sync_team_status(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_sync_team_status(p_team_id uuid) RETURNS text
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE
+  v_status text;
+  v_deleted_at timestamptz;
+  v_team_min integer;
+  v_member_count integer;
+  v_next_status text;
+BEGIN
+  SELECT t.status::text, t.deleted_at, e.team_min
+    INTO v_status, v_deleted_at, v_team_min
+  FROM public.teams t
+  JOIN public.events e ON e.id = t.event_id
+  WHERE t.id = p_team_id
+  FOR UPDATE OF t;
+
+  IF NOT FOUND OR v_deleted_at IS NOT NULL OR v_status NOT IN ('FORMING', 'REGISTERED') THEN
+    RETURN COALESCE(v_status, '');
+  END IF;
+
+  SELECT COUNT(*)::int
+    INTO v_member_count
+  FROM public.event_registrations r
+  WHERE r.team_id = p_team_id
+    AND r.deleted_at IS NULL
+    AND r.registration_status = 'REGISTERED';
+
+  IF v_member_count >= COALESCE(v_team_min, 1) THEN
+    v_next_status := 'REGISTERED';
+  ELSE
+    v_next_status := 'FORMING';
+  END IF;
+
+  IF v_status IS DISTINCT FROM v_next_status THEN
+    UPDATE public.teams
+       SET status = v_next_status::public."TeamStatus"
+     WHERE id = p_team_id;
+  END IF;
+
+  RETURN v_next_status;
+END;
+$$;
+
+--
 -- Name: tekron_team_active_member_count(uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -5606,6 +6117,26 @@ CREATE FUNCTION public.tekron_team_active_member_count(p_team_id uuid) RETURNS i
   WHERE team_id = p_team_id
     AND deleted_at IS NULL
     AND registration_status = 'REGISTERED';
+$$;
+
+--
+-- Name: tekron_team_code_is_inactive(uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_team_code_is_inactive(p_event_id uuid, p_join_code text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.teams t
+    JOIN public.events e ON e.id = t.event_id
+    WHERE t.event_id = p_event_id
+      AND t.join_code = upper(btrim(p_join_code))
+      AND e.deleted_at IS NULL
+      AND e.fest_visibility = 'PUBLISHED'
+      AND (t.deleted_at IS NOT NULL OR t.status NOT IN ('FORMING', 'REGISTERED'))
+  );
 $$;
 
 --
@@ -5652,6 +6183,46 @@ CREATE FUNCTION public.tekron_update_event_timings(p_event_id uuid, p_start_time
           OR (fm.fest_role = 'HEAD' AND fm.department_id = public.events.department_id)
         )
     );
+$$;
+
+--
+-- Name: tekron_valid_profile_tags(text[]); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_valid_profile_tags(tags text[]) RETURNS boolean
+    LANGUAGE sql IMMUTABLE
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+  SELECT tags IS NOT NULL
+    AND cardinality(tags) <= 15
+    AND array_position(tags, NULL) IS NULL
+    AND NOT EXISTS (
+      SELECT 1 FROM unnest(tags) AS tag
+      WHERE char_length(btrim(tag)) = 0 OR char_length(tag) > 40
+    );
+$$;
+
+--
+-- Name: tekron_verify_certificate(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_verify_certificate(p_cert_id uuid) RETURNS TABLE(id uuid, name_snapshot text, event_title text, event_start_time timestamp with time zone, kind public."CertificateKind", placement_label text, issued_at timestamp with time zone, revoked_at timestamp with time zone)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+  SELECT
+    c.id,
+    c.name_snapshot,
+    e.title AS event_title,
+    e.start_time AS event_start_time,
+    c.kind,
+    c.placement_label,
+    c.issued_at,
+    c.revoked_at
+  FROM public.certificates c
+  JOIN public.events e ON e.id = c.event_id
+  WHERE c.id = p_cert_id
+  LIMIT 1;
 $$;
 
 --
@@ -5760,7 +6331,7 @@ ALTER TABLE ONLY public.users FORCE ROW LEVEL SECURITY;
 
 CREATE FUNCTION public.upsert_oauth_user(p_google_sub text, p_email text, p_full_name text) RETURNS SETOF public.users
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO 'public', 'pg_catalog'
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $$
 DECLARE
   v_role "GlobalRole" := 'PARTICIPANT'::"GlobalRole";
@@ -5781,14 +6352,16 @@ BEGIN
          OR v_user.google_sub LIKE 'unverified%'
          OR v_user.google_sub IS NULL THEN
         UPDATE users
-        SET google_sub = p_google_sub, full_name = p_full_name, updated_at = NOW()
+        SET google_sub = p_google_sub,
+            full_name = COALESCE(NULLIF(btrim(v_user.full_name), ''), p_full_name),
+            updated_at = NOW()
         WHERE id = v_user.id
         RETURNING * INTO v_user;
       ELSE
         RAISE EXCEPTION 'ACCOUNT_LINK_CONFLICT: Email is already linked to another Google identity'
           USING ERRCODE = 'U0001';
       END IF;
-    ELSIF v_user.full_name IS DISTINCT FROM p_full_name THEN
+    ELSIF btrim(COALESCE(v_user.full_name, '')) = '' AND btrim(COALESCE(p_full_name, '')) <> '' THEN
       UPDATE users
       SET full_name = p_full_name, updated_at = NOW()
       WHERE id = v_user.id
@@ -5804,7 +6377,7 @@ BEGIN
   ON CONFLICT (google_sub) DO UPDATE
   SET
     email = EXCLUDED.email,
-    full_name = EXCLUDED.full_name,
+    full_name = COALESCE(NULLIF(btrim(users.full_name), ''), EXCLUDED.full_name),
     updated_at = NOW()
   WHERE users.deleted_at IS NULL
   RETURNING *;
@@ -6330,7 +6903,11 @@ CREATE TABLE public.event_registrations (
     ticket_code text,
     ticket_secret text,
     checked_in_at timestamp(6) with time zone,
-    swag_claimed_at timestamp(6) with time zone
+    swag_claimed_at timestamp(6) with time zone,
+    ticket_token text,
+    CONSTRAINT event_registrations_price_nonneg_chk CHECK ((price_quoted_paise >= 0)),
+    CONSTRAINT event_registrations_ticket_token_chk CHECK (((ticket_token IS NULL) OR (ticket_token ~ '^[a-z0-9]{32,64}$'::text))),
+    CONSTRAINT event_registrations_waitlist_pos_chk CHECK (((waitlist_position IS NULL) OR (waitlist_position >= 1)))
 );
 
 ALTER TABLE ONLY public.event_registrations FORCE ROW LEVEL SECURITY;
@@ -6687,7 +7264,29 @@ CREATE TABLE public.participant_profiles (
     terms_accepted_at timestamp(6) with time zone,
     is_internal boolean DEFAULT false NOT NULL,
     created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    public_token text DEFAULT encode(public.gen_random_bytes(16), 'hex'::text) NOT NULL,
+    photo_url text,
+    branch text,
+    academic_year text,
+    bio text,
+    skills text[] DEFAULT '{}'::text[] NOT NULL,
+    interests text[] DEFAULT '{}'::text[] NOT NULL,
+    instagram_url text,
+    linkedin_url text,
+    github_url text,
+    portfolio_url text,
+    CONSTRAINT participant_profiles_academic_year_chk CHECK (((academic_year IS NULL) OR (length(academic_year) <= 40))),
+    CONSTRAINT participant_profiles_bio_chk CHECK (((bio IS NULL) OR (length(bio) <= 280))),
+    CONSTRAINT participant_profiles_branch_chk CHECK (((branch IS NULL) OR (length(branch) <= 80))),
+    CONSTRAINT participant_profiles_github_url_chk CHECK (((github_url IS NULL) OR ((length(github_url) <= 300) AND (github_url ~* '^https://'::text)))),
+    CONSTRAINT participant_profiles_instagram_url_chk CHECK (((instagram_url IS NULL) OR ((length(instagram_url) <= 300) AND (instagram_url ~* '^https://'::text)))),
+    CONSTRAINT participant_profiles_interests_chk CHECK (public.tekron_valid_profile_tags(interests)),
+    CONSTRAINT participant_profiles_linkedin_url_chk CHECK (((linkedin_url IS NULL) OR ((length(linkedin_url) <= 300) AND (linkedin_url ~* '^https://'::text)))),
+    CONSTRAINT participant_profiles_photo_url_chk CHECK (((photo_url IS NULL) OR ((length(photo_url) <= 500) AND (photo_url ~* '^https://'::text)))),
+    CONSTRAINT participant_profiles_portfolio_url_chk CHECK (((portfolio_url IS NULL) OR ((length(portfolio_url) <= 300) AND (portfolio_url ~* '^https?://'::text)))),
+    CONSTRAINT participant_profiles_public_token_chk CHECK ((public_token ~ '^[a-z0-9_-]{22,64}$'::text)),
+    CONSTRAINT participant_profiles_skills_chk CHECK (public.tekron_valid_profile_tags(skills))
 );
 
 --
@@ -6725,7 +7324,8 @@ CREATE TABLE public.payments (
     updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     gateway_refund_id text,
     refund_reason text,
-    refund_error text
+    refund_error text,
+    CONSTRAINT payments_amount_paise_positive_chk CHECK ((amount_paise > 0))
 );
 
 --
@@ -7134,7 +7734,8 @@ CREATE TABLE public.schedule_items (
     sort_order integer DEFAULT 0 NOT NULL,
     visible boolean DEFAULT true NOT NULL,
     created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT schedule_items_time_range_chk CHECK ((ends_at > starts_at))
 );
 
 --
@@ -7375,6 +7976,24 @@ CREATE TABLE public.student_slug_history (
     slug text NOT NULL,
     created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
+
+--
+-- Name: support_ticket_messages; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.support_ticket_messages (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    ticket_id uuid NOT NULL,
+    sender_type text NOT NULL,
+    sender_user_id uuid,
+    sender_label text NOT NULL,
+    body text NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT support_ticket_messages_body_check CHECK (((char_length(btrim(body)) >= 1) AND (char_length(body) <= 2000))),
+    CONSTRAINT support_ticket_messages_sender_type_check CHECK ((sender_type = ANY (ARRAY['PARTICIPANT'::text, 'STAFF'::text])))
+);
+
+ALTER TABLE ONLY public.support_ticket_messages FORCE ROW LEVEL SECURITY;
 
 --
 -- Name: support_tickets; Type: TABLE; Schema: public; Owner: -
@@ -7738,6 +8357,13 @@ ALTER TABLE ONLY public.event_registrations
     ADD CONSTRAINT event_registrations_pkey PRIMARY KEY (id);
 
 --
+-- Name: event_registrations event_registrations_ticket_token_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.event_registrations
+    ADD CONSTRAINT event_registrations_ticket_token_key UNIQUE (ticket_token);
+
+--
 -- Name: event_result_revisions event_result_revisions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -7787,11 +8413,32 @@ ALTER TABLE ONLY public.event_staff
     ADD CONSTRAINT event_staff_pkey PRIMARY KEY (id);
 
 --
+-- Name: events events_capacity_nonneg_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.events
+    ADD CONSTRAINT events_capacity_nonneg_chk CHECK ((((max_capacity IS NULL) OR (max_capacity >= 0)) AND ((max_participants IS NULL) OR (max_participants >= 0)) AND (price_paise >= 0))) NOT VALID;
+
+--
 -- Name: events events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.events
     ADD CONSTRAINT events_pkey PRIMARY KEY (id);
+
+--
+-- Name: events events_team_bounds_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.events
+    ADD CONSTRAINT events_team_bounds_chk CHECK ((((team_min IS NULL) OR (team_min >= 1)) AND ((team_max IS NULL) OR (team_max >= 1)) AND ((team_min IS NULL) OR (team_max IS NULL) OR (team_min <= team_max)))) NOT VALID;
+
+--
+-- Name: events events_time_range_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.events
+    ADD CONSTRAINT events_time_range_chk CHECK ((end_time > start_time)) NOT VALID;
 
 --
 -- Name: faq_items faq_items_pkey; Type: CONSTRAINT; Schema: public; Owner: -
@@ -7904,6 +8551,13 @@ ALTER TABLE ONLY public.organiser_posts
 
 ALTER TABLE ONLY public.participant_profiles
     ADD CONSTRAINT participant_profiles_pkey PRIMARY KEY (id);
+
+--
+-- Name: participant_profiles participant_profiles_public_token_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.participant_profiles
+    ADD CONSTRAINT participant_profiles_public_token_key UNIQUE (public_token);
 
 --
 -- Name: payment_order_reservations payment_order_reservations_idempotency_key_key; Type: CONSTRAINT; Schema: public; Owner: -
@@ -8170,6 +8824,13 @@ ALTER TABLE ONLY public.student_profiles
 
 ALTER TABLE ONLY public.student_slug_history
     ADD CONSTRAINT student_slug_history_pkey PRIMARY KEY (id);
+
+--
+-- Name: support_ticket_messages support_ticket_messages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.support_ticket_messages
+    ADD CONSTRAINT support_ticket_messages_pkey PRIMARY KEY (id);
 
 --
 -- Name: support_tickets support_tickets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
@@ -8813,6 +9474,12 @@ CREATE UNIQUE INDEX participant_profiles_user_id_key ON public.participant_profi
 CREATE UNIQUE INDEX payments_gateway_order_id_key ON public.payments USING btree (gateway_order_id);
 
 --
+-- Name: payments_gateway_payment_id_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX payments_gateway_payment_id_key ON public.payments USING btree (gateway_payment_id) WHERE (gateway_payment_id IS NOT NULL);
+
+--
 -- Name: payments_idempotency_key_key; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -9227,6 +9894,12 @@ CREATE UNIQUE INDEX student_slug_history_slug_key ON public.student_slug_history
 CREATE INDEX student_slug_history_user_id_idx ON public.student_slug_history USING btree (user_id);
 
 --
+-- Name: support_ticket_messages_ticket_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX support_ticket_messages_ticket_created_idx ON public.support_ticket_messages USING btree (ticket_id, created_at, id);
+
+--
 -- Name: support_tickets_access_token_key; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -9387,6 +10060,24 @@ CREATE TRIGGER tekron_result_notice AFTER INSERT OR UPDATE OF status, published_
 --
 
 CREATE TRIGGER trg_check_event_registration_mode_invariants BEFORE UPDATE OF registration_mode, state, registration_start_time, registration_end_time, end_time ON public.events FOR EACH ROW EXECUTE FUNCTION public.check_event_registration_mode_invariants();
+
+--
+-- Name: event_registrations trg_event_registrations_ticket_token; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_event_registrations_ticket_token BEFORE INSERT OR UPDATE ON public.event_registrations FOR EACH ROW EXECUTE FUNCTION public.tekron_assign_static_ticket_token();
+
+--
+-- Name: participant_profiles trg_participant_profiles_immutable_token; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_participant_profiles_immutable_token BEFORE UPDATE OF public_token ON public.participant_profiles FOR EACH ROW EXECUTE FUNCTION public.tekron_prevent_public_token_change();
+
+--
+-- Name: payments trg_payments_guard_runtime; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_payments_guard_runtime BEFORE UPDATE ON public.payments FOR EACH ROW EXECUTE FUNCTION public.tekron_guard_payment_status_runtime();
 
 --
 -- Name: rate_limit_overrides trg_rate_limit_overrides_notify; Type: TRIGGER; Schema: public; Owner: -
@@ -10134,6 +10825,13 @@ ALTER TABLE ONLY public.points_ledger
     ADD CONSTRAINT points_ledger_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.events(id) ON DELETE CASCADE;
 
 --
+-- Name: points_ledger points_ledger_result_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.points_ledger
+    ADD CONSTRAINT points_ledger_result_id_fkey FOREIGN KEY (result_id) REFERENCES public.fest_results(id) ON DELETE SET NULL;
+
+--
 -- Name: points_ledger points_ledger_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -10638,6 +11336,20 @@ ALTER TABLE ONLY public.student_slug_history
     ADD CONSTRAINT student_slug_history_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON UPDATE CASCADE ON DELETE CASCADE;
 
 --
+-- Name: support_ticket_messages support_ticket_messages_sender_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.support_ticket_messages
+    ADD CONSTRAINT support_ticket_messages_sender_user_id_fkey FOREIGN KEY (sender_user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: support_ticket_messages support_ticket_messages_ticket_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.support_ticket_messages
+    ADD CONSTRAINT support_ticket_messages_ticket_id_fkey FOREIGN KEY (ticket_id) REFERENCES public.support_tickets(id) ON DELETE CASCADE;
+
+--
 -- Name: support_tickets support_tickets_assigned_to_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -10812,7 +11524,7 @@ CREATE POLICY "Allow DELETE on event_clubs" ON public.event_clubs FOR DELETE USI
    FROM public.events e
   WHERE ((e.id = event_clubs.event_id) AND (e.created_by = public.current_user_id())))) OR (EXISTS ( SELECT 1
    FROM public.event_clubs primary_ec
-  WHERE ((primary_ec.event_id = primary_ec.event_id) AND (primary_ec.is_primary = true) AND public.has_club_role(primary_ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'CORE_MEMBER'::text])))) OR (EXISTS ( SELECT 1
+  WHERE ((primary_ec.event_id = event_clubs.event_id) AND (primary_ec.is_primary = true) AND public.has_club_role(primary_ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'CORE_MEMBER'::text])))) OR (EXISTS ( SELECT 1
    FROM public.users u
   WHERE ((u.id = public.current_user_id()) AND (u.global_role = ANY (ARRAY['PLATFORM_ADMIN'::public."GlobalRole", 'FACULTY_ADMIN'::public."GlobalRole"])))))));
 
@@ -10886,7 +11598,7 @@ CREATE POLICY "Allow INSERT on attendance_records" ON public.attendance_records 
 
 CREATE POLICY "Allow INSERT on attendance_sessions" ON public.attendance_sessions FOR INSERT WITH CHECK (((EXISTS ( SELECT 1
    FROM public.event_clubs ec
-  WHERE ((ec.event_id = ec.event_id) AND (ec.is_primary = true) AND public.has_club_role(ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'CORE_MEMBER'::text])))) OR (EXISTS ( SELECT 1
+  WHERE ((ec.event_id = attendance_sessions.event_id) AND (ec.is_primary = true) AND public.has_club_role(ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'CORE_MEMBER'::text])))) OR (EXISTS ( SELECT 1
    FROM public.users u
   WHERE ((u.id = public.current_user_id()) AND (u.global_role = ANY (ARRAY['PLATFORM_ADMIN'::public."GlobalRole", 'FACULTY_ADMIN'::public."GlobalRole"])))))));
 
@@ -10914,11 +11626,11 @@ CREATE POLICY "Allow INSERT on event_audience_batches" ON public.event_audience_
 -- Name: event_clubs Allow INSERT on event_clubs; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY "Allow INSERT on event_clubs" ON public.event_clubs FOR INSERT WITH CHECK ((public.has_club_role(club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'CORE_MEMBER'::text]) OR (EXISTS ( SELECT 1
+CREATE POLICY "Allow INSERT on event_clubs" ON public.event_clubs FOR INSERT WITH CHECK (((EXISTS ( SELECT 1
    FROM public.events e
   WHERE ((e.id = event_clubs.event_id) AND (e.created_by = public.current_user_id())))) OR (EXISTS ( SELECT 1
    FROM public.event_clubs primary_ec
-  WHERE ((primary_ec.event_id = primary_ec.event_id) AND (primary_ec.is_primary = true) AND public.has_club_role(primary_ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'CORE_MEMBER'::text])))) OR (EXISTS ( SELECT 1
+  WHERE ((primary_ec.event_id = event_clubs.event_id) AND (primary_ec.is_primary = true) AND public.has_club_role(primary_ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'CORE_MEMBER'::text])))) OR (EXISTS ( SELECT 1
    FROM public.users u
   WHERE ((u.id = public.current_user_id()) AND (u.global_role = ANY (ARRAY['PLATFORM_ADMIN'::public."GlobalRole", 'FACULTY_ADMIN'::public."GlobalRole"])))))));
 
@@ -11382,11 +12094,11 @@ CREATE POLICY "Allow UPDATE on attendance_records" ON public.attendance_records 
 
 CREATE POLICY "Allow UPDATE on attendance_sessions" ON public.attendance_sessions FOR UPDATE USING (((EXISTS ( SELECT 1
    FROM public.event_clubs ec
-  WHERE ((ec.event_id = ec.event_id) AND (ec.is_primary = true) AND public.has_club_role(ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'CORE_MEMBER'::text])))) OR (EXISTS ( SELECT 1
+  WHERE ((ec.event_id = attendance_sessions.event_id) AND (ec.is_primary = true) AND public.has_club_role(ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'CORE_MEMBER'::text])))) OR (EXISTS ( SELECT 1
    FROM public.users u
   WHERE ((u.id = public.current_user_id()) AND (u.global_role = ANY (ARRAY['PLATFORM_ADMIN'::public."GlobalRole", 'FACULTY_ADMIN'::public."GlobalRole"]))))))) WITH CHECK (((EXISTS ( SELECT 1
    FROM public.event_clubs ec
-  WHERE ((ec.event_id = ec.event_id) AND (ec.is_primary = true) AND public.has_club_role(ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'CORE_MEMBER'::text])))) OR (EXISTS ( SELECT 1
+  WHERE ((ec.event_id = attendance_sessions.event_id) AND (ec.is_primary = true) AND public.has_club_role(ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'CORE_MEMBER'::text])))) OR (EXISTS ( SELECT 1
    FROM public.users u
   WHERE ((u.id = public.current_user_id()) AND (u.global_role = ANY (ARRAY['PLATFORM_ADMIN'::public."GlobalRole", 'FACULTY_ADMIN'::public."GlobalRole"])))))));
 
@@ -11394,17 +12106,17 @@ CREATE POLICY "Allow UPDATE on attendance_sessions" ON public.attendance_session
 -- Name: event_clubs Allow UPDATE on event_clubs; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY "Allow UPDATE on event_clubs" ON public.event_clubs FOR UPDATE USING ((public.has_club_role(club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'CORE_MEMBER'::text]) OR (EXISTS ( SELECT 1
+CREATE POLICY "Allow UPDATE on event_clubs" ON public.event_clubs FOR UPDATE USING (((EXISTS ( SELECT 1
    FROM public.events e
   WHERE ((e.id = event_clubs.event_id) AND (e.created_by = public.current_user_id())))) OR (EXISTS ( SELECT 1
    FROM public.event_clubs primary_ec
-  WHERE ((primary_ec.event_id = primary_ec.event_id) AND (primary_ec.is_primary = true) AND public.has_club_role(primary_ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'CORE_MEMBER'::text])))) OR (EXISTS ( SELECT 1
+  WHERE ((primary_ec.event_id = event_clubs.event_id) AND (primary_ec.is_primary = true) AND public.has_club_role(primary_ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'CORE_MEMBER'::text])))) OR (EXISTS ( SELECT 1
    FROM public.users u
-  WHERE ((u.id = public.current_user_id()) AND (u.global_role = ANY (ARRAY['PLATFORM_ADMIN'::public."GlobalRole", 'FACULTY_ADMIN'::public."GlobalRole"]))))))) WITH CHECK ((public.has_club_role(club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'CORE_MEMBER'::text]) OR (EXISTS ( SELECT 1
+  WHERE ((u.id = public.current_user_id()) AND (u.global_role = ANY (ARRAY['PLATFORM_ADMIN'::public."GlobalRole", 'FACULTY_ADMIN'::public."GlobalRole"]))))))) WITH CHECK (((EXISTS ( SELECT 1
    FROM public.events e
   WHERE ((e.id = event_clubs.event_id) AND (e.created_by = public.current_user_id())))) OR (EXISTS ( SELECT 1
    FROM public.event_clubs primary_ec
-  WHERE ((primary_ec.event_id = primary_ec.event_id) AND (primary_ec.is_primary = true) AND public.has_club_role(primary_ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'CORE_MEMBER'::text])))) OR (EXISTS ( SELECT 1
+  WHERE ((primary_ec.event_id = event_clubs.event_id) AND (primary_ec.is_primary = true) AND public.has_club_role(primary_ec.club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text, 'CORE_MEMBER'::text])))) OR (EXISTS ( SELECT 1
    FROM public.users u
   WHERE ((u.id = public.current_user_id()) AND (u.global_role = ANY (ARRAY['PLATFORM_ADMIN'::public."GlobalRole", 'FACULTY_ADMIN'::public."GlobalRole"])))))));
 
@@ -12293,7 +13005,7 @@ ALTER TABLE public.certificates ENABLE ROW LEVEL SECURITY;
 -- Name: certificates certificates_read; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY certificates_read ON public.certificates FOR SELECT USING (true);
+CREATE POLICY certificates_read ON public.certificates FOR SELECT USING (((user_id = public.current_user_id()) OR public.tekron_event_lead(event_id) OR (current_setting('app.global_role'::text, true) = 'PLATFORM_ADMIN'::text)));
 
 --
 -- Name: check_ins; Type: ROW SECURITY; Schema: public; Owner: -
@@ -12705,7 +13417,7 @@ ALTER TABLE public.jobs ENABLE ROW LEVEL SECURITY;
 -- Name: jobs jobs_app_insert; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY jobs_app_insert ON public.jobs FOR INSERT TO nst_app WITH CHECK (true);
+CREATE POLICY jobs_app_insert ON public.jobs FOR INSERT TO nst_app WITH CHECK (((status = 'PENDING'::public."JobStatus") AND (kind = ANY (ARRAY['email.send'::text, 'payment.refund'::text, 'waitlist.promote'::text]))));
 
 --
 -- Name: jobs jobs_worker_insert; Type: POLICY; Schema: public; Owner: -
@@ -13337,6 +14049,46 @@ ALTER TABLE public.student_slug_history ENABLE ROW LEVEL SECURITY;
 CREATE POLICY student_slug_history_select_policy ON public.student_slug_history FOR SELECT USING ((((public.current_user_id() IS NOT NULL) AND (user_id = public.current_user_id())) OR (public.current_user_global_role() = ANY (ARRAY['PLATFORM_ADMIN'::text, 'FACULTY_ADMIN'::text]))));
 
 --
+-- Name: support_ticket_messages; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.support_ticket_messages ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: support_ticket_messages support_ticket_messages_receipt_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY support_ticket_messages_receipt_insert ON public.support_ticket_messages FOR INSERT TO nst_app WITH CHECK (((sender_type = 'PARTICIPANT'::text) AND (EXISTS ( SELECT 1
+   FROM public.support_tickets t
+  WHERE ((t.id = support_ticket_messages.ticket_id) AND (NULLIF(current_setting('app.support_receipt'::text, true), ''::text) IS NOT NULL) AND (t.access_token = current_setting('app.support_receipt'::text, true)))))));
+
+--
+-- Name: support_ticket_messages support_ticket_messages_receipt_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY support_ticket_messages_receipt_select ON public.support_ticket_messages FOR SELECT TO nst_app USING ((EXISTS ( SELECT 1
+   FROM public.support_tickets t
+  WHERE ((t.id = support_ticket_messages.ticket_id) AND (NULLIF(current_setting('app.support_receipt'::text, true), ''::text) IS NOT NULL) AND (t.access_token = current_setting('app.support_receipt'::text, true))))));
+
+--
+-- Name: support_ticket_messages support_ticket_messages_staff_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY support_ticket_messages_staff_insert ON public.support_ticket_messages FOR INSERT TO nst_app WITH CHECK (((sender_type = 'STAFF'::text) AND (sender_user_id = public.current_user_id()) AND (EXISTS ( SELECT 1
+   FROM (public.support_tickets t
+     JOIN public.fest_members fm ON ((fm.fest_id = t.fest_id)))
+  WHERE ((t.id = support_ticket_messages.ticket_id) AND (fm.user_id = public.current_user_id()) AND (fm.active = true) AND ((fm.fest_role)::text = ANY (ARRAY['SRC'::text, 'SRC_2YR'::text, 'SRC_1YR'::text, 'HEAD'::text, 'SUBHEAD'::text])))))));
+
+--
+-- Name: support_ticket_messages support_ticket_messages_staff_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY support_ticket_messages_staff_select ON public.support_ticket_messages FOR SELECT TO nst_app USING ((EXISTS ( SELECT 1
+   FROM (public.support_tickets t
+     JOIN public.fest_members fm ON ((fm.fest_id = t.fest_id)))
+  WHERE ((t.id = support_ticket_messages.ticket_id) AND (fm.user_id = public.current_user_id()) AND (fm.active = true) AND ((fm.fest_role)::text = ANY (ARRAY['SRC'::text, 'SRC_2YR'::text, 'SRC_1YR'::text, 'HEAD'::text, 'SUBHEAD'::text]))))));
+
+--
 -- Name: support_tickets; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -13354,7 +14106,7 @@ CREATE POLICY support_tickets_create ON public.support_tickets FOR INSERT TO nst
 -- Name: support_tickets support_tickets_read; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY support_tickets_read ON public.support_tickets FOR SELECT USING (((user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) OR public.is_fest_member(fest_id)));
+CREATE POLICY support_tickets_read ON public.support_tickets FOR SELECT USING (((user_id = public.current_user_id()) OR public.is_fest_staff_global_reader(fest_id)));
 
 --
 -- Name: support_tickets support_tickets_receipt; Type: POLICY; Schema: public; Owner: -

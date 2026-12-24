@@ -196,7 +196,7 @@ func NewRouter(deps RouterDeps) http.Handler {
 				festHandler.MountPublicRoutes(v1, optAuthn)
 				festHandler.MountStaffRoutes(v1, authn)
 				profileHandler.MountRoutes(v1, authn)
-				tekronRegHandler.MountRoutes(v1, authn)
+				tekronRegHandler.MountRoutes(v1, authn, optAuthn)
 				paymentHandler.MountRoutes(v1, authn)
 				checkinHandler.MountRoutes(v1, authn)
 				tekronResultsHandler.MountRoutes(v1, authn)

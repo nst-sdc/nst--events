@@ -107,7 +107,7 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
         const res = await tekronFetch('/v1/me/terms', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({}),
+          body: JSON.stringify({ acceptTerms: true, version: termsVersion }),
         });
         if (res.status === 401) {
           const dest =
@@ -130,10 +130,6 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
       const trimmedOrg = orgQuery.trim();
       if (trimmedName.length < 2 || trimmedName.length > 80) {
         setError('Full name must be between 2 and 80 characters.');
-        return;
-      }
-      if (!trimmedOrg && !selectedOrgId) {
-        setError('Please enter or select your college / organisation.');
         return;
       }
 
@@ -206,8 +202,11 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
             {mode === 'profile' && (
               <>
                 <div>
-                  <label className="block text-xs font-medium text-zinc-300">Full Name</label>
+                  <label htmlFor="onb-name" className="block text-xs font-medium text-zinc-300">
+                    Full Name
+                  </label>
                   <input
+                    id="onb-name"
                     type="text"
                     required
                     minLength={2}
@@ -220,10 +219,12 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-zinc-300">Phone Number</label>
+                  <label htmlFor="onb-phone" className="block text-xs font-medium text-zinc-300">
+                    Phone Number (Optional)
+                  </label>
                   <input
+                    id="onb-phone"
                     type="tel"
-                    required
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="+91 9876543210 or 10-digit mobile"
@@ -232,12 +233,12 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
                 </div>
 
                 <div className="relative">
-                  <label className="block text-xs font-medium text-zinc-300">
-                    College / Organisation
+                  <label htmlFor="onb-org" className="block text-xs font-medium text-zinc-300">
+                    College / Organisation (Optional)
                   </label>
                   <input
+                    id="onb-org"
                     type="text"
-                    required
                     maxLength={120}
                     value={orgQuery}
                     onChange={(e) => {
@@ -269,10 +270,11 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-zinc-300">
+                  <label htmlFor="onb-year" className="block text-xs font-medium text-zinc-300">
                     Year / Role (Optional)
                   </label>
                   <input
+                    id="onb-year"
                     type="text"
                     maxLength={60}
                     value={yearOrRole}

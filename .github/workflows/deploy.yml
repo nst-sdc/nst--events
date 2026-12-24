@@ -168,7 +168,9 @@ jobs:
         run: |
           TAG="ghcr.io/nst-sdc/nst-dashboard:${{ steps.vars.outputs.target_sha }}"
           echo "Building Dashboard image: ${TAG}"
-          docker build -f docker/Dockerfile.dashboard -t "${TAG}" .
+          docker build \
+            --build-arg NEXT_PUBLIC_APP_URL=https://events.nstsdc.org \
+            -f docker/Dockerfile.dashboard -t "${TAG}" .
           docker push "${TAG}"
 
       - name: Apply PodDisruptionBudgets & Infrastructure Manifests
@@ -253,6 +255,7 @@ jobs:
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           EXPO_PUBLIC_API_URL: https://events.nstsdc.org
+          EXPO_PUBLIC_WEB_APP_URL: https://events.nstsdc.org
           EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: 319324933029-4pnrpvheq5iglvtru53o10sduhovpfav.apps.googleusercontent.com
           EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID: 319324933029-85akm9aa4vt8vnscj69sdlt1lbv5rr0f.apps.googleusercontent.com
           EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID: 319324933029-901cuprefv2br5qtdradc7e8t5vij3or.apps.googleusercontent.com

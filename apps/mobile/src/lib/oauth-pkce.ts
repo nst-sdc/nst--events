@@ -112,7 +112,10 @@ export async function exchangeMobilePKCECode(
   const base = apiBaseUrl.replace(/\/+$/, '');
   const resp = await fetchImpl(`${base}/auth/mobile/exchange`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Client-Platform': 'mobile',
+    },
     body: JSON.stringify({ code, code_verifier: verifier }),
   });
 

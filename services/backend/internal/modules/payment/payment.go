@@ -24,6 +24,12 @@ import (
 	"github.com/nst-sdc/nst--events/services/backend/internal/database/sqlc"
 	"github.com/nst-sdc/nst--events/services/backend/internal/http/httputil"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/festauthz"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/notifications"
+)
+
+const (
+	refundFailedError         = "Gateway reported refund failure"
+	refundSubmissionUncertain = "SUBMISSION_UNCERTAIN"
 )
 
 // OrderRequest describes a gateway order creation request.
@@ -260,6 +266,10 @@ func (h *Handler) createOrder(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, httputil.Conflict("PAYMENTS_DISABLED", "Payments are not open yet"))
 		return
 	}
+	if h.gateway == nil || h.gateway.Name() == "disabled" {
+		httputil.WriteProblem(w, http.StatusServiceUnavailable, "GATEWAY_DISABLED", "Payment gateway is currently unavailable")
+		return
+	}
 	if h.cfg.PaymentsMode == "live" && h.gateway.Name() == "fake" {
 		httputil.HandleError(w, httputil.Conflict("GATEWAY_NOT_CONFIGURED", "Live payment gateway adapter is not configured"))
 		return
@@ -440,9 +450,11 @@ func (h *Handler) createOrder(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// The expiry worker may not yet have swept an elapsed hold.
-const captureRegistrationState = `CASE WHEN registration_status='PENDING_PAYMENT' AND hold_expires_at<=clock_timestamp()
- THEN 'EXPIRED' ELSE registration_status::text END`
+// The expiry worker may not yet have swept an elapsed hold, and soft-deleted rows must never confirm.
+const captureRegistrationState = `CASE
+ WHEN deleted_at IS NOT NULL THEN 'CANCELLED'
+ WHEN registration_status='PENDING_PAYMENT' AND hold_expires_at<=clock_timestamp() THEN 'EXPIRED'
+ ELSE registration_status::text END`
 
 func queueLateRefund(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, actor *uuid.UUID, pID uuid.UUID, state, addr string) error {
 	reason := "LATE_PAYMENT_REGISTRATION_" + state
@@ -464,6 +476,10 @@ func queueLateRefund(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, actor *uui
 func (h *Handler) confirmPayment(w http.ResponseWriter, r *http.Request) {
 	if h.cfg.PaymentsMode == "off" {
 		httputil.HandleError(w, httputil.Conflict("PAYMENTS_DISABLED", "Payments are not open yet"))
+		return
+	}
+	if h.gateway == nil || h.gateway.Name() == "disabled" {
+		httputil.WriteProblem(w, http.StatusServiceUnavailable, "GATEWAY_DISABLED", "Payment gateway is currently unavailable")
 		return
 	}
 	if h.cfg.PaymentsMode == "live" && h.gateway.Name() == "fake" {
@@ -551,11 +567,12 @@ func (h *Handler) confirmPayment(w http.ResponseWriter, r *http.Request) {
 		}
 
 		var ownerID, eventID uuid.UUID
+		var teamID pgtype.UUID
 		var regStatus string
 		if qErr := tx.QueryRow(ctx, `
-			SELECT user_id, event_id, `+captureRegistrationState+`
+			SELECT user_id, event_id, team_id, `+captureRegistrationState+`
 			FROM event_registrations WHERE id = $1 FOR UPDATE
-		`, regID).Scan(&ownerID, &eventID, &regStatus); qErr != nil {
+		`, regID).Scan(&ownerID, &eventID, &teamID, &regStatus); qErr != nil {
 			return qErr
 		}
 		if ownerID != uid {
@@ -605,6 +622,12 @@ func (h *Handler) confirmPayment(w http.ResponseWriter, r *http.Request) {
 			}
 			if _, uErr := tx.Exec(ctx, `SELECT public.tekron_sync_registration_count($1)`, regID); uErr != nil {
 				return uErr
+			}
+			if teamID.Valid {
+				var syncedTeamStatus string
+				if sErr := tx.QueryRow(ctx, `SELECT public.tekron_sync_team_status($1)`, uuid.UUID(teamID.Bytes)).Scan(&syncedTeamStatus); sErr != nil {
+					return fmt.Errorf("sync team status: %w", sErr)
+				}
 			}
 			if eErr := enqueueEmailJob(ctx, q, "PAYMENT_RECEIPT", regID, pID); eErr != nil {
 				return eErr
@@ -675,7 +698,7 @@ func (h *Handler) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		var pStatus string
 		var pAmount int64
 		var seenRaw []byte
-		var storedRefund, storedPayment string
+		var storedRefund, storedPayment, storedRefundError string
 
 		var qErr error
 		switch {
@@ -699,14 +722,14 @@ func (h *Handler) handleWebhook(w http.ResponseWriter, r *http.Request) {
 
 		if ev.GatewayOrderID != "" {
 			qErr = tx.QueryRow(ctx, `
-				SELECT id, registration_id, status::text, amount_paise, webhook_event_ids, coalesce(gateway_refund_id,''), coalesce(gateway_payment_id,'')
+				SELECT id, registration_id, status::text, amount_paise, webhook_event_ids, coalesce(gateway_refund_id,''), coalesce(gateway_payment_id,''), coalesce(refund_error,'')
 				FROM payments WHERE gateway_order_id = $1 FOR UPDATE
-			`, ev.GatewayOrderID).Scan(&pID, &regID, &pStatus, &pAmount, &seenRaw, &storedRefund, &storedPayment)
+			`, ev.GatewayOrderID).Scan(&pID, &regID, &pStatus, &pAmount, &seenRaw, &storedRefund, &storedPayment, &storedRefundError)
 		} else {
 			qErr = tx.QueryRow(ctx, `
-				SELECT id, registration_id, status::text, amount_paise, webhook_event_ids, coalesce(gateway_refund_id,''), coalesce(gateway_payment_id,'')
+				SELECT id, registration_id, status::text, amount_paise, webhook_event_ids, coalesce(gateway_refund_id,''), coalesce(gateway_payment_id,''), coalesce(refund_error,'')
 				FROM payments WHERE gateway_payment_id = $1 FOR UPDATE
-			`, ev.GatewayPaymentID).Scan(&pID, &regID, &pStatus, &pAmount, &seenRaw, &storedRefund, &storedPayment)
+			`, ev.GatewayPaymentID).Scan(&pID, &regID, &pStatus, &pAmount, &seenRaw, &storedRefund, &storedPayment, &storedRefundError)
 		}
 		if errors.Is(qErr, pgx.ErrNoRows) {
 			return nil
@@ -770,7 +793,8 @@ func (h *Handler) handleWebhook(w http.ResponseWriter, r *http.Request) {
 				return lErr
 			}
 			var regStatus string
-			if qErr := tx.QueryRow(ctx, `SELECT `+captureRegistrationState+` FROM event_registrations WHERE id = $1 FOR UPDATE`, regID).Scan(&regStatus); qErr != nil {
+			var teamID pgtype.UUID
+			if qErr := tx.QueryRow(ctx, `SELECT team_id, `+captureRegistrationState+` FROM event_registrations WHERE id = $1 FOR UPDATE`, regID).Scan(&teamID, &regStatus); qErr != nil {
 				return qErr
 			}
 
@@ -781,6 +805,12 @@ func (h *Handler) handleWebhook(w http.ResponseWriter, r *http.Request) {
 				}
 				if _, uErr := tx.Exec(ctx, `SELECT public.tekron_sync_registration_count($1)`, regID); uErr != nil {
 					return uErr
+				}
+				if teamID.Valid {
+					var syncedTeamStatus string
+					if sErr := tx.QueryRow(ctx, `SELECT public.tekron_sync_team_status($1)`, uuid.UUID(teamID.Bytes)).Scan(&syncedTeamStatus); sErr != nil {
+						return fmt.Errorf("sync team status: %w", sErr)
+					}
 				}
 				if eErr := enqueueEmailJob(ctx, q, "PAYMENT_RECEIPT", regID, pID); eErr != nil {
 					return eErr
@@ -808,6 +838,18 @@ func (h *Handler) handleWebhook(w http.ResponseWriter, r *http.Request) {
 			if (ev.AmountPaise != 0 && ev.AmountPaise != pAmount) || (h.gateway.Name() == "razorpay" && (ev.AmountPaise <= 0 || ev.GatewayRefundID == "")) {
 				return httputil.Conflict("REFUND_MISMATCH", "Full refund not verified")
 			}
+			// Never mark a previously failed refund as completed.
+			if storedRefundError != "" && storedRefundError != refundSubmissionUncertain {
+				if ev.EventID != "" {
+					if _, uErr := tx.Exec(ctx, `UPDATE payments SET webhook_event_ids = $2::jsonb, updated_at = NOW() WHERE id = $1`, pID, string(seenJSON)); uErr != nil {
+						return uErr
+					}
+				}
+				if err := writePaymentAudit(ctx, tx, nil, pID, "REFUND_PROCESSED_IGNORED_AFTER_FAILURE", map[string]any{"gatewayRefundId": ev.GatewayRefundID, "priorError": storedRefundError}, r.RemoteAddr); err != nil {
+					return fmt.Errorf("payment audit: %w", err)
+				}
+				return nil
+			}
 			if CanTransitionPayment(pStatus, "REFUNDED") {
 				if _, uErr := tx.Exec(ctx, `
 					UPDATE payments SET status = 'REFUNDED', refund_error=NULL, gateway_refund_id = COALESCE(NULLIF($2, ''), gateway_refund_id), webhook_event_ids = $3::jsonb, raw = $4::jsonb, updated_at = NOW() WHERE id = $1
@@ -827,15 +869,28 @@ func (h *Handler) handleWebhook(w http.ResponseWriter, r *http.Request) {
 
 		case "refund.failed":
 			if pStatus == "REFUNDED" {
+				if ev.EventID != "" {
+					_, uErr := tx.Exec(ctx, `UPDATE payments SET webhook_event_ids = $2::jsonb, updated_at = NOW() WHERE id = $1`, pID, string(seenJSON))
+					return uErr
+				}
 				return nil
 			}
 			if _, uErr := tx.Exec(ctx, `
-				UPDATE payments SET refund_error = 'Gateway reported refund failure', webhook_event_ids = $2::jsonb, raw = $3::jsonb, updated_at = NOW() WHERE id = $1
-			`, pID, string(seenJSON), string(ev.Raw)); uErr != nil {
+				UPDATE payments
+				SET refund_error = $2,
+				    gateway_refund_id = COALESCE(NULLIF($3, ''), gateway_refund_id),
+				    webhook_event_ids = $4::jsonb,
+				    raw = $5::jsonb,
+				    updated_at = NOW()
+				WHERE id = $1
+			`, pID, refundFailedError, ev.GatewayRefundID, string(seenJSON), string(ev.Raw)); uErr != nil {
 				return uErr
 			}
-			if err := writePaymentAudit(ctx, tx, nil, pID, "REFUND_FAILED", map[string]any{"gatewayRefundId": ev.GatewayRefundID}, r.RemoteAddr); err != nil {
+			if err := writePaymentAudit(ctx, tx, nil, pID, "REFUND_FAILED", map[string]any{"gatewayRefundId": ev.GatewayRefundID, "gatewayPaymentId": ev.GatewayPaymentID, "eventId": ev.EventID}, r.RemoteAddr); err != nil {
 				return fmt.Errorf("payment audit: %w", err)
+			}
+			if nErr := notifyRefundFailureStaff(ctx, tx, pID, regID, ev.GatewayRefundID); nErr != nil {
+				return fmt.Errorf("notify refund failure staff: %w", nErr)
 			}
 		}
 		return nil
@@ -846,6 +901,58 @@ func (h *Handler) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.InfoContext(ctx, "webhook processed", slog.String("event_type", ev.EventType), slog.Bool("duplicate", duplicate))
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"received": true, "duplicate": duplicate})
+}
+
+func notifyRefundFailureStaff(ctx context.Context, tx pgx.Tx, paymentID, regID uuid.UUID, gatewayRefundID string) error {
+	rows, err := tx.Query(ctx, `
+		SELECT DISTINCT fm.user_id
+		FROM event_registrations r
+		JOIN events e ON e.id = r.event_id
+		JOIN fest_members fm ON fm.fest_id = e.fest_id
+		WHERE r.id = $1
+		  AND fm.active = true
+		  AND fm.user_id IS NOT NULL
+		  AND fm.fest_role::text IN ('SRC', 'SRC_2YR', 'SRC_1YR')
+	`, regID)
+	if err != nil {
+		return fmt.Errorf("lookup refund staff recipients: %w", err)
+	}
+	recipients := make([]uuid.UUID, 0, 4)
+	for rows.Next() {
+		var uid uuid.UUID
+		if sErr := rows.Scan(&uid); sErr != nil {
+			rows.Close()
+			return fmt.Errorf("scan refund staff recipient: %w", sErr)
+		}
+		recipients = append(recipients, uid)
+	}
+	if rErr := rows.Err(); rErr != nil {
+		rows.Close()
+		return fmt.Errorf("iterate refund staff recipients: %w", rErr)
+	}
+	rows.Close()
+
+	for _, staffID := range recipients {
+		idem := fmt.Sprintf("refund_failed:%s:%s:%s", paymentID.String(), staffID.String(), gatewayRefundID)
+		if nErr := notifications.Enqueue(ctx, tx, notifications.EnqueueParams{
+			UserID: staffID,
+			Type:   "SYSTEM_ALERT",
+			Title:  "Refund failed — manual review required",
+			Body:   fmt.Sprintf("A refund for payment %s failed at the gateway. Do not assume the refund completed.", paymentID.String()[:8]),
+			Metadata: map[string]any{
+				"paymentId":       paymentID.String(),
+				"registrationId":  regID.String(),
+				"gatewayRefundId": gatewayRefundID,
+				"eventType":       "refund.failed",
+			},
+			PreferenceGate:    "bypass",
+			Priority:          "HIGH",
+			IdempotencyString: idem,
+		}); nErr != nil {
+			return fmt.Errorf("enqueue refund failure alert: %w", nErr)
+		}
+	}
+	return nil
 }
 
 func (h *Handler) staffRefund(w http.ResponseWriter, _ *http.Request) {

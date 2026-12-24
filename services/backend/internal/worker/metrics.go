@@ -8,11 +8,13 @@ import (
 
 // Metrics holds the isolated Prometheus registry and canonical nst_* worker metrics.
 type Metrics struct {
-	Registry           *prometheus.Registry
-	JobsProcessedTotal *prometheus.CounterVec
-	QueueDepth         *prometheus.GaugeVec
-	ProcessingDuration *prometheus.HistogramVec
-	ExpoAPIErrorsTotal *prometheus.CounterVec
+	Registry                  *prometheus.Registry
+	JobsProcessedTotal        *prometheus.CounterVec
+	QueueDepth                *prometheus.GaugeVec
+	ProcessingDuration        *prometheus.HistogramVec
+	ExpoAPIErrorsTotal        *prometheus.CounterVec
+	TekronReservationsCleaned prometheus.Counter
+	TekronJobOutcomesTotal    *prometheus.CounterVec
 }
 
 // NewMetrics constructs an isolated Prometheus registry preserving the Node worker metric names and labels.
@@ -56,12 +58,29 @@ func NewMetrics() *Metrics {
 		[]string{"error_code"},
 	)
 
-	reg.MustRegister(jobsProcessed, queueDepth, procDuration, expoErrors)
+	tekronCleaned := prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Name: "nst_tekron_reservations_cleaned_total",
+			Help: "Total number of expired payment_order_reservations safely cleaned up",
+		},
+	)
+
+	tekronJobOutcomes := prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "nst_tekron_job_outcomes_total",
+			Help: "Total number of Tekron job outcomes grouped by kind and outcome",
+		},
+		[]string{"kind", "outcome"},
+	)
+
+	reg.MustRegister(jobsProcessed, queueDepth, procDuration, expoErrors, tekronCleaned, tekronJobOutcomes)
 	return &Metrics{
-		Registry:           reg,
-		JobsProcessedTotal: jobsProcessed,
-		QueueDepth:         queueDepth,
-		ProcessingDuration: procDuration,
-		ExpoAPIErrorsTotal: expoErrors,
+		Registry:                  reg,
+		JobsProcessedTotal:        jobsProcessed,
+		QueueDepth:                queueDepth,
+		ProcessingDuration:        procDuration,
+		ExpoAPIErrorsTotal:        expoErrors,
+		TekronReservationsCleaned: tekronCleaned,
+		TekronJobOutcomesTotal:    tekronJobOutcomes,
 	}
 }

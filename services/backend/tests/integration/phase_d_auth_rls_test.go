@@ -185,10 +185,10 @@ func TestPhaseDOAuthOIDCRefreshAndSecurityVersion(t *testing.T) {
 		t.Fatalf("callback mobile: got %d want 303 (loc=%s)", rec.Code, rec.Header().Get("Location"))
 	}
 	loc := rec.Header().Get("Location")
-	if !strings.HasPrefix(loc, "nst-events://(auth)/callback?code=") {
+	if !strings.HasPrefix(loc, "nstevents://(auth)/callback?code=") {
 		t.Fatalf("unexpected mobile redirect: %s", loc)
 	}
-	mobileCode := strings.TrimPrefix(loc, "nst-events://(auth)/callback?code=")
+	mobileCode := strings.TrimPrefix(loc, "nstevents://(auth)/callback?code=")
 
 	// 2. Mobile single-use code exchange succeeds once, fails on replay
 	req = httptest.NewRequest(http.MethodPost, "/auth/mobile/exchange", strings.NewReader(`{"code":"`+mobileCode+`","code_verifier":"`+pkceVerifier+`"}`))

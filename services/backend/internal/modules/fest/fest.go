@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -158,10 +159,22 @@ func (h *Handler) getFestBySlug(w http.ResponseWriter, r *http.Request) {
 		if fErr != nil {
 			return fErr
 		}
-		depts, _ := q.ListFestDepartments(ctx, f.ID)
-		sponsors, _ := q.ListFestSponsors(ctx, f.ID)
-		schedule, _ := q.ListFestSchedule(ctx, f.ID)
-		faqs, _ := q.ListFestFAQs(ctx, f.ID)
+		depts, err := q.ListFestDepartments(ctx, f.ID)
+		if err != nil {
+			return fmt.Errorf("list fest departments: %w", err)
+		}
+		sponsors, err := q.ListFestSponsors(ctx, f.ID)
+		if err != nil {
+			return fmt.Errorf("list fest sponsors: %w", err)
+		}
+		schedule, err := q.ListFestSchedule(ctx, f.ID)
+		if err != nil {
+			return fmt.Errorf("list fest schedule: %w", err)
+		}
+		faqs, err := q.ListFestFAQs(ctx, f.ID)
+		if err != nil {
+			return fmt.Errorf("list fest faqs: %w", err)
+		}
 		payload = map[string]any{
 			"fest":        f,
 			"departments": depts,
@@ -285,14 +298,31 @@ func (h *Handler) getEventLive(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	var live sqlc.GetEventLiveStatusRow
-	err = database.WithSystemTx(ctx, h.pool, func(_ pgx.Tx, q *sqlc.Queries) error {
+	var (
+		live               sqlc.GetEventLiveStatusRow
+		regType            string
+		activeTeams        int32
+		activeParticipants int32
+	)
+	err = database.WithSystemTx(ctx, h.pool, func(tx pgx.Tx, q *sqlc.Queries) error {
 		row, qErr := q.GetEventLiveStatus(ctx, eventID)
 		if errors.Is(qErr, pgx.ErrNoRows) {
 			return httputil.NotFound("Event not found")
 		}
+		if qErr != nil {
+			return qErr
+		}
 		live = row
-		return qErr
+		if tErr := tx.QueryRow(ctx, `
+			SELECT registration_type::text,
+			       public.tekron_event_active_team_count($1),
+			       public.tekron_event_active_seat_count($1)
+			FROM events
+			WHERE id = $1 AND deleted_at IS NULL
+		`, eventID).Scan(&regType, &activeTeams, &activeParticipants); tErr != nil {
+			return tErr
+		}
+		return nil
 	})
 	if err != nil {
 		httputil.HandleError(w, err)
@@ -300,24 +330,61 @@ func (h *Handler) getEventLive(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var seatsLeft *int32
-	if live.MaxCapacity.Valid {
-		rem := live.MaxCapacity.Int32 - live.RegistrationCount
-		if rem < 0 {
-			rem = 0
+	var teamsLeft *int32
+	var participantsLeft *int32
+	if strings.EqualFold(regType, "TEAM") {
+		if live.MaxCapacity.Valid {
+			rem := live.MaxCapacity.Int32 - activeTeams
+			if rem < 0 {
+				rem = 0
+			}
+			seatsLeft = &rem
+			teamsLeft = &rem
 		}
-		seatsLeft = &rem
+		if live.MaxParticipants.Valid {
+			rem := live.MaxParticipants.Int32 - activeParticipants
+			if rem < 0 {
+				rem = 0
+			}
+			participantsLeft = &rem
+		}
+	} else {
+		var rem int32
+		hasCap := false
+		if live.MaxCapacity.Valid {
+			rem = live.MaxCapacity.Int32 - activeParticipants
+			hasCap = true
+		}
+		if live.MaxParticipants.Valid {
+			pRem := live.MaxParticipants.Int32 - activeParticipants
+			if !hasCap || pRem < rem {
+				rem = pRem
+				hasCap = true
+			}
+		}
+		if hasCap {
+			if rem < 0 {
+				rem = 0
+			}
+			seatsLeft = &rem
+		}
 	}
 	payload, mErr := json.Marshal(map[string]any{
-		"eventId":           live.ID,
-		"visibility":        live.FestVisibility,
-		"registrationState": live.RegistrationState,
-		"maxCapacity":       live.MaxCapacity,
-		"maxParticipants":   live.MaxParticipants,
-		"registrationCount": live.RegistrationCount,
-		"seatsLeft":         seatsLeft,
-		"isPaid":            live.IsPaid,
-		"pricePaise":        live.PricePaise,
-		"paymentsMode":      h.cfg.PaymentsMode,
+		"eventId":            live.ID,
+		"visibility":         live.FestVisibility,
+		"registrationState":  live.RegistrationState,
+		"registrationType":   regType,
+		"maxCapacity":        live.MaxCapacity,
+		"maxParticipants":    live.MaxParticipants,
+		"registrationCount":  live.RegistrationCount,
+		"activeTeams":        activeTeams,
+		"activeParticipants": activeParticipants,
+		"seatsLeft":          seatsLeft,
+		"teamsLeft":          teamsLeft,
+		"participantsLeft":   participantsLeft,
+		"isPaid":             live.IsPaid,
+		"pricePaise":         live.PricePaise,
+		"paymentsMode":       h.cfg.PaymentsMode,
 	})
 	if mErr != nil {
 		httputil.HandleError(w, mErr)
@@ -679,6 +746,11 @@ func (h *Handler) removeRosterMember(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listDepartments(w http.ResponseWriter, r *http.Request) {
+	uid, err := httputil.RequireUserID(r)
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
 	festID, err := uuid.Parse(strings.TrimSpace(r.URL.Query().Get("festId")))
 	if err != nil {
 		httputil.HandleError(w, httputil.BadRequest("Valid festId is required"))
@@ -686,7 +758,19 @@ func (h *Handler) listDepartments(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var rows []sqlc.Department
-	err = database.WithSystemTx(ctx, h.pool, func(_ pgx.Tx, q *sqlc.Queries) error {
+	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, q *sqlc.Queries) error {
+		var isMember bool
+		if mErr := tx.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM fest_members
+				WHERE fest_id = $1 AND user_id = $2 AND active = true
+			)
+		`, festID, uid).Scan(&isMember); mErr != nil {
+			return mErr
+		}
+		if !isMember {
+			return httputil.Forbidden("Active fest staff role required")
+		}
 		var lErr error
 		rows, lErr = q.ListFestDepartments(ctx, festID)
 		return lErr

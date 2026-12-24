@@ -92,11 +92,12 @@ describe('Phase 7 — Android Regression & Parity Tests', () => {
     expect(configContent).toContain("'http://localhost:3001'");
   });
 
-  // 3. Android Google Play Services Check in Auth
-  it('3. Authentication checks Google Play Services availability specifically on Android', () => {
-    expect(authIndexContent).toContain("if (Platform.OS === 'android')");
-    expect(authIndexContent).toContain('await GoogleSignin.hasPlayServices()');
-    expect(authIndexContent).toContain('await GoogleSignin.signIn()');
+  // 3. Mobile OAuth PKCE + Server-Issued OIDC Nonce Flow
+  it('3. Authentication uses server-mediated OAuth PKCE flow instead of nonce-less GoogleSignin.signIn()', () => {
+    expect(authIndexContent).toContain('beginMobilePKCETransaction(API_BASE_URL)');
+    expect(authIndexContent).toContain('WebBrowser.openAuthSessionAsync(');
+    expect(authIndexContent).toContain('exchangeMobilePKCECode(API_BASE_URL, authResult.url, pkceTx)');
+    expect(authIndexContent).not.toContain('GoogleSignin.signIn()');
   });
 
   // 4. Android Push Notification Channel Configuration

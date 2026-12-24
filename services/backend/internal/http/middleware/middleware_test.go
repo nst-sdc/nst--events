@@ -93,6 +93,10 @@ func TestSecurityHeadersAndCORS(t *testing.T) {
 	if rec.Header().Get("Access-Control-Allow-Origin") != "https://events.nstsdc.org" {
 		t.Fatalf("expected CORS origin header, got %q", rec.Header().Get("Access-Control-Allow-Origin"))
 	}
+	allowHeaders := rec.Header().Get("Access-Control-Allow-Headers")
+	if !strings.Contains(allowHeaders, "Idempotency-Key") {
+		t.Fatalf("expected Idempotency-Key in Access-Control-Allow-Headers, got %q", allowHeaders)
+	}
 	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatalf("expected nosniff header")
 	}
@@ -176,6 +180,20 @@ func TestRouteLimits(t *testing.T) {
 	h.ServeHTTP(rec3, req3)
 	if rec3.Code != http.StatusOK {
 		t.Fatalf("expected 200 for 1MiB on /v1/admin/students/import, got %d", rec3.Code)
+	}
+
+	// /v1/webhooks/payments allows 1MiB (e.g. 512KiB accepted, >1MiB rejected)
+	rec4 := httptest.NewRecorder()
+	req4 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/webhooks/payments", bytes.NewReader(make([]byte, 512*1024)))
+	h.ServeHTTP(rec4, req4)
+	if rec4.Code != http.StatusOK {
+		t.Fatalf("expected 200 for 512KiB on /v1/webhooks/payments, got %d", rec4.Code)
+	}
+	rec5 := httptest.NewRecorder()
+	req5 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/webhooks/payments", bytes.NewReader(make([]byte, (1<<20)+1024)))
+	h.ServeHTTP(rec5, req5)
+	if rec5.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 for >1MiB on /v1/webhooks/payments, got %d", rec5.Code)
 	}
 }
 

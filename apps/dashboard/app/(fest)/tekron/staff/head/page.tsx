@@ -559,7 +559,12 @@ export default function HeadDepartmentConsolePage() {
         {/* H, I, J. Global Exceptions */}
         <div className="grid gap-6 lg:grid-cols-3">
           <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
-            <h2 className="text-sm font-bold text-white">Global Support Tickets ({tickets.length})</h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-white">Global Support Tickets ({tickets.length})</h2>
+              <Link href="/tekron/staff#support" className="text-[11px] font-medium text-blue-400 hover:underline">
+                View all →
+              </Link>
+            </div>
             <ul className="divide-y divide-slate-800 text-xs">
               {tickets.slice(0, 6).map((t) => (
                 <li key={t.id} className="py-2 flex items-center justify-between gap-2">
@@ -572,7 +577,12 @@ export default function HeadDepartmentConsolePage() {
 
           <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-white">Global Audit Logs</h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-bold text-white">Global Audit Logs</h2>
+                <Link href="/tekron/staff/audit" className="text-[11px] font-medium text-blue-400 hover:underline">
+                  View all →
+                </Link>
+              </div>
               <input
                 type="search"
                 value={auditFilter}
@@ -592,7 +602,12 @@ export default function HeadDepartmentConsolePage() {
           </section>
 
           <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
-            <h2 className="text-sm font-bold text-white">Global Refund History (Read-Only)</h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-white">Global Refund History (Read-Only)</h2>
+              <Link href="/tekron/staff/payments" className="text-[11px] font-medium text-blue-400 hover:underline">
+                View all →
+              </Link>
+            </div>
             <p className="text-[11px] text-slate-400">
               {data.payments.globalRefunded} refunded • {data.payments.globalRefundPending} pending
             </p>

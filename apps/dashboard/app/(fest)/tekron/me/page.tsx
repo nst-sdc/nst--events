@@ -4,12 +4,27 @@ import Link from 'next/link';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FeedbackButton } from '../../../../components/tekron/FeedbackButton';
 import { OnboardingModal } from '../../../../components/tekron/OnboardingModal';
+import {
+  PermanentProfileEditor,
+  type PermanentProfileData,
+} from '../../../../components/tekron/PermanentProfileEditor';
 import { PaymentCheckoutButton } from '../../../../components/tekron/PaymentCheckoutButton';
 import { TicketQRModal } from '../../../../components/tekron/TicketQRModal';
 import { API_BASE_URL, refreshToken } from '../../../../lib/api';
 import { getWebAuthStore } from '../../../../lib/auth-store';
 import { tekronFetch } from '../../../../lib/tekron-fetch';
-import { downloadEventICS } from '../../../../lib/tekron-ics';
+import {
+  downloadEventICS,
+  downloadScheduleICS,
+  findScheduleConflicts,
+} from '../../../../lib/tekron-ics';
+
+interface TeamMemberItem {
+  fullName: string;
+  isLeader: boolean;
+  status: string;
+  joinedAt: string;
+}
 
 interface RegistrationItem {
   id: string;
@@ -24,6 +39,10 @@ interface RegistrationItem {
   teamId?: string | null;
   teamName?: string | null;
   joinCode?: string | null;
+  isLeader?: boolean;
+  teamMin?: number | null;
+  teamMax?: number | null;
+  teamMembers?: TeamMemberItem[];
   ticketCode?: string | null;
   checkedInAt?: string | null;
 }
@@ -49,14 +68,12 @@ interface CertificateItem {
 interface ProfileResponse {
   completed: boolean;
   currentTermsVersion: number;
-  profile?: {
-    full_name?: string;
+  profile?: PermanentProfileData & {
     email?: string;
     phone?: string;
-    organisation_name?: string;
-    organisation_raw?: string;
     year_or_role?: string;
     terms_version?: number;
+    terms_accepted_at?: string | null;
   };
 }
 
@@ -69,7 +86,7 @@ type AuthViewState =
   | 'PROFILE_COMPLETE'
   | 'SESSION_ERROR';
 
-type DashboardTab = 'overview' | 'registrations' | 'tickets' | 'schedule' | 'achievements';
+type DashboardTab = 'overview' | 'registrations' | 'tickets' | 'schedule' | 'achievements' | 'profile';
 
 const TABS: Array<{ id: DashboardTab; label: string }> = [
   { id: 'overview', label: 'Overview' },
@@ -77,6 +94,7 @@ const TABS: Array<{ id: DashboardTab; label: string }> = [
   { id: 'tickets', label: 'My Tickets' },
   { id: 'schedule', label: 'My Schedule' },
   { id: 'achievements', label: 'Points & Certificates' },
+  { id: 'profile', label: 'Profile' },
 ];
 
 export default function TekronParticipantDashboardPage() {
@@ -122,7 +140,12 @@ export default function TekronParticipantDashboardPage() {
   const [onboardingMode, setOnboardingMode] = useState<'profile' | 'terms' | null>(null);
   const [activeTicket, setActiveTicket] = useState<{ id: string; title: string } | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [cancelNotice, setCancelNotice] = useState<string | null>(null);
+  const [cancelError, setCancelError] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
+  const [loadedAtMs, setLoadedAtMs] = useState(() => Date.now());
 
   useEffect(() => {
     let active = true;
@@ -177,7 +200,10 @@ export default function TekronParticipantDashboardPage() {
 
         if (regRes.ok) {
           const regJson = await regRes.json();
-          if (active) setRegistrations(Array.isArray(regJson?.registrations) ? regJson.registrations : []);
+          if (active) {
+            setRegistrations(Array.isArray(regJson?.registrations) ? regJson.registrations : []);
+            setLoadedAtMs(Date.now());
+          }
         }
         if (ptsRes.ok) {
           const ptsJson = await ptsRes.json();
@@ -194,7 +220,10 @@ export default function TekronParticipantDashboardPage() {
         if (!profJson.completed) {
           setOnboardingMode('profile');
           setViewState('PROFILE_INCOMPLETE');
-        } else if ((profJson.profile?.terms_version ?? 0) < profJson.currentTermsVersion) {
+        } else if (
+          !profJson.profile?.terms_accepted_at ||
+          (profJson.profile?.terms_version ?? 0) < profJson.currentTermsVersion
+        ) {
           setOnboardingMode('terms');
           setViewState('TERMS_OUTDATED');
         } else {
@@ -230,6 +259,46 @@ export default function TekronParticipantDashboardPage() {
     }
   };
 
+  const canCancelRegistration = (reg: RegistrationItem) =>
+    !reg.checkedInAt &&
+    (reg.status === 'REGISTERED' ||
+      reg.status === 'PENDING_PAYMENT' ||
+      reg.status === 'WAITLISTED');
+
+  const handleCancelRegistration = async (reg: RegistrationItem) => {
+    if (cancellingId) return;
+    setCancellingId(reg.id);
+    setCancelError(null);
+    setCancelNotice(null);
+    try {
+      const res = await tekronFetch(`/v1/tekron/registrations/${encodeURIComponent(reg.id)}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setCancelError(data.detail || data.title || 'Could not cancel registration.');
+        return;
+      }
+      setConfirmCancelId(null);
+      setCancelNotice(
+        data.refundQueued
+          ? `Cancelled ${reg.eventTitle}. Your refund has been queued for processing (not yet completed).`
+          : `Cancelled ${reg.eventTitle}.`
+      );
+      const regRes = await tekronFetch('/v1/tekron/me/registrations');
+      if (regRes.ok) {
+        const regJson = await regRes.json();
+        setRegistrations(Array.isArray(regJson?.registrations) ? regJson.registrations : []);
+      } else {
+        setRegistrations((prev) => prev.filter((item) => item.id !== reg.id));
+      }
+    } catch {
+      setCancelError('Network error while cancelling registration. Please try again.');
+    } finally {
+      setCancellingId(null);
+    }
+  };
+
   const pendingPayments = useMemo(
     () => registrations.filter((r) => r.status === 'PENDING_PAYMENT'),
     [registrations]
@@ -242,12 +311,37 @@ export default function TekronParticipantDashboardPage() {
     () => registrations.filter((r) => r.status === 'REGISTERED'),
     [registrations]
   );
+  const upcomingConfirmed = useMemo(() => {
+    return confirmedRegs
+      .filter((r) => {
+        const endMs = r.endTime ? Date.parse(r.endTime) : Date.parse(r.startTime);
+        return Number.isFinite(endMs) && endMs >= loadedAtMs;
+      })
+      .sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime));
+  }, [confirmedRegs, loadedAtMs]);
+  const activeScheduleRegs = useMemo(
+    () =>
+      registrations
+        .filter((r) => r.status === 'REGISTERED' || r.status === 'PENDING_PAYMENT')
+        .sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime)),
+    [registrations]
+  );
+  const scheduleConflicts = useMemo(
+    () =>
+      findScheduleConflicts(
+        activeScheduleRegs.map((r) => ({
+          id: r.id,
+          title: r.eventTitle,
+          startTime: r.startTime,
+          endTime: r.endTime,
+          locationName: r.locationName,
+        }))
+      ),
+    [activeScheduleRegs]
+  );
   const scheduleByDay = useMemo(() => {
     const map = new Map<string, RegistrationItem[]>();
-    const active = registrations.filter(
-      (r) => r.status === 'REGISTERED' || r.status === 'PENDING_PAYMENT'
-    );
-    for (const r of active) {
+    for (const r of activeScheduleRegs) {
       const key = new Date(r.startTime).toLocaleDateString('en-IN', {
         weekday: 'long',
         day: 'numeric',
@@ -259,7 +353,7 @@ export default function TekronParticipantDashboardPage() {
       map.set(key, list);
     }
     return map;
-  }, [registrations]);
+  }, [activeScheduleRegs]);
 
   const toICSEvent = (r: RegistrationItem) => ({
     id: r.eventId,
@@ -269,7 +363,7 @@ export default function TekronParticipantDashboardPage() {
     locationName: r.locationName,
   });
 
-  const nextUpcoming = confirmedRegs[0] ?? null;
+  const nextUpcoming = upcomingConfirmed[0] ?? null;
   const needsProfile = viewState === 'PROFILE_INCOMPLETE';
   const needsTerms = viewState === 'TERMS_OUTDATED';
   const loading =
@@ -312,7 +406,7 @@ export default function TekronParticipantDashboardPage() {
               )}
               <button
                 type="button"
-                onClick={() => setOnboardingMode('profile')}
+                onClick={() => (needsProfile ? setOnboardingMode('profile') : setActiveTab('profile'))}
                 className="rounded-lg border border-zinc-700 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
               >
                 {needsProfile ? 'Complete Onboarding' : 'Edit Profile'}
@@ -343,7 +437,7 @@ export default function TekronParticipantDashboardPage() {
           <div className="rounded-2xl border border-zinc-800 bg-[#0b0f19] p-10 text-center">
             <h2 className="text-xl font-bold text-white">Sign in to view your Tekron pass</h2>
             <p className="mt-2 text-sm text-zinc-400">
-              Sign in with Google to access your profile, rotating QR tickets, team join codes,
+              Sign in with Google to access your profile, event QR passes, team join codes,
               points, and certificates.
             </p>
             <a
@@ -456,7 +550,7 @@ export default function TekronParticipantDashboardPage() {
                           }
                           className="rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-500"
                         >
-                          Show Rotating QR Ticket
+                          Show Entry Pass
                         </button>
                         <button
                           type="button"
@@ -516,7 +610,23 @@ export default function TekronParticipantDashboardPage() {
             )}
 
             {activeTab === 'registrations' && (
-              <section>
+              <section className="space-y-4">
+                {cancelNotice && (
+                  <div
+                    role="status"
+                    className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200"
+                  >
+                    {cancelNotice}
+                  </div>
+                )}
+                {cancelError && (
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-red-200"
+                  >
+                    {cancelError}
+                  </div>
+                )}
                 {registrations.length === 0 ? (
                   <div className="rounded-xl border border-zinc-800 bg-[#0b0f19] p-8 text-center text-sm text-zinc-400">
                     No registrations yet.{' '}
@@ -552,23 +662,76 @@ export default function TekronParticipantDashboardPage() {
                           </p>
                           <div className="mt-3 space-y-1.5 text-xs text-zinc-300">
                             {reg.teamName && (
-                              <p>
-                                <span className="text-zinc-500">Team:</span> {reg.teamName}
-                              </p>
-                            )}
-                            {reg.joinCode && reg.status === 'REGISTERED' && (
-                              <div className="flex items-center gap-2">
-                                <span className="text-zinc-500">Join Code:</span>
-                                <code className="rounded bg-zinc-950 px-2 py-0.5 font-mono font-bold text-blue-300">
-                                  {reg.joinCode}
-                                </code>
-                                <button
-                                  type="button"
-                                  onClick={() => void copyJoinCode(reg.joinCode!)}
-                                  className="text-xs text-blue-400 hover:underline"
-                                >
-                                  {copiedCode === reg.joinCode ? 'Copied!' : 'Copy'}
-                                </button>
+                              <div className="space-y-1.5 rounded-lg border border-zinc-800 bg-zinc-950/70 p-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <p>
+                                    <span className="text-zinc-500">Team:</span>{' '}
+                                    <span className="font-semibold text-white">{reg.teamName}</span>
+                                    {reg.isLeader && (
+                                      <span className="ml-1.5 rounded bg-blue-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-blue-300">
+                                        Leader
+                                      </span>
+                                    )}
+                                  </p>
+                                  {reg.teamMembers && reg.teamMembers.length > 0 && (
+                                    <span className="text-[11px] text-zinc-400">
+                                      {reg.teamMembers.length}
+                                      {reg.teamMax ? ` / ${reg.teamMax}` : ''} members
+                                    </span>
+                                  )}
+                                </div>
+                                {reg.joinCode && reg.status === 'REGISTERED' && (
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-zinc-500">Join Code:</span>
+                                    <code className="rounded bg-zinc-900 px-2 py-0.5 font-mono font-bold text-blue-300">
+                                      {reg.joinCode}
+                                    </code>
+                                    <button
+                                      type="button"
+                                      onClick={() => void copyJoinCode(reg.joinCode!)}
+                                      className="text-xs text-blue-400 hover:underline"
+                                    >
+                                      {copiedCode === reg.joinCode ? 'Copied!' : 'Copy'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const url = `${window.location.origin}/tekron/${reg.eventSlug}?join=${encodeURIComponent(reg.joinCode!)}`;
+                                        void copyJoinCode(url);
+                                      }}
+                                      className="text-xs text-emerald-400 hover:underline"
+                                    >
+                                      {copiedCode?.endsWith(`?join=${reg.joinCode}`)
+                                        ? 'Link Copied!'
+                                        : 'Copy Invite Link'}
+                                    </button>
+                                  </div>
+                                )}
+                                {reg.teamMembers && reg.teamMembers.length > 0 && (
+                                  <ul className="space-y-1 border-t border-zinc-800/80 pt-1.5 text-zinc-300">
+                                    {reg.teamMembers.map((m, idx) => (
+                                      <li key={`${m.fullName}-${idx}`} className="flex items-center justify-between gap-2">
+                                        <span className="flex items-center gap-1.5">
+                                          <span>{m.fullName}</span>
+                                          {m.isLeader && (
+                                            <span className="rounded bg-blue-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-blue-300">
+                                              Leader
+                                            </span>
+                                          )}
+                                        </span>
+                                        <span className="text-[10px] text-zinc-500">{m.status}</span>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+                                {reg.teamMin &&
+                                  reg.teamMembers &&
+                                  reg.teamMembers.length < reg.teamMin && (
+                                    <p className="text-[11px] text-amber-300">
+                                      Need {reg.teamMin - reg.teamMembers.length} more teammate
+                                      {reg.teamMin - reg.teamMembers.length === 1 ? '' : 's'} to meet minimum size ({reg.teamMin}).
+                                    </p>
+                                  )}
                               </div>
                             )}
                             {reg.ticketCode && (
@@ -607,7 +770,7 @@ export default function TekronParticipantDashboardPage() {
                                 onClick={() => setActiveTicket({ id: reg.id, title: reg.eventTitle })}
                                 className="flex-1 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-500"
                               >
-                                Show Rotating QR
+                                Show Entry Pass
                               </button>
                               <button
                                 type="button"
@@ -616,7 +779,61 @@ export default function TekronParticipantDashboardPage() {
                               >
                                 .ics
                               </button>
+                              {reg.checkedInAt && (
+                                <FeedbackButton eventId={reg.eventId} eventTitle={reg.eventTitle} />
+                              )}
                             </>
+                          )}
+                          {canCancelRegistration(reg) && (
+                            confirmCancelId === reg.id ? (
+                              <div className="flex w-full flex-wrap items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 p-2.5">
+                                <span className="flex-1 text-[11px] leading-relaxed text-red-200">
+                                  {reg.teamName
+                                    ? reg.isLeader
+                                      ? (reg.teamMembers?.length ?? 0) > 1
+                                        ? `Leave "${reg.teamName}"? Leadership will transfer to the earliest-joined remaining confirmed member.`
+                                        : `You are the sole member. Leaving will cancel team "${reg.teamName}".`
+                                      : `Leave team "${reg.teamName}"? Your slot will be released immediately.`
+                                    : 'Cancel this registration?'}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={cancellingId === reg.id}
+                                  onClick={() => void handleCancelRegistration(reg)}
+                                  className="rounded bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+                                >
+                                  {cancellingId === reg.id
+                                    ? 'Processing…'
+                                    : reg.teamName
+                                      ? 'Confirm Leave'
+                                      : 'Confirm Cancel'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={cancellingId === reg.id}
+                                  onClick={() => setConfirmCancelId(null)}
+                                  className="rounded border border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
+                                >
+                                  Keep
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={cancellingId !== null}
+                                onClick={() => {
+                                  setCancelError(null);
+                                  setConfirmCancelId(reg.id);
+                                }}
+                                className="rounded-lg border border-red-500/40 px-3 py-2 text-xs font-semibold text-red-300 hover:bg-red-950/60 disabled:opacity-50"
+                              >
+                                {reg.teamName
+                                  ? reg.isLeader && (reg.teamMembers?.length ?? 0) <= 1
+                                    ? 'Leave & Cancel Team'
+                                    : 'Leave Team'
+                                  : 'Cancel Registration'}
+                              </button>
+                            )
                           )}
                         </div>
                       </div>
@@ -655,7 +872,7 @@ export default function TekronParticipantDashboardPage() {
                           onClick={() => setActiveTicket({ id: reg.id, title: reg.eventTitle })}
                           className="mt-4 w-full rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-500"
                         >
-                          Open Rotating QR Pass
+                          Open QR Pass
                         </button>
                       </div>
                     ))}
@@ -671,40 +888,81 @@ export default function TekronParticipantDashboardPage() {
                     Your personal event schedule will appear here after you register for events.
                   </div>
                 ) : (
-                  Array.from(scheduleByDay.entries()).map(([day, items]) => (
-                    <div key={day}>
-                      <h3 className="text-sm font-bold text-blue-400">{day}</h3>
-                      <div className="mt-2 divide-y divide-zinc-800 rounded-xl border border-zinc-800 bg-[#0b0f19]">
-                        {items.map((item) => (
-                          <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
-                            <div>
-                              <p className="text-sm font-semibold text-white">{item.eventTitle}</p>
-                              <p className="text-xs text-zinc-400">
-                                {item.locationName || 'NST Campus'} • {item.status}
-                              </p>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <span className="rounded bg-zinc-900 px-2.5 py-1 font-mono text-xs text-zinc-300">
-                                {new Date(item.startTime).toLocaleTimeString('en-IN', {
-                                  hour: '2-digit',
-                                  minute: '2-digit',
-                                  timeZone: 'Asia/Kolkata',
-                                })}{' '}
-                                IST
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => downloadEventICS(toICSEvent(item))}
-                                className="rounded border border-zinc-700 px-2.5 py-1 text-xs text-zinc-200 hover:bg-zinc-800"
-                              >
-                                Add to Calendar
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs text-zinc-400">
+                        {Object.keys(scheduleConflicts).length > 0
+                          ? 'Warning: Some of your registered events overlap in time.'
+                          : 'No overlapping events detected.'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          downloadScheduleICS(
+                            activeScheduleRegs.map(toICSEvent),
+                            'my-tekron-schedule.ics'
+                          )
+                        }
+                        className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
+                      >
+                        Export Full Schedule (.ics)
+                      </button>
                     </div>
-                  ))
+                    {Array.from(scheduleByDay.entries()).map(([day, items]) => (
+                      <div key={day}>
+                        <h3 className="text-sm font-bold text-blue-400">{day}</h3>
+                        <div className="mt-2 divide-y divide-zinc-800 rounded-xl border border-zinc-800 bg-[#0b0f19]">
+                          {items.map((item) => {
+                            const overlaps = scheduleConflicts[item.id] ?? [];
+                            return (
+                              <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+                                <div>
+                                  <Link
+                                    href={`/tekron/${item.eventSlug}`}
+                                    className="text-sm font-semibold text-white hover:text-blue-400 hover:underline"
+                                  >
+                                    {item.eventTitle}
+                                  </Link>
+                                  <p className="text-xs text-zinc-400">
+                                    {item.locationName || 'NST Campus'} • {item.status}
+                                  </p>
+                                  {overlaps.length > 0 && (
+                                    <p className="mt-1 text-xs font-medium text-amber-300">
+                                      Schedule conflict with: {overlaps.join(', ')}
+                                    </p>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <span className="rounded bg-zinc-900 px-2.5 py-1 font-mono text-xs text-zinc-300">
+                                    {new Date(item.startTime).toLocaleTimeString('en-IN', {
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                      timeZone: 'Asia/Kolkata',
+                                    })}
+                                    {item.endTime
+                                      ? ` – ${new Date(item.endTime).toLocaleTimeString('en-IN', {
+                                          hour: '2-digit',
+                                          minute: '2-digit',
+                                          timeZone: 'Asia/Kolkata',
+                                        })}`
+                                      : ''}{' '}
+                                    IST
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => downloadEventICS(toICSEvent(item))}
+                                    className="rounded border border-zinc-700 px-2.5 py-1 text-xs text-zinc-200 hover:bg-zinc-800"
+                                  >
+                                    Add to Calendar
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </>
                 )}
               </section>
             )}
@@ -794,6 +1052,33 @@ export default function TekronParticipantDashboardPage() {
                   )}
                 </section>
               </div>
+            )}
+            {activeTab === 'profile' && (
+              profileState?.completed && profileState.profile ? (
+                <PermanentProfileEditor
+                  profile={profileState.profile}
+                  onSaved={(updated) =>
+                    setProfileState((prev) =>
+                      prev
+                        ? { ...prev, profile: { ...prev.profile, ...updated } }
+                        : prev
+                    )
+                  }
+                />
+              ) : (
+                <section className="rounded-xl border border-zinc-800 bg-[#0b0f19] p-6 text-center">
+                  <p className="text-sm text-zinc-300">
+                    Complete onboarding first to create your permanent Tekron profile.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setOnboardingMode('profile')}
+                    className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
+                  >
+                    Complete Onboarding
+                  </button>
+                </section>
+              )
             )}
           </>
         )}

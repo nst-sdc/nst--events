@@ -25,3 +25,20 @@ func TestSaveDraftRejectsInvalidKind(t *testing.T) {
 		t.Fatalf("status = %d, want 401", rec.Code)
 	}
 }
+
+func TestAdjustPointsRequiresAuth(t *testing.T) {
+	h := NewHandler(nil)
+	r := chi.NewRouter()
+	h.MountRoutes(r, func(next http.Handler) http.Handler {
+		return next
+	})
+
+	req := httptest.NewRequest(http.MethodPost, "/staff/points/adjust", strings.NewReader(`{"eventId":"00000000-0000-0000-0000-000000000001","userId":"00000000-0000-0000-0000-000000000002","points":5,"reason":"bonus"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", rec.Code)
+	}
+}

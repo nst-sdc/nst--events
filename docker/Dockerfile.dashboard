@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 # Multi-stage Dockerfile for @nst/dashboard
-ARG NODE_IMAGE=node:20-alpine
+# Pinned to reviewed digest matching .github/workflows/tekron-staging-validation.yml
+ARG NODE_IMAGE=node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
 FROM ${NODE_IMAGE} AS builder
 WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@9.0.0 --activate
@@ -25,6 +26,7 @@ COPY . .
 # Next compiles the rewrites and public URLs during the build.
 ARG API_INTERNAL_URL
 ARG NEXT_PUBLIC_APP_URL
+ENV NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL
 ARG NEXT_PUBLIC_API_URL=""
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 RUN pnpm --filter @nst/dashboard... build

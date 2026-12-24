@@ -6,6 +6,28 @@ import React, { Suspense, useEffect, useState } from 'react';
 import { API_BASE_URL } from '../../../../lib/api';
 import { tekronFetch } from '../../../../lib/tekron-fetch';
 
+const GENERIC_AUTH_ERROR = 'Sign-in could not be completed. Please try again.';
+
+const AUTH_ERROR_MESSAGES: Record<string, string> = {
+  authentication_failed: 'Google sign-in failed. Please try again.',
+  access_denied: 'Google sign-in was cancelled. Click Continue with Google whenever you are ready.',
+  INSTITUTIONAL_DOMAIN_NOT_ALLOWED:
+    'This Google account is not permitted to sign in right now. Please try another account.',
+  STUDENT_ACCESS_NOT_AUTHORIZED:
+    'Your account is not authorized to access this portal.',
+  'Account deactivated':
+    'This account has been deactivated. Contact the Tekron organisers if you believe this is a mistake.',
+};
+
+export function getAuthErrorMessage(raw: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  return Object.prototype.hasOwnProperty.call(AUTH_ERROR_MESSAGES, trimmed)
+    ? AUTH_ERROR_MESSAGES[trimmed]
+    : GENERIC_AUTH_ERROR;
+}
+
 function safeReturnTo(raw: string | null): string {
   if (!raw) return '/tekron/me';
   const trimmed = raw.trim();
@@ -22,50 +44,26 @@ function safeReturnTo(raw: string | null): string {
   return trimmed;
 }
 
-function resolveTekronAuthError(code: string | null): { title: string; detail: string } | null {
-  if (!code) return null;
-  const normalized = code.trim().toUpperCase();
-  if (normalized === 'ACCESS_DENIED') {
-    return {
-      title: 'Google sign-in cancelled',
-      detail: 'You cancelled Google sign-in or did not grant permission. Try again or switch accounts when ready.',
-    };
-  }
-  if (normalized === 'AUTHENTICATION_FAILED') {
-    return {
-      title: 'Authentication failed',
-      detail: 'Google could not verify your sign-in. Please retry or switch to another Google account.',
-    };
-  }
-  if (normalized === 'INSTITUTIONAL_DOMAIN_NOT_ALLOWED') {
-    return {
-      title: 'Account could not be signed in',
-      detail: 'Tekron is open to all colleges via verified Google accounts. Please retry or switch accounts.',
-    };
-  }
-  if (normalized === 'ACCOUNT DEACTIVATED') {
-    return {
-      title: 'Account deactivated',
-      detail: 'This account has been deactivated. Contact the Tekron team if you believe this is a mistake.',
-    };
-  }
-  return {
-    title: 'Unable to sign in',
-    detail: 'An unexpected authentication error occurred. Please retry or switch Google accounts.',
-  };
+function clearErrorQueryParam() {
+  if (typeof window === 'undefined') return;
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has('error')) return;
+  url.searchParams.delete('error');
+  window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
 }
 
 function SignInCard() {
   const params = useSearchParams();
   const router = useRouter();
   const returnTo = safeReturnTo(params?.get('returnTo') ?? null);
-  const errorParam = params?.get('error') ?? null;
-  const [dismissedError, setDismissedError] = useState(false);
+  const rawError = params?.get('error') ?? null;
+  const [dismissedError, setDismissedError] = useState<string | null>(null);
+  const errorMessage =
+    rawError && dismissedError !== rawError ? getAuthErrorMessage(rawError) : null;
   const googleHref = `${API_BASE_URL}/auth/google?returnTo=${encodeURIComponent(returnTo)}`;
-  const authError = dismissedError ? null : resolveTekronAuthError(errorParam);
 
   useEffect(() => {
-    if (errorParam) {
+    if (rawError) {
       return;
     }
     let active = true;
@@ -80,7 +78,12 @@ function SignInCard() {
     return () => {
       active = false;
     };
-  }, [errorParam, returnTo, router]);
+  }, [rawError, returnTo, router]);
+
+  const handleDismiss = () => {
+    setDismissedError(rawError);
+    clearErrorQueryParam();
+  };
 
   return (
     <main className="mx-auto flex min-h-[70vh] max-w-md flex-col justify-center px-6 py-16">
@@ -96,31 +99,29 @@ function SignInCard() {
           Google to register, join teams, access your QR pass, and download certificates.
         </p>
 
-        {authError && (
+        {errorMessage && (
           <div
             role="alert"
-            className="mt-5 rounded-lg border border-red-500/40 bg-red-500/10 p-4 text-sm text-red-200"
+            className="mt-5 flex items-start justify-between gap-3 rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-red-200"
           >
-            <div className="flex items-start justify-between gap-2">
-              <p className="font-semibold text-red-100">{authError.title}</p>
-              <button
-                type="button"
-                aria-label="Dismiss error"
-                onClick={() => setDismissedError(true)}
-                className="text-xs text-red-300 hover:text-white"
-              >
-                Dismiss
-              </button>
-            </div>
-            <p className="mt-1 text-xs leading-relaxed text-red-200/90">{authError.detail}</p>
+            <span>{errorMessage}</span>
+            <button
+              type="button"
+              onClick={handleDismiss}
+              aria-label="Dismiss error"
+              className="shrink-0 font-semibold text-red-300 hover:text-white"
+            >
+              Dismiss
+            </button>
           </div>
         )}
 
         <a
           href={googleHref}
+          onClick={handleDismiss}
           className="mt-7 flex w-full items-center justify-center rounded-lg bg-blue-600 px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
         >
-          {authError ? 'Try again with Google' : 'Continue with Google'}
+          Continue with Google
         </a>
 
         <p className="mt-5 text-center text-xs text-zinc-500">

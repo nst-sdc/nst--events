@@ -186,6 +186,11 @@ func (m *MemoryRateLimiter) Middleware(_ string) func(http.Handler) http.Handler
 			switch {
 			case isAuthTokenEndpoint(path):
 				m.handleAuthToken(w, r, next, ip)
+			case path == "/auth/mobile/nonce":
+				m.handleSingleBucket(w, r, next, BucketUnauth, "", ip,
+					"auth:mobile-nonce:ip:"+ip,
+					"Too many nonce requests, please try again later.",
+				)
 			case strings.HasPrefix(path, "/auth/") || path == "/auth":
 				m.handleAuthOAuthFailed(w, r, next, ip)
 			case isAttendanceCheckInOrSync(path):

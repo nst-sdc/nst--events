@@ -695,7 +695,12 @@ export default function SRCCommandCentrePage() {
 
           <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-lg font-bold text-white">Audit Activity (Read-Only)</h2>
+              <div className="flex items-center gap-3">
+                <h2 className="text-lg font-bold text-white">Audit Activity (Read-Only)</h2>
+                <Link href="/tekron/staff/audit" className="text-xs font-medium text-blue-400 hover:underline">
+                  View all →
+                </Link>
+              </div>
               <input
                 type="search"
                 value={auditFilter}

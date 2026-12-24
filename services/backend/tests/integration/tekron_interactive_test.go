@@ -134,7 +134,7 @@ func TestInteractiveTekron(t *testing.T) {
 	api.Route("/v1", func(v chi.Router) {
 		fest.NewHandler(pool, cfg).MountPublicRoutes(v, middleware.OptionalAuthenticate(svc, logger))
 		profile.NewHandler(pool).MountRoutes(v, required)
-		tekronreg.NewHandler(pool, cfg).MountRoutes(v, required)
+		tekronreg.NewHandler(pool, cfg).MountRoutes(v, required, middleware.OptionalAuthenticate(svc, logger))
 		checkin.NewHandler(pool).MountRoutes(v, required)
 		tekronresults.NewHandler(pool).MountRoutes(v, required)
 		certificate.NewHandler(pool).MountRoutes(v, required)

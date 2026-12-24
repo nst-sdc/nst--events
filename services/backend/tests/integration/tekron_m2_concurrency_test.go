@@ -95,7 +95,7 @@ func TestTekronM2ConcurrentCancelConfirmAndWaitlistBatches(t *testing.T) {
 	r := chi.NewRouter()
 	passAuth := func(next http.Handler) http.Handler { return next }
 	r.Route("/v1", func(sub chi.Router) {
-		tekronreg.NewHandler(appPool, cfg).MountRoutes(sub, passAuth)
+		tekronreg.NewHandler(appPool, cfg).MountRoutes(sub, passAuth, passAuth)
 		payment.NewHandler(appPool, cfg, payment.FakeGateway{WebhookSecret: secret}).MountRoutes(sub, passAuth)
 	})
 

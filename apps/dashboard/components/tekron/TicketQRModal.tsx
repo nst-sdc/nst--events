@@ -4,71 +4,60 @@ import React, { useEffect, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { tekronFetch } from '../../lib/tekron-fetch';
 
+const STATIC_TICKET_TOKEN_PATTERN = /^[a-z0-9]{32,64}$/;
+
 interface TicketQRModalProps {
   registrationId: string | null;
   eventTitle: string;
   onClose: () => void;
 }
 
-async function computeTicketToken(secret: string, regId: string, nowMs: number): Promise<string> {
-  const step = Math.floor(nowMs / 1000 / 30);
-  const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    'raw',
-    enc.encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
-  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(`${regId}:${step}`));
-  const bytes = new Uint8Array(sig).slice(0, 16);
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-  return `${regId}.${hex}`;
+interface TicketResult {
+  forId: string;
+  ticketToken: string;
+  ticketCode: string;
+  error: string | null;
 }
 
 export function TicketQRModal({ registrationId, eventTitle, onClose }: TicketQRModalProps) {
-  const [ticketSecret, setTicketSecret] = useState<string | null>(null);
-  const [ticketCode, setTicketCode] = useState<string>('');
-  const [clockOffsetMs, setClockOffsetMs] = useState<number>(0);
-  const [qrToken, setQrToken] = useState<string>('');
-  const [secondsLeft, setSecondsLeft] = useState<number>(30);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<TicketResult | null>(null);
 
   useEffect(() => {
     if (!registrationId) return;
     let active = true;
-    setLoading(true);
-    setError(null);
-    setTicketSecret(null);
-    setQrToken('');
 
-    tekronFetch(`/v1/me/tickets/${encodeURIComponent(registrationId)}/secret`)
+    tekronFetch(`/v1/me/tickets/${encodeURIComponent(registrationId)}/secret?format=qr`, {
+      cache: 'no-store',
+    })
       .then(async (res) => {
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          throw new Error(data.detail || data.title || 'Unable to load ticket secret');
+          throw new Error(data.detail || data.title || 'Unable to load ticket pass');
         }
         return data;
       })
       .then((data) => {
         if (!active) return;
-        setTicketSecret(data.ticketSecret);
-        setTicketCode(data.ticketCode || '');
-        if (data.serverTime) {
-          const parsed = Date.parse(data.serverTime);
-          if (!Number.isNaN(parsed)) {
-            setClockOffsetMs(parsed - Date.now());
-          }
+        const tok = typeof data.token === 'string' ? data.token.trim() : '';
+        if (!STATIC_TICKET_TOKEN_PATTERN.test(tok)) {
+          throw new Error('Ticket pass is unavailable.');
         }
+        setResult({
+          forId: registrationId,
+          ticketToken: tok,
+          ticketCode: data.ticketCode || '',
+          error: null,
+        });
       })
       .catch((err: unknown) => {
         if (active) {
-          setError(err instanceof Error ? err.message : 'Unable to load ticket');
+          setResult({
+            forId: registrationId,
+            ticketToken: '',
+            ticketCode: '',
+            error: err instanceof Error ? err.message : 'Unable to load ticket',
+          });
         }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
       });
 
     return () => {
@@ -76,31 +65,12 @@ export function TicketQRModal({ registrationId, eventTitle, onClose }: TicketQRM
     };
   }, [registrationId]);
 
-  useEffect(() => {
-    if (!registrationId || !ticketSecret) return;
-    let active = true;
-
-    const refresh = async () => {
-      const serverNow = Date.now() + clockOffsetMs;
-      const rem = 30 - (Math.floor(serverNow / 1000) % 30);
-      setSecondsLeft(rem);
-      try {
-        const tok = await computeTicketToken(ticketSecret, registrationId, serverNow);
-        if (active) setQrToken(tok);
-      } catch {
-        if (active) setError('Browser WebCrypto is required to render rotating QR.');
-      }
-    };
-
-    void refresh();
-    const timer = setInterval(() => void refresh(), 1000);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [registrationId, ticketSecret, clockOffsetMs]);
-
   if (!registrationId) return null;
+
+  const loading = result?.forId !== registrationId;
+  const error = loading ? null : result?.error;
+  const ticketToken = loading ? '' : result?.ticketToken || '';
+  const ticketCode = loading ? '' : result?.ticketCode || '';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
@@ -121,24 +91,34 @@ export function TicketQRModal({ registrationId, eventTitle, onClose }: TicketQRM
 
         <div className="mt-5">
           {loading ? (
-            <div className="py-12 text-sm text-zinc-400">Generating live QR pass…</div>
+            <div className="py-12 text-sm text-zinc-400">Loading entry pass…</div>
           ) : error ? (
             <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-200">
               {error}
             </div>
-          ) : qrToken ? (
+          ) : ticketToken ? (
             <div className="space-y-4">
               <div className="mx-auto inline-block rounded-xl bg-white p-4">
-                <QRCodeSVG value={qrToken} size={200} level="M" />
+                <QRCodeSVG
+                  value={ticketToken}
+                  size={200}
+                  level="M"
+                  marginSize={4}
+                  bgColor="#ffffff"
+                  fgColor="#000000"
+                  title="Tekron event entry pass QR code"
+                />
               </div>
-              <div>
-                <p className="text-xs text-zinc-400">Manual Ticket Code</p>
-                <p className="mt-0.5 font-mono text-lg font-bold tracking-widest text-white">
-                  {ticketCode}
-                </p>
-              </div>
+              {ticketCode && (
+                <div>
+                  <p className="text-xs text-zinc-400">Manual Ticket Code</p>
+                  <p className="mt-0.5 font-mono text-lg font-bold tracking-widest text-white">
+                    {ticketCode}
+                  </p>
+                </div>
+              )}
               <p className="text-xs text-zinc-400">
-                Refreshes automatically in <span className="font-semibold text-blue-400">{secondsLeft}s</span>
+                Single-entry pass. Present inside Tekron at the event gate.
               </p>
             </div>
           ) : null}
