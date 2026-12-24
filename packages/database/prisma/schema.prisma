@@ -1913,10 +1913,21 @@ model Organisation {
 model ParticipantProfile {
   id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId          String    @unique @map("user_id") @db.Uuid
+  publicToken     String    @unique @default(dbgenerated("encode(gen_random_bytes(16), 'hex')")) @map("public_token")
   organisationId  String?   @map("organisation_id") @db.Uuid
   organisationRaw String?   @map("organisation_raw")
   phone           String
   yearOrRole      String?   @map("year_or_role")
+  photoUrl        String?   @map("photo_url")
+  branch          String?
+  academicYear    String?   @map("academic_year")
+  bio             String?
+  skills          String[]  @default([])
+  interests       String[]  @default([])
+  instagramUrl    String?   @map("instagram_url")
+  linkedinUrl     String?   @map("linkedin_url")
+  githubUrl       String?   @map("github_url")
+  portfolioUrl    String?   @map("portfolio_url")
   termsVersion    Int       @default(1) @map("terms_version")
   termsAcceptedAt DateTime? @map("terms_accepted_at") @db.Timestamptz(6)
   isInternal      Boolean   @default(false) @map("is_internal")

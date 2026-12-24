@@ -1,0 +1,269 @@
+# Tekron Manual QA Checklist
+
+Repository: `/Users/sohamdhande/Docs_Local/nst-events`
+Branch: `tekron`
+Base HEAD: `08b08b6`
+
+Status legend:
+- `PASS`
+- `FAIL`
+- `BLOCKED`
+- `NOT TESTED`
+
+Rule: Do NOT mark any item `PASS` until it has been manually executed on the target environment/device.
+
+---
+
+## 1. Permanent Participant Profile
+
+- [ ] **P1.1 — First-time profile creation**
+  - Steps: Sign in with a new Google account, complete onboarding, open `/tekron/me` → Profile tab.
+  - Expected: A single permanent Tekron profile is created with an opaque `public_token` and shareable `/tekron/p/[token]` link.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **P1.2 — Google name prefill and editing**
+  - Steps: Start onboarding with a Google account that has a display name. Verify the name is prefilled, edit it, and save.
+  - Expected: Prefilled name matches Google; edited name persists after reload.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **P1.3 — Optional profile fields**
+  - Steps: Complete onboarding without filling optional fields (photo, branch/course, academic year, bio, skills, interests, social links).
+  - Expected: Onboarding succeeds; optional fields are not forced as required.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **P1.4 — College selection and clearing**
+  - Steps: Select a college in `/tekron/me` Profile editor, save, reload; then clear the College field, save, reload.
+  - Expected: Selected college persists, and clearing removes the old college instead of keeping the previous value.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **P1.5 — Profile editing and persistence**
+  - Steps: Update photo URL (`https://`), branch, academic year, bio, skills, interests, and valid social URLs. Save.
+  - Expected: Visible confirmation message appears without losing active tab/scroll position; all edits persist after reload.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **P1.6 — Public profile access without sign-in**
+  - Steps: Open `/tekron/p/[token]` in an incognito/signed-out browser window.
+  - Expected: Public profile renders approved fields (photo/initials fallback, name, college, branch/year, bio, skills, interests, valid social links) with no login prompt.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **P1.7 — Invalid and deleted profile behavior**
+  - Steps: Open `/tekron/p/invalid`, `/tekron/p/<unknown-32-char-token>`, and a deleted user's profile URL while signed out.
+  - Expected: All return 404 / Not Found with no stack trace or data leakage.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **P1.8 — Privacy boundary check**
+  - Steps: Inspect both rendered page and JSON/API response of `/v1/profiles/public/[token]`.
+  - Expected: No email, phone, `user_id`, registrations, schedule, points, certificates, ticket codes, or terms metadata appear.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+---
+
+## 2. Permanent Profile QR
+
+- [ ] **Q2.1 — Web QR display and enlargement**
+  - Steps: Open `/tekron/me` → Profile tab. Verify inline QR renders with white quiet zone. Click **Enlarge QR**, then press `Escape` or click **Close**.
+  - Expected: High-contrast black-on-white QR renders and enlarges cleanly in a modal; Escape and Close dismiss it.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **Q2.2 — Mobile QR display and enlargement**
+  - Steps: Open the mobile app → Tekron registrations → tap **My profile QR**. Verify inline QR renders. Tap **Enlarge QR**, then **Close**.
+  - Expected: High-contrast black-on-white QR renders and enlarges cleanly in a modal.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **Q2.3 — Physical camera scanning (web & mobile)**
+  - Steps: Scan both the inline and enlarged web QR and mobile QR using a real iOS and Android camera app.
+  - Expected: Both scan quickly and prompt to open `https://<canonical-origin>/tekron/p/<token>`.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **Q2.4 — Signed-out public profile opens from scan**
+  - Steps: Follow the scanned URL on a device/browser that is signed out of Tekron.
+  - Expected: Opens the participant's public profile directly without asking to sign in.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **Q2.5 — Same participant produces identical URL across web and mobile**
+  - Steps: Compare the URL displayed under the web QR and mobile QR for the same signed-in participant.
+  - Expected: Exact character-for-character match (`<origin>/tekron/p/<token>`).
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **Q2.6 — Different participants have different URLs**
+  - Steps: Sign in with two distinct Google accounts and compare their profile QR URLs.
+  - Expected: Two distinct opaque tokens and URLs; neither contains personal info.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **Q2.7 — Missing configuration and invalid token behavior**
+  - Steps: Run mobile with `EXPO_PUBLIC_WEB_APP_URL` unset or empty; render web profile with missing/malformed `public_token`.
+  - Expected: Graceful unavailable message shown; no broken or misleading QR rendered.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **Q2.8 — Production/staging URL configuration**
+  - Steps: Inspect built dashboard Docker image (`NEXT_PUBLIC_APP_URL`) and EAS mobile build (`EXPO_PUBLIC_WEB_APP_URL`) in staging and production.
+  - Expected: Both match the canonical HTTPS web origin (`https://events.nstsdc.org` for production).
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+---
+
+## 3. Existing Registration & Event-Ticket Workflows
+
+- [ ] **R3.1 — Browse events without signing in**
+  - Steps: Open `/tekron` in a signed-out browser.
+  - Expected: Public events list and event detail pages are browsable without authentication.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **R3.2 — Google sign-in and onboarding**
+  - Steps: Click Register on an event while signed out, complete Google OAuth sign-in, accept terms, and finish onboarding.
+  - Expected: Smooth return to registration flow; onboarding is only required once.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **R3.3 — Individual registration**
+  - Steps: Register for an individual free event as a confirmed participant.
+  - Expected: Registration succeeds, shows `REGISTERED` status, and displays inside `/tekron/me`.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **R3.4 — Team registration and joining**
+  - Steps: Create a team with Account A, copy the team code, join with Account B using that code.
+  - Expected: Account A is team leader, Account B joins the same team, team/participant limits are enforced.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **R3.5 — Payment and registration confirmation**
+  - Steps: Register for a paid event, complete test/staging payment checkout, and wait for webhook confirmation.
+  - Expected: Registration transitions from `PENDING_PAYMENT` to `REGISTERED` only after confirmed payment.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **R3.6 — Existing event check-in behavior (pending static QR verification)**
+  - Note: Event-ticket QR check-in is being transitioned from rotating 30s QR to static QR. Verify using Section 4 after implementation.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+---
+
+## 4. Static Event Ticket QR
+
+- [ ] **T4.1 — Confirmed registration generates one stable opaque ticket token**
+  - Steps: Complete registration for a free event (and separately a paid event after confirmation). Open `/tekron/me` → My Tickets and mobile app → Show entry pass.
+  - Expected: A single static QR renders and remains identical across reloads, tab switches, and sessions. No countdown timer or rotation occurs.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **T4.2 — Unconfirmed registration cannot view a valid ticket**
+  - Steps: Attempt to open or request a ticket for a `PENDING_PAYMENT`, `WAITLISTED`, or `CANCELLED` registration.
+  - Expected: Ticket QR is unavailable; API returns `409 TICKET_NOT_CONFIRMED`.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **T4.3 — QR payload privacy check**
+  - Steps: Scan the event ticket QR with a generic QR reader app (do not send to gate).
+  - Expected: Payload is an opaque 32-char lowercase hex token only — no name, email, phone, `user_id`, `registration_id`, or `ticket_secret`.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **T4.4 — No downloadable pass**
+  - Steps: Inspect web `TicketQRModal` and mobile `TekronPass`.
+  - Expected: Pass is accessible inside Tekron only; no PDF/image download button or share-as-file action exists.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **T4.5 — Physical gate scan (first check-in)**
+  - Steps: Authorized event staff opens `/tekron/staff/checkin`, selects the event, starts camera, and scans a participant's phone screen (web and mobile passes).
+  - Expected: Green confirmation banner displays participant name, photo (or initials fallback), organisation, and method `QR`. Stats increment by 1.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **T4.6 — Duplicate scan shows exact message**
+  - Steps: Scan the exact same event ticket QR a second time.
+  - Expected: Rejected with red banner displaying **exactly**: `Already Checked In.` No second check-in record is created.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **T4.7 — Concurrent gate scans (two staff devices)**
+  - Steps: Scan the same valid ticket QR simultaneously on two staff devices.
+  - Expected: Exactly one device receives success (`201`); the other receives `Already Checked In.` (`409`).
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **T4.8 — Cross-event, invalid, and guessed tokens rejected**
+  - Steps: Scan Event A's ticket QR while Event B is selected; paste a guessed 32-char token and a legacy `uuid.hmac` token.
+  - Expected: Cross-event returns `WRONG_EVENT` with no PII; guessed token returns `NOT_REGISTERED`; legacy token is rejected as invalid.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **T4.9 — Unauthorized staff & self-check-in blocked**
+  - Steps: Attempt to scan as a participant/unassigned volunteer; attempt to scan your own ticket as authorized staff.
+  - Expected: Both return `403` (`Forbidden` / `SELF_CHECK_IN`).
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **T4.10 — No checkout or re-entry flow**
+  - Steps: Inspect `/tekron/staff/checkin` and participant ticket view after check-in.
+  - Expected: No checkout, re-entry, or second check-in action exists.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+---
+
+## 5. Automated Database Verification Log (2026-12-24)
+
+- Disposable PostgreSQL migration rehearsal (`./scripts/tekron-qa.sh --isolated`): **PASS** — `Applied 208 migrations`.
+  - Checksum manifest (`scripts/tekron-migrations.sha256`): `208 5d516ec1e38d1cb156fc755926c8172c440af86f3412f432db264804968c87ec`.
+  - All 15/15 `TestTekron*` integration suites passed with `-race` (including `TestTekronM1CriticalBugFixes` 8-way concurrent QR scan: 1 × `201`, 7 × `409`).
+  - `fest`, `payment`, `tekronreg`, `tekronresults`, and `worker` suites passed with `-race`.
+- Static ticket QR integration test (`TestStaticTicketQRIntegration`, `-race`): **PASS** (`0.48s`).
+  - Verified confirmed `REGISTERED` rows receive distinct opaque tokens (zero `reg_id` / `user_id` leakage).
+  - Verified `PENDING_PAYMENT` row receives `NULL` `ticket_token` even when explicitly supplied.
+  - Verified DB immutability trigger rejects `ticket_token` changes.
+  - Verified repeated reads return identical static token with no `ticketSecret` or `refreshInMs`.
+  - Verified unauthorized staff (`403`), cross-event token (`409 WRONG_EVENT`, zero PII), guessed token (`404`), and legacy rotating token (`400`) are rejected.
+  - Verified concurrent duplicate scans return exactly 1 × `201` (with `name` + `photoUrl`) and 1 × `409` with exact detail `"Already Checked In."`, and 1 `CHECK_IN_CREATED` audit log row.
+- Physical phone-camera scanning (Sections 2 & 4) and signed-out ticket validation remain **NOT TESTED** and must be executed manually on real devices.

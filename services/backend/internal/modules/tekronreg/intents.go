@@ -13,9 +13,38 @@ import (
 	"github.com/nst-sdc/nst--events/services/backend/internal/database/sqlc"
 	"github.com/nst-sdc/nst--events/services/backend/internal/http/httputil"
 	"github.com/nst-sdc/nst--events/services/backend/internal/http/middleware"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/profile"
 )
 
 const intentTTL = 30 * time.Minute
+
+func computeIntentCapacity(regType string, maxCap, maxParticipants *int, activeTeams, activeParticipants int) (seatsLeft, participantsLeft *int) {
+	if regType == "TEAM" {
+		if maxCap != nil {
+			rem := *maxCap - activeTeams
+			if rem < 0 {
+				rem = 0
+			}
+			seatsLeft = &rem
+		}
+		if maxParticipants != nil {
+			rem := *maxParticipants - activeParticipants
+			if rem < 0 {
+				rem = 0
+			}
+			participantsLeft = &rem
+		}
+		return seatsLeft, participantsLeft
+	}
+	if maxCap != nil {
+		rem := *maxCap - activeParticipants
+		if rem < 0 {
+			rem = 0
+		}
+		seatsLeft = &rem
+	}
+	return seatsLeft, nil
+}
 
 func (h *Handler) createRegistrationIntent(w http.ResponseWriter, r *http.Request) {
 	var body struct {
@@ -71,7 +100,13 @@ func (h *Handler) createRegistrationIntent(w http.ResponseWriter, r *http.Reques
 		eventSlug string
 		regType   string
 	)
-	err = database.WithSystemTx(ctx, h.pool, func(tx pgx.Tx, _ *sqlc.Queries) error {
+	runTx := func(fn func(tx pgx.Tx, q *sqlc.Queries) error) error {
+		if boundUser != nil {
+			return database.WithUserContextTx(ctx, h.pool, *boundUser, fn)
+		}
+		return database.WithSystemTx(ctx, h.pool, fn)
+	}
+	err = runTx(func(tx pgx.Tx, _ *sqlc.Queries) error {
 		var festID pgtype.UUID
 		var visibility, regState string
 		var slug pgtype.Text
@@ -155,6 +190,7 @@ func (h *Handler) getRegistrationIntent(w http.ResponseWriter, r *http.Request) 
 			isPaid          bool
 			pricePaise      int64
 			maxCap          *int
+			maxParticipants *int
 			regCount        int
 			regState        string
 			teamMin         *int
@@ -165,7 +201,7 @@ func (h *Handler) getRegistrationIntent(w http.ResponseWriter, r *http.Request) 
 		if qErr := tx.QueryRow(ctx, `
 			SELECT ri.event_id, ri.user_id, ri.action, ri.registration_type::text, ri.status, ri.team_name, ri.registration_id, ri.expires_at,
 			       e.title, e.slug, e.start_time, e.end_time, e.location_name, e.is_paid, e.price_paise,
-			       e.max_capacity, e.registration_count, public.tekron_effective_state(e.registration_state,e.fest_visibility,e.registration_start_time,e.registration_end_time,e.end_time)::text, e.team_min, e.team_max,
+			       e.max_capacity, e.max_participants, e.registration_count, public.tekron_effective_state(e.registration_state,e.fest_visibility,e.registration_start_time,e.registration_end_time,e.end_time)::text, e.team_min, e.team_max,
 			       COALESCE(e.fest_visibility::text, 'HIDDEN'), e.waitlist_enabled
 			FROM registration_intents ri
 			JOIN events e ON e.id = ri.event_id
@@ -173,7 +209,7 @@ func (h *Handler) getRegistrationIntent(w http.ResponseWriter, r *http.Request) 
 		`, intentID).Scan(
 			&eventID, &ownerID, &action, &regType, &status, &teamName, &regID, &expiresAt,
 			&title, &slug, &startTime, &endTime, &locName, &isPaid, &pricePaise,
-			&maxCap, &regCount, &regState, &teamMin, &teamMax, &visibility, &waitlistEnabled,
+			&maxCap, &maxParticipants, &regCount, &regState, &teamMin, &teamMax, &visibility, &waitlistEnabled,
 		); qErr != nil {
 			if errors.Is(qErr, pgx.ErrNoRows) {
 				return httputil.NotFound("Registration intent not found")
@@ -194,19 +230,20 @@ func (h *Handler) getRegistrationIntent(w http.ResponseWriter, r *http.Request) 
 		var termsVer int
 		profileErr := tx.QueryRow(ctx, `SELECT terms_version FROM participant_profiles WHERE user_id = $1`, uid).Scan(&termsVer)
 		profileCompleted := profileErr == nil
-		termsCurrent := profileCompleted && termsVer >= 1
+		termsCurrent := profileCompleted && termsVer >= profile.CurrentTermsVersion
 
-		var seatsLeft *int
-		if maxCap != nil {
-			var activeCount int32
-			if qErr := tx.QueryRow(ctx, `SELECT public.tekron_event_active_seat_count($1)`, eventID).Scan(&activeCount); qErr == nil {
-				rem := *maxCap - int(activeCount)
-				if rem < 0 {
-					rem = 0
-				}
-				seatsLeft = &rem
+		var activeTeams, activeParticipants int32
+		if regType == "TEAM" && maxCap != nil {
+			if qErr := tx.QueryRow(ctx, `SELECT public.tekron_event_active_team_count($1)`, eventID).Scan(&activeTeams); qErr != nil {
+				return qErr
 			}
 		}
+		if (regType == "TEAM" && maxParticipants != nil) || (regType != "TEAM" && maxCap != nil) {
+			if qErr := tx.QueryRow(ctx, `SELECT public.tekron_event_active_seat_count($1)`, eventID).Scan(&activeParticipants); qErr != nil {
+				return qErr
+			}
+		}
+		seatsLeft, participantsLeft := computeIntentCapacity(regType, maxCap, maxParticipants, int(activeTeams), int(activeParticipants))
 
 		// Lost-response recovery: detect any existing active registration for (event_id, uid).
 		var existingReg map[string]any
@@ -258,7 +295,9 @@ func (h *Handler) getRegistrationIntent(w http.ResponseWriter, r *http.Request) 
 				"isPaid":            isPaid,
 				"pricePaise":        pricePaise,
 				"maxCapacity":       maxCap,
+				"maxParticipants":   maxParticipants,
 				"seatsLeft":         seatsLeft,
+				"participantsLeft":  participantsLeft,
 				"waitlistEnabled":   waitlistEnabled,
 				"registrationCount": regCount,
 				"registrationState": regState,

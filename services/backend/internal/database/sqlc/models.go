@@ -2680,6 +2680,7 @@ type EventRegistration struct {
 	TicketSecret             pgtype.Text        `json:"ticket_secret"`
 	CheckedInAt              pgtype.Timestamptz `json:"checked_in_at"`
 	SwagClaimedAt            pgtype.Timestamptz `json:"swag_claimed_at"`
+	TicketToken              pgtype.Text        `json:"ticket_token"`
 }
 
 type EventRegistrationResponse struct {
@@ -2950,6 +2951,17 @@ type ParticipantProfile struct {
 	IsInternal      bool               `json:"is_internal"`
 	CreatedAt       time.Time          `json:"created_at"`
 	UpdatedAt       time.Time          `json:"updated_at"`
+	PublicToken     string             `json:"public_token"`
+	PhotoUrl        pgtype.Text        `json:"photo_url"`
+	Branch          pgtype.Text        `json:"branch"`
+	AcademicYear    pgtype.Text        `json:"academic_year"`
+	Bio             pgtype.Text        `json:"bio"`
+	Skills          []string           `json:"skills"`
+	Interests       []string           `json:"interests"`
+	InstagramUrl    pgtype.Text        `json:"instagram_url"`
+	LinkedinUrl     pgtype.Text        `json:"linkedin_url"`
+	GithubUrl       pgtype.Text        `json:"github_url"`
+	PortfolioUrl    pgtype.Text        `json:"portfolio_url"`
 }
 
 type Payment struct {

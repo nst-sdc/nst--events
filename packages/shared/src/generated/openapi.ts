@@ -2805,6 +2805,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/profiles/public/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get public Tekron participant profile by opaque token */
+        get: operations["getV1ProfilesPublicByToken"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/profile": {
         parameters: {
             query?: never;
@@ -4375,14 +4392,40 @@ export interface components {
             registrationEndTime?: string;
             reason: string;
         };
+        /** @description Initial onboarding requires fullName, phone, organisationName or organisationId, and acceptTerms=true. Subsequent edits preserve omitted fields; sending organisationId=null with organisationName="" clears the college for external participants. */
         TekronProfileInput: {
-            fullName: string;
+            fullName?: string;
             phone?: string;
             organisationName?: string;
             /** Format: uuid */
             organisationId?: string | null;
             yearOrRole?: string | null;
-            acceptTerms: boolean;
+            photoUrl?: string | null;
+            branch?: string | null;
+            academicYear?: string | null;
+            bio?: string | null;
+            skills?: string[];
+            interests?: string[];
+            instagramUrl?: string | null;
+            linkedinUrl?: string | null;
+            githubUrl?: string | null;
+            portfolioUrl?: string | null;
+            acceptTerms?: boolean;
+        };
+        TekronPublicProfile: {
+            publicToken: string;
+            fullName: string;
+            photoUrl?: string | null;
+            college?: string | null;
+            branch?: string | null;
+            academicYear?: string | null;
+            bio?: string | null;
+            skills: string[];
+            interests: string[];
+            instagramUrl?: string | null;
+            linkedinUrl?: string | null;
+            githubUrl?: string | null;
+            portfolioUrl?: string | null;
         };
         TekronJoin: {
             joinCode: string;
@@ -9768,6 +9811,29 @@ export interface operations {
                     "application/json": components["schemas"]["GenericObject"];
                 };
             };
+        };
+    };
+    getV1ProfilesPublicByToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Public participant profile (approved fields only) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TekronPublicProfile"];
+                };
+            };
+            404: components["responses"]["NotFound"];
         };
     };
     getV1MeProfile: {

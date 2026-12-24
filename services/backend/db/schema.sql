@@ -1323,13 +1323,13 @@ BEGIN
 
   PERFORM 1 FROM events WHERE id = p_event_id FOR UPDATE;
 
-  SELECT * INTO v_reg FROM event_registrations
+  SELECT * INTO v_reg FROM event_registrations 
   WHERE event_id = p_event_id AND user_id = p_user_id AND deleted_at IS NULL;
 
   IF NOT FOUND THEN RAISE EXCEPTION 'Registration not found' USING ERRCODE = 'U0038'; END IF;
 
-  UPDATE event_registrations
-  SET deleted_at = now(), registration_status = 'CANCELLED'
+  UPDATE event_registrations 
+  SET deleted_at = now(), registration_status = 'CANCELLED' 
   WHERE id = v_reg.id;
 
   IF v_reg.registration_status = 'REGISTERED' THEN
@@ -1358,8 +1358,8 @@ DECLARE
   v_promoted UUID[] := ARRAY[]::UUID[];
 BEGIN
   SELECT * INTO v_event FROM events WHERE id = p_event_id FOR UPDATE;
-  IF v_event.is_locked = true OR now() >= v_event.end_time + interval '24 hours' THEN
-    RAISE EXCEPTION 'Event is locked' USING ERRCODE = 'U0030';
+  IF v_event.is_locked = true OR now() >= v_event.end_time + interval '24 hours' THEN 
+    RAISE EXCEPTION 'Event is locked' USING ERRCODE = 'U0030'; 
   END IF;
 
   SELECT * INTO v_team FROM teams WHERE id = p_team_id AND event_id = p_event_id AND deleted_at IS NULL FOR UPDATE;
@@ -1408,10 +1408,10 @@ BEGIN
   IF EXISTS (
     SELECT 1 FROM event_clubs ec
     JOIN club_memberships cm ON cm.club_id = ec.club_id
-    WHERE ec.event_id = p_event_id
-      AND ec.is_primary = true
-      AND cm.user_id = p_user_id
-      AND cm.role = 'CLUB_ADMIN'
+    WHERE ec.event_id = p_event_id 
+      AND ec.is_primary = true 
+      AND cm.user_id = p_user_id 
+      AND cm.role = 'CLUB_ADMIN' 
       AND cm.deleted_at IS NULL
   ) THEN
     RAISE EXCEPTION 'Primary Club Admin cannot participate in their own event' USING ERRCODE = 'U0004';
@@ -1491,10 +1491,10 @@ BEGIN
   -- 1. Guard REQUIRED -> NOT_REQUIRED transition when active registrations or teams exist
   IF NEW.registration_mode = 'NOT_REQUIRED' AND (OLD.registration_mode = 'REQUIRED' OR OLD.registration_mode IS NULL) THEN
     IF EXISTS (
-      SELECT 1 FROM event_registrations
+      SELECT 1 FROM event_registrations 
       WHERE event_id = NEW.id AND deleted_at IS NULL
     ) OR EXISTS (
-      SELECT 1 FROM teams
+      SELECT 1 FROM teams 
       WHERE event_id = NEW.id AND deleted_at IS NULL
     ) THEN
       RAISE EXCEPTION 'Cannot change registration mode to NOT_REQUIRED when registrations or teams exist'
@@ -1504,9 +1504,9 @@ BEGIN
 
   -- 2. Guard PUBLISHED events entering or remaining in REQUIRED mode: must have a valid registration window
   IF NEW.state = 'PUBLISHED' AND NEW.registration_mode = 'REQUIRED' THEN
-    IF NEW.registration_start_time IS NULL
-       OR NEW.registration_end_time IS NULL
-       OR NEW.registration_start_time >= NEW.registration_end_time
+    IF NEW.registration_start_time IS NULL 
+       OR NEW.registration_end_time IS NULL 
+       OR NEW.registration_start_time >= NEW.registration_end_time 
        OR NEW.registration_end_time > NEW.end_time THEN
       RAISE EXCEPTION 'Published events in REQUIRED registration mode must have a valid registration window'
         USING ERRCODE = 'U0056';
@@ -1528,10 +1528,10 @@ CREATE FUNCTION public.check_event_registration_mode_transition() RETURNS trigge
 BEGIN
   IF NEW.registration_mode = 'NOT_REQUIRED' AND OLD.registration_mode = 'REQUIRED' THEN
     IF EXISTS (
-      SELECT 1 FROM event_registrations
+      SELECT 1 FROM event_registrations 
       WHERE event_id = NEW.id AND deleted_at IS NULL
     ) OR EXISTS (
-      SELECT 1 FROM teams
+      SELECT 1 FROM teams 
       WHERE event_id = NEW.id AND deleted_at IS NULL
     ) THEN
       RAISE EXCEPTION 'Cannot change registration mode to NOT_REQUIRED when registrations or teams exist'
@@ -1647,10 +1647,10 @@ BEGIN
   IF EXISTS (
     SELECT 1 FROM event_clubs ec
     JOIN club_memberships cm ON cm.club_id = ec.club_id
-    WHERE ec.event_id = p_event_id
-      AND ec.is_primary = true
-      AND cm.user_id = v_caller_id
-      AND cm.role = 'CLUB_ADMIN'
+    WHERE ec.event_id = p_event_id 
+      AND ec.is_primary = true 
+      AND cm.user_id = v_caller_id 
+      AND cm.role = 'CLUB_ADMIN' 
       AND cm.deleted_at IS NULL
   ) THEN
     RAISE EXCEPTION 'Primary Club Admin cannot participate in their own event' USING ERRCODE = 'U0004';
@@ -1663,8 +1663,8 @@ BEGIN
   END IF;
 
   IF v_event.registration_type != 'TEAM' THEN RAISE EXCEPTION 'Event does not support teams' USING ERRCODE = 'U0035'; END IF;
-  IF v_event.is_locked = true OR now() >= v_event.end_time + interval '24 hours' THEN
-    RAISE EXCEPTION 'Event is locked' USING ERRCODE = 'U0030';
+  IF v_event.is_locked = true OR now() >= v_event.end_time + interval '24 hours' THEN 
+    RAISE EXCEPTION 'Event is locked' USING ERRCODE = 'U0030'; 
   END IF;
 
   -- ENFORCE: Registration window must be configured and open (now >= registration_start_time AND now < registration_end_time)
@@ -1691,7 +1691,7 @@ BEGIN
 
   -- User cannot already be in an active team for this event
   IF EXISTS (
-    SELECT 1 FROM event_registrations
+    SELECT 1 FROM event_registrations 
     WHERE event_id = p_event_id AND user_id = v_caller_id AND deleted_at IS NULL AND registration_status != 'CANCELLED'
   ) THEN
     RAISE EXCEPTION 'Already in a team for this event.' USING ERRCODE = 'U0020';
@@ -2565,8 +2565,8 @@ BEGIN
     END IF;
 
     -- 2. Verify Event Lock and Team Maximum Size
-    SELECT
-        is_locked,
+    SELECT 
+        is_locked, 
         end_time,
         (metadata->>'maximum_team_size')::int
     INTO v_is_locked, v_end_time, v_max_size
@@ -2638,10 +2638,10 @@ BEGIN
   IF EXISTS (
     SELECT 1 FROM event_clubs ec
     JOIN club_memberships cm ON cm.club_id = ec.club_id
-    WHERE ec.event_id = p_event_id
-      AND ec.is_primary = true
-      AND cm.user_id = v_caller_id
-      AND cm.role = 'CLUB_ADMIN'
+    WHERE ec.event_id = p_event_id 
+      AND ec.is_primary = true 
+      AND cm.user_id = v_caller_id 
+      AND cm.role = 'CLUB_ADMIN' 
       AND cm.deleted_at IS NULL
   ) THEN
     RAISE EXCEPTION 'Primary Club Admin cannot participate in their own event' USING ERRCODE = 'U0004';
@@ -2655,8 +2655,8 @@ BEGIN
   END IF;
 
   IF v_event.registration_type != 'TEAM' THEN RAISE EXCEPTION 'Event does not support teams' USING ERRCODE = 'U0035'; END IF;
-  IF v_event.is_locked = true OR now() >= v_event.end_time + interval '24 hours' THEN
-    RAISE EXCEPTION 'Event is locked' USING ERRCODE = 'U0006';
+  IF v_event.is_locked = true OR now() >= v_event.end_time + interval '24 hours' THEN 
+    RAISE EXCEPTION 'Event is locked' USING ERRCODE = 'U0006'; 
   END IF;
 
   -- ENFORCE: Registration window must be configured and open (now >= registration_start_time AND now < registration_end_time)
@@ -2686,7 +2686,7 @@ BEGIN
   IF v_team.status = 'CANCELLED' THEN RAISE EXCEPTION 'Team is cancelled' USING ERRCODE = 'U0023'; END IF;
 
   -- Ensure user not already registered in an active team
-  PERFORM 1 FROM event_registrations
+  PERFORM 1 FROM event_registrations 
   WHERE event_id = p_event_id AND user_id = v_caller_id AND deleted_at IS NULL AND registration_status != 'CANCELLED';
   IF FOUND THEN RAISE EXCEPTION 'Already in a team' USING ERRCODE = 'U0020'; END IF;
 
@@ -2713,10 +2713,10 @@ BEGIN
       IF (v_event.max_capacity IS NULL OR v_event.registration_count < v_event.max_capacity)
          AND (v_event.max_participants IS NULL OR (v_active_participants + v_team_size) <= v_event.max_participants) THEN
         UPDATE teams SET status = 'REGISTERED' WHERE id = p_team_id;
-        UPDATE event_registrations
-        SET registration_status = 'REGISTERED',
-            eligibility_scope_snapshot = v_event.audience,
-            academic_batch_id_snapshot = CASE WHEN v_event.audience = 'SPECIFIC_BATCHES' THEN (SELECT batch_id FROM user_academic_profiles WHERE user_id = event_registrations.user_id) ELSE NULL END
+        UPDATE event_registrations 
+        SET registration_status = 'REGISTERED', 
+            eligibility_scope_snapshot = v_event.audience, 
+            academic_batch_id_snapshot = CASE WHEN v_event.audience = 'SPECIFIC_BATCHES' THEN (SELECT batch_id FROM user_academic_profiles WHERE user_id = event_registrations.user_id) ELSE NULL END 
         WHERE team_id = p_team_id AND deleted_at IS NULL;
 
         UPDATE events SET registration_count = registration_count + 1 WHERE id = p_event_id;
@@ -2774,17 +2774,17 @@ BEGIN
   END IF;
 
   SELECT * INTO v_event FROM events WHERE id = p_event_id FOR UPDATE;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'Event not found' USING ERRCODE = 'U0024';
+  IF NOT FOUND THEN 
+    RAISE EXCEPTION 'Event not found' USING ERRCODE = 'U0024'; 
   END IF;
 
-  IF v_event.is_locked = true OR now() >= v_event.end_time + interval '24 hours' THEN
-    RAISE EXCEPTION 'Event is locked' USING ERRCODE = 'U0030';
+  IF v_event.is_locked = true OR now() >= v_event.end_time + interval '24 hours' THEN 
+    RAISE EXCEPTION 'Event is locked' USING ERRCODE = 'U0030'; 
   END IF;
 
   SELECT * INTO v_team FROM teams WHERE id = p_team_id AND event_id = p_event_id AND deleted_at IS NULL FOR UPDATE;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'Team not found' USING ERRCODE = 'U0034';
+  IF NOT FOUND THEN 
+    RAISE EXCEPTION 'Team not found' USING ERRCODE = 'U0034'; 
   END IF;
 
   -- Authorization check:
@@ -2792,8 +2792,8 @@ BEGIN
   --   a) The member themselves departing voluntarily (v_caller_id = p_user_id)
   --   b) The team leader of this specific team (v_caller_id = v_team.leader_id)
   --   c) Platform Admin or Faculty Admin
-  IF v_caller_id != p_user_id
-     AND v_team.leader_id != v_caller_id
+  IF v_caller_id != p_user_id 
+     AND v_team.leader_id != v_caller_id 
      AND NOT EXISTS (
        SELECT 1 FROM users WHERE id = v_caller_id AND global_role IN ('PLATFORM_ADMIN', 'FACULTY_ADMIN')
      ) THEN
@@ -2819,11 +2819,11 @@ BEGIN
     RETURN v_promoted;
   END IF;
 
-  UPDATE event_registrations SET deleted_at = now(), registration_status = 'CANCELLED'
+  UPDATE event_registrations SET deleted_at = now(), registration_status = 'CANCELLED' 
   WHERE team_id = p_team_id AND user_id = p_user_id AND deleted_at IS NULL;
 
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'Member not found in team' USING ERRCODE = 'U0039';
+  IF NOT FOUND THEN 
+    RAISE EXCEPTION 'Member not found in team' USING ERRCODE = 'U0039'; 
   END IF;
 
   -- Audit log for leader-initiated member removal
@@ -2902,7 +2902,7 @@ CREATE FUNCTION public.lookup_public_student_clubs(p_user_id uuid) RETURNS TABLE
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'public', 'pg_catalog'
     AS $$
-  SELECT
+  SELECT 
     cm.club_id,
     c.name AS club_name,
     cm.role::text,
@@ -2926,61 +2926,61 @@ CREATE FUNCTION public.lookup_public_student_profile_by_slug(p_slug text) RETURN
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
     AS $$
-  SELECT
+  SELECT 
     sp.id AS profile_id,
     sp.user_id,
     sp.slug,
-    CASE
-      WHEN coalesce((sp.section_visibility->>'bio')::boolean, false) IS TRUE THEN sp.headline
-      ELSE NULL
+    CASE 
+      WHEN coalesce((sp.section_visibility->>'bio')::boolean, false) IS TRUE THEN sp.headline 
+      ELSE NULL 
     END AS headline,
-    CASE
-      WHEN coalesce((sp.section_visibility->>'bio')::boolean, false) IS TRUE THEN sp.bio
-      ELSE NULL
+    CASE 
+      WHEN coalesce((sp.section_visibility->>'bio')::boolean, false) IS TRUE THEN sp.bio 
+      ELSE NULL 
     END AS bio,
-    CASE
-      WHEN coalesce((sp.section_visibility->>'skills')::boolean, false) IS TRUE THEN sp.skills
-      ELSE ARRAY[]::TEXT[]
+    CASE 
+      WHEN coalesce((sp.section_visibility->>'skills')::boolean, false) IS TRUE THEN sp.skills 
+      ELSE ARRAY[]::TEXT[] 
     END AS skills,
-    CASE
-      WHEN coalesce((sp.section_visibility->>'skills')::boolean, false) IS TRUE THEN sp.interests
-      ELSE ARRAY[]::TEXT[]
+    CASE 
+      WHEN coalesce((sp.section_visibility->>'skills')::boolean, false) IS TRUE THEN sp.interests 
+      ELSE ARRAY[]::TEXT[] 
     END AS interests,
-    CASE
-      WHEN coalesce(coalesce((sp.section_visibility->>'links')::boolean, (sp.section_visibility->>'external_links')::boolean), false) IS TRUE THEN sp.external_links
-      ELSE '[]'::jsonb
+    CASE 
+      WHEN coalesce(coalesce((sp.section_visibility->>'links')::boolean, (sp.section_visibility->>'external_links')::boolean), false) IS TRUE THEN sp.external_links 
+      ELSE '[]'::jsonb 
     END AS external_links,
     sp.section_visibility,
     sp.directory_listed,
     sp.settings_version,
     sp.created_at,
     sp.updated_at,
-    CASE
-      WHEN coalesce(coalesce((sp.section_visibility->>'identity')::boolean, (sp.section_visibility->>'name')::boolean), true) IS TRUE THEN u.full_name
-      ELSE NULL
+    CASE 
+      WHEN coalesce(coalesce((sp.section_visibility->>'identity')::boolean, (sp.section_visibility->>'name')::boolean), true) IS TRUE THEN u.full_name 
+      ELSE NULL 
     END AS full_name,
-    CASE
+    CASE 
       WHEN (COALESCE((sp.section_visibility->>'avatar')::boolean, true) IS TRUE)
        AND (COALESCE((sp.section_visibility->>'avatar_url')::boolean, true) IS TRUE)
-      THEN u.avatar_url
-      ELSE NULL
+      THEN u.avatar_url 
+      ELSE NULL 
     END AS avatar_url,
-    CASE
-      WHEN coalesce((sp.section_visibility->>'academic')::boolean, true) IS TRUE THEN b.graduation_year
-      ELSE NULL
+    CASE 
+      WHEN coalesce((sp.section_visibility->>'academic')::boolean, true) IS TRUE THEN b.graduation_year 
+      ELSE NULL 
     END AS graduation_year,
     ap.batch_id,
-    CASE
-      WHEN coalesce((sp.section_visibility->>'academic')::boolean, true) IS TRUE THEN prog.name
-      ELSE NULL
+    CASE 
+      WHEN coalesce((sp.section_visibility->>'academic')::boolean, true) IS TRUE THEN prog.name 
+      ELSE NULL 
     END AS program_name,
-    CASE
-      WHEN coalesce((sp.section_visibility->>'academic')::boolean, true) IS TRUE THEN prog.code
-      ELSE NULL
+    CASE 
+      WHEN coalesce((sp.section_visibility->>'academic')::boolean, true) IS TRUE THEN prog.code 
+      ELSE NULL 
     END AS program_code,
-    CASE
-      WHEN coalesce((sp.section_visibility->>'academic')::boolean, true) IS TRUE THEN b.admission_year
-      ELSE NULL
+    CASE 
+      WHEN coalesce((sp.section_visibility->>'academic')::boolean, true) IS TRUE THEN b.admission_year 
+      ELSE NULL 
     END AS admission_year
   FROM student_profiles sp
   JOIN users u ON u.id = sp.user_id
@@ -3135,8 +3135,8 @@ BEGIN
   END IF;
 
   v_is_effective_locked := (
-    v_is_locked = true
-    OR v_event_state IN ('COMPLETED', 'ARCHIVED')
+    v_is_locked = true 
+    OR v_event_state IN ('COMPLETED', 'ARCHIVED') 
     OR now() >= v_end_time + interval '24 hours'
   );
 
@@ -3297,7 +3297,7 @@ BEGIN
 
   -- 3. Check capacity
   SELECT count(*) INTO v_member_count
-  FROM event_registrations
+  FROM event_registrations 
   WHERE team_id = p_team_id AND deleted_at IS NULL;
 
   IF v_event.max_capacity IS NOT NULL THEN
@@ -3312,15 +3312,15 @@ BEGIN
 
   -- 5. Promote registrations & Snapshot
   UPDATE event_registrations
-  SET
+  SET 
     registration_status = 'REGISTERED',
     eligibility_scope_snapshot = v_event.audience,
-    academic_batch_id_snapshot = CASE WHEN v_event.audience = 'SPECIFIC_BATCHES' THEN (SELECT batch_id FROM user_academic_profiles WHERE user_id = event_registrations.user_id) ELSE NULL END
+    academic_batch_id_snapshot = CASE WHEN v_event.audience = 'SPECIFIC_BATCHES' THEN (SELECT batch_id FROM user_academic_profiles WHERE user_id = event_registrations.user_id) ELSE NULL END 
   WHERE team_id = p_team_id AND deleted_at IS NULL;
 
   -- 6. Update event capacity
-  UPDATE events
-  SET registration_count = registration_count + v_member_count
+  UPDATE events 
+  SET registration_count = registration_count + v_member_count 
   WHERE id = v_event.id;
 
   RETURN json_build_object('success', true, 'promoted_member_count', v_member_count);
@@ -3704,7 +3704,7 @@ BEGIN
       SELECT er.id, er.user_id
       INTO v_individual
       FROM event_registrations er
-      WHERE er.event_id = p_event_id
+      WHERE er.event_id = p_event_id 
         AND er.registration_status = 'WAITLISTED'
         AND er.deleted_at IS NULL
         AND er.team_id IS NULL
@@ -3717,11 +3717,11 @@ BEGIN
       END IF;
 
       -- Promote the individual
-      UPDATE event_registrations
-      SET
-        registration_status = 'REGISTERED',
-        eligibility_scope_snapshot = v_event.audience,
-        academic_batch_id_snapshot = CASE WHEN v_event.audience = 'SPECIFIC_BATCHES' THEN (SELECT batch_id FROM user_academic_profiles WHERE user_id = event_registrations.user_id) ELSE NULL END
+      UPDATE event_registrations 
+      SET 
+        registration_status = 'REGISTERED', 
+        eligibility_scope_snapshot = v_event.audience, 
+        academic_batch_id_snapshot = CASE WHEN v_event.audience = 'SPECIFIC_BATCHES' THEN (SELECT batch_id FROM user_academic_profiles WHERE user_id = event_registrations.user_id) ELSE NULL END 
       WHERE id = v_individual.id;
 
       v_promoted_ids := array_append(v_promoted_ids, v_individual.user_id);
@@ -3748,11 +3748,11 @@ BEGIN
       SELECT t.id
       INTO v_team
       FROM teams t
-      WHERE t.event_id = p_event_id
+      WHERE t.event_id = p_event_id 
         AND t.status = 'WAITLISTED'
         AND t.deleted_at IS NULL
       ORDER BY (
-          SELECT min(er.registered_at) FROM event_registrations er
+          SELECT min(er.registered_at) FROM event_registrations er 
           WHERE er.team_id = t.id AND er.deleted_at IS NULL
       ) ASC, t.id ASC
       LIMIT 1
@@ -3783,16 +3783,16 @@ BEGIN
       -- Promote the team (1 team consumes 1 capacity slot)
       UPDATE teams SET status = 'REGISTERED' WHERE id = v_team.id;
 
-      UPDATE event_registrations
-      SET
-        registration_status = 'REGISTERED',
-        eligibility_scope_snapshot = v_event.audience,
-        academic_batch_id_snapshot = CASE WHEN v_event.audience = 'SPECIFIC_BATCHES' THEN (SELECT batch_id FROM user_academic_profiles WHERE user_id = event_registrations.user_id) ELSE NULL END
+      UPDATE event_registrations 
+      SET 
+        registration_status = 'REGISTERED', 
+        eligibility_scope_snapshot = v_event.audience, 
+        academic_batch_id_snapshot = CASE WHEN v_event.audience = 'SPECIFIC_BATCHES' THEN (SELECT batch_id FROM user_academic_profiles WHERE user_id = event_registrations.user_id) ELSE NULL END 
       WHERE team_id = v_team.id AND deleted_at IS NULL;
 
       -- Add team members to promoted list
       SELECT array_agg(user_id) INTO v_member_ids
-      FROM event_registrations
+      FROM event_registrations 
       WHERE team_id = v_team.id AND deleted_at IS NULL;
 
       v_promoted_ids := array_cat(v_promoted_ids, v_member_ids);
@@ -3843,7 +3843,7 @@ BEGIN
   v_slug := v_base_slug;
   v_counter := 1;
 
-  WHILE EXISTS (SELECT 1 FROM student_profiles WHERE slug = v_slug)
+  WHILE EXISTS (SELECT 1 FROM student_profiles WHERE slug = v_slug) 
      OR EXISTS (SELECT 1 FROM student_slug_history WHERE slug = v_slug) LOOP
     v_slug := v_base_slug || '-' || v_counter;
     v_counter := v_counter + 1;
@@ -3892,25 +3892,25 @@ BEGIN
 
   -- Lock the event row exclusively
   SELECT * INTO v_event FROM events WHERE id = p_event_id FOR UPDATE;
-  IF NOT FOUND OR v_event.deleted_at IS NOT NULL THEN
-    RAISE EXCEPTION 'Event not found' USING ERRCODE = 'U0032';
+  IF NOT FOUND OR v_event.deleted_at IS NOT NULL THEN 
+    RAISE EXCEPTION 'Event not found' USING ERRCODE = 'U0032'; 
   END IF;
 
-  IF v_event.state != 'PUBLISHED' THEN
-    RAISE EXCEPTION 'Event not published' USING ERRCODE = 'U0033';
+  IF v_event.state != 'PUBLISHED' THEN 
+    RAISE EXCEPTION 'Event not published' USING ERRCODE = 'U0033'; 
   END IF;
 
   IF v_event.registration_mode = 'NOT_REQUIRED' THEN
     RAISE EXCEPTION 'Registration is not required for this event' USING ERRCODE = 'U0056';
   END IF;
 
-  IF v_event.registration_type = 'TEAM' THEN
-    RAISE EXCEPTION 'Individual registration is not permitted for team events' USING ERRCODE = 'U0035';
+  IF v_event.registration_type = 'TEAM' THEN 
+    RAISE EXCEPTION 'Individual registration is not permitted for team events' USING ERRCODE = 'U0035'; 
   END IF;
 
   -- ENFORCE: Cannot register for permanently or temporarily locked events
-  IF v_event.is_locked OR now() >= v_event.end_time + interval '24 hours' THEN
-    RAISE EXCEPTION 'EVENT_LOCKED' USING ERRCODE = 'U0006';
+  IF v_event.is_locked OR now() >= v_event.end_time + interval '24 hours' THEN 
+    RAISE EXCEPTION 'EVENT_LOCKED' USING ERRCODE = 'U0006'; 
   END IF;
 
   -- ENFORCE: Registration window must be configured and open (now >= registration_start_time AND now < registration_end_time)
@@ -4586,7 +4586,7 @@ BEGIN
       v_collision_detected := false;
       SELECT user_id INTO v_colliding_user_id
       FROM attendance_records
-      WHERE session_id = v_session_id
+      WHERE session_id = v_session_id 
         AND audit_metadata->>'device_id' = v_device_id
         AND user_id != v_user_id
       LIMIT 1;
@@ -4595,17 +4595,17 @@ BEGIN
         v_collision_detected := true;
         INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, new_state, ip_address, created_at)
         VALUES (
-          v_user_id,
-          'ATTENDANCE_DEVICE_COLLISION',
-          'attendance_session',
-          v_session_id,
+          v_user_id, 
+          'ATTENDANCE_DEVICE_COLLISION', 
+          'attendance_session', 
+          v_session_id, 
           jsonb_build_object(
             'flagged_user_id', v_user_id,
             'colliding_user_id', v_colliding_user_id,
             'device_id', v_device_id,
             'offline_sync', true
-          ),
-          NULL,
+          ), 
+          NULL, 
           now()
         );
       END IF;
@@ -4769,7 +4769,7 @@ BEGIN
       v_collision_detected := false;
       SELECT user_id INTO v_colliding_user_id
       FROM attendance_records
-      WHERE session_id = v_session_id
+      WHERE session_id = v_session_id 
         AND audit_metadata->>'device_id' = v_device_id
         AND user_id != v_user_id
       LIMIT 1;
@@ -4778,17 +4778,17 @@ BEGIN
         v_collision_detected := true;
         INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, new_state, ip_address, created_at)
         VALUES (
-          v_user_id,
-          'ATTENDANCE_DEVICE_COLLISION',
-          'attendance_session',
-          v_session_id,
+          v_user_id, 
+          'ATTENDANCE_DEVICE_COLLISION', 
+          'attendance_session', 
+          v_session_id, 
           jsonb_build_object(
             'flagged_user_id', v_user_id,
             'colliding_user_id', v_colliding_user_id,
             'device_id', v_device_id,
             'offline_sync', true
-          ),
-          NULL,
+          ), 
+          NULL, 
           now()
         );
       END IF;
@@ -4930,6 +4930,27 @@ BEGIN
           'EVENT',ev,jsonb_build_object('userId',target,'canCheckin',permission));
  END IF;
 END
+$$;
+
+--
+-- Name: tekron_assign_static_ticket_token(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_assign_static_ticket_token() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' AND OLD.ticket_token IS NOT NULL AND NEW.ticket_token IS DISTINCT FROM OLD.ticket_token THEN
+    RAISE EXCEPTION 'ticket_token is immutable' USING ERRCODE = '23514';
+  END IF;
+  IF NEW.registration_status = 'REGISTERED' AND NEW.ticket_token IS NULL THEN
+    NEW.ticket_token := encode(public.gen_random_bytes(16), 'hex');
+  ELSIF NEW.registration_status <> 'REGISTERED' AND (TG_OP = 'INSERT' OR OLD.ticket_token IS NULL) THEN
+    NEW.ticket_token := NULL;
+  END IF;
+  RETURN NEW;
+END;
 $$;
 
 --
@@ -5261,6 +5282,75 @@ CREATE FUNCTION public.tekron_gate_ticket(ev uuid, reg uuid) RETURNS TABLE(parti
 $$;
 
 --
+-- Name: tekron_gate_ticket_by_token(uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_gate_ticket_by_token(ev uuid, tok text) RETURNS TABLE(reg_id uuid, participant uuid, status text, full_name text, photo_url text, organisation text, team text, starts timestamp with time zone, ends timestamp with time zone, checked_in_at timestamp with time zone, wrong_event boolean)
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $_$
+BEGIN
+  IF NOT public.tekron_gate_allowed(ev, 'scan') THEN
+    RETURN;
+  END IF;
+  IF tok IS NULL OR tok !~ '^[a-z0-9]{32,64}$' THEN
+    RETURN;
+  END IF;
+
+  RETURN QUERY
+  SELECT
+    r.id,
+    r.user_id,
+    r.registration_status::text,
+    u.full_name,
+    COALESCE(NULLIF(pp.photo_url, ''), u.avatar_url) AS photo_url,
+    COALESCE(o.name, pp.organisation_raw, 'Independent'),
+    t.name,
+    e.start_time,
+    e.end_time,
+    r.checked_in_at,
+    false AS wrong_event
+  FROM public.event_registrations r
+  JOIN public.events e ON e.id = r.event_id
+  JOIN public.users u ON u.id = r.user_id AND u.deleted_at IS NULL
+  LEFT JOIN public.participant_profiles pp ON pp.user_id = u.id
+  LEFT JOIN public.organisations o ON o.id = pp.organisation_id
+  LEFT JOIN public.teams t ON t.id = r.team_id
+  WHERE r.ticket_token = tok
+    AND r.event_id = ev
+    AND r.deleted_at IS NULL
+    AND e.state = 'PUBLISHED'
+    AND e.fest_visibility = 'PUBLISHED'
+  FOR UPDATE OF r;
+
+  IF FOUND THEN
+    RETURN;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM public.event_registrations r
+    WHERE r.ticket_token = tok
+      AND r.event_id <> ev
+      AND r.deleted_at IS NULL
+  ) THEN
+    RETURN QUERY SELECT
+      NULL::uuid,
+      NULL::uuid,
+      ''::text,
+      ''::text,
+      NULL::text,
+      ''::text,
+      NULL::text,
+      NULL::timestamp with time zone,
+      NULL::timestamp with time zone,
+      NULL::timestamp with time zone,
+      true;
+  END IF;
+END;
+$_$;
+
+--
 -- Name: tekron_gate_undo(uuid, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -5288,6 +5378,36 @@ BEGIN
   RETURN 'undone';
 END
 $$;
+
+--
+-- Name: tekron_get_public_profile(text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_get_public_profile(p_token text) RETURNS TABLE(public_token text, full_name text, photo_url text, college text, branch text, academic_year text, bio text, skills text[], interests text[], instagram_url text, linkedin_url text, github_url text, portfolio_url text)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $_$
+  SELECT
+    pp.public_token,
+    u.full_name,
+    COALESCE(NULLIF(pp.photo_url, ''), u.avatar_url) AS photo_url,
+    COALESCE(o.name, NULLIF(pp.organisation_raw, '')) AS college,
+    pp.branch,
+    pp.academic_year,
+    pp.bio,
+    pp.skills,
+    pp.interests,
+    pp.instagram_url,
+    pp.linkedin_url,
+    pp.github_url,
+    pp.portfolio_url
+  FROM public.participant_profiles pp
+  JOIN public.users u ON u.id = pp.user_id AND u.deleted_at IS NULL
+  LEFT JOIN public.organisations o ON o.id = pp.organisation_id
+  WHERE pp.public_token = p_token
+    AND p_token ~ '^[a-z0-9_-]{22,64}$'
+  LIMIT 1
+$_$;
 
 --
 -- Name: tekron_increment_event_registration_count(uuid); Type: FUNCTION; Schema: public; Owner: -
@@ -5407,6 +5527,22 @@ CREATE FUNCTION public.tekron_payment_report(event_filter text, status_filter te
    AND (status_filter='' OR p.status::text=status_filter)
    AND (term='' OR strpos(lower(u.full_name),term)>0 OR strpos(lower(u.email),term)>0 OR strpos(lower(p.gateway_order_id),term)>0)
  ORDER BY p.created_at DESC,p.id LIMIT 200;
+$$;
+
+--
+-- Name: tekron_prevent_public_token_change(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_prevent_public_token_change() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+  IF NEW.public_token IS DISTINCT FROM OLD.public_token THEN
+    RAISE EXCEPTION 'public_token is immutable' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END;
 $$;
 
 --
@@ -5606,6 +5742,23 @@ CREATE FUNCTION public.tekron_update_event_timings(p_event_id uuid, p_start_time
 $$;
 
 --
+-- Name: tekron_valid_profile_tags(text[]); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_valid_profile_tags(tags text[]) RETURNS boolean
+    LANGUAGE sql IMMUTABLE
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+  SELECT tags IS NOT NULL
+    AND cardinality(tags) <= 15
+    AND array_position(tags, NULL) IS NULL
+    AND NOT EXISTS (
+      SELECT 1 FROM unnest(tags) AS tag
+      WHERE char_length(btrim(tag)) = 0 OR char_length(tag) > 40
+    );
+$$;
+
+--
 -- Name: transfer_leadership(uuid, uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -5622,15 +5775,15 @@ BEGIN
   -- Express middleware handles caller role validation (Leader or Admin)
 
   SELECT * INTO v_event FROM events WHERE id = p_event_id;
-  IF v_event.is_locked = true OR now() >= v_event.end_time + interval '24 hours' THEN
-    RAISE EXCEPTION 'Event is locked' USING ERRCODE = 'U0030';
+  IF v_event.is_locked = true OR now() >= v_event.end_time + interval '24 hours' THEN 
+    RAISE EXCEPTION 'Event is locked' USING ERRCODE = 'U0030'; 
   END IF;
 
   SELECT * INTO v_team FROM teams WHERE id = p_team_id AND event_id = p_event_id AND deleted_at IS NULL FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'Team not found' USING ERRCODE = 'U0034'; END IF;
 
   -- Verify new leader is a member
-  PERFORM 1 FROM event_registrations
+  PERFORM 1 FROM event_registrations 
   WHERE team_id = p_team_id AND user_id = p_new_leader_id AND deleted_at IS NULL;
   IF NOT FOUND THEN RAISE EXCEPTION 'New leader must be an active member' USING ERRCODE = 'U0041'; END IF;
 
@@ -6281,7 +6434,9 @@ CREATE TABLE public.event_registrations (
     ticket_code text,
     ticket_secret text,
     checked_in_at timestamp(6) with time zone,
-    swag_claimed_at timestamp(6) with time zone
+    swag_claimed_at timestamp(6) with time zone,
+    ticket_token text,
+    CONSTRAINT event_registrations_ticket_token_chk CHECK (((ticket_token IS NULL) OR (ticket_token ~ '^[a-z0-9]{32,64}$'::text)))
 );
 
 ALTER TABLE ONLY public.event_registrations FORCE ROW LEVEL SECURITY;
@@ -6638,7 +6793,29 @@ CREATE TABLE public.participant_profiles (
     terms_accepted_at timestamp(6) with time zone,
     is_internal boolean DEFAULT false NOT NULL,
     created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    public_token text DEFAULT encode(public.gen_random_bytes(16), 'hex'::text) NOT NULL,
+    photo_url text,
+    branch text,
+    academic_year text,
+    bio text,
+    skills text[] DEFAULT '{}'::text[] NOT NULL,
+    interests text[] DEFAULT '{}'::text[] NOT NULL,
+    instagram_url text,
+    linkedin_url text,
+    github_url text,
+    portfolio_url text,
+    CONSTRAINT participant_profiles_academic_year_chk CHECK (((academic_year IS NULL) OR (length(academic_year) <= 40))),
+    CONSTRAINT participant_profiles_bio_chk CHECK (((bio IS NULL) OR (length(bio) <= 280))),
+    CONSTRAINT participant_profiles_branch_chk CHECK (((branch IS NULL) OR (length(branch) <= 80))),
+    CONSTRAINT participant_profiles_github_url_chk CHECK (((github_url IS NULL) OR ((length(github_url) <= 300) AND (github_url ~* '^https://'::text)))),
+    CONSTRAINT participant_profiles_instagram_url_chk CHECK (((instagram_url IS NULL) OR ((length(instagram_url) <= 300) AND (instagram_url ~* '^https://'::text)))),
+    CONSTRAINT participant_profiles_interests_chk CHECK (public.tekron_valid_profile_tags(interests)),
+    CONSTRAINT participant_profiles_linkedin_url_chk CHECK (((linkedin_url IS NULL) OR ((length(linkedin_url) <= 300) AND (linkedin_url ~* '^https://'::text)))),
+    CONSTRAINT participant_profiles_photo_url_chk CHECK (((photo_url IS NULL) OR ((length(photo_url) <= 500) AND (photo_url ~* '^https://'::text)))),
+    CONSTRAINT participant_profiles_portfolio_url_chk CHECK (((portfolio_url IS NULL) OR ((length(portfolio_url) <= 300) AND (portfolio_url ~* '^https?://'::text)))),
+    CONSTRAINT participant_profiles_public_token_chk CHECK ((public_token ~ '^[a-z0-9_-]{22,64}$'::text)),
+    CONSTRAINT participant_profiles_skills_chk CHECK (public.tekron_valid_profile_tags(skills))
 );
 
 --
@@ -7595,6 +7772,13 @@ ALTER TABLE ONLY public.event_registrations
     ADD CONSTRAINT event_registrations_pkey PRIMARY KEY (id);
 
 --
+-- Name: event_registrations event_registrations_ticket_token_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.event_registrations
+    ADD CONSTRAINT event_registrations_ticket_token_key UNIQUE (ticket_token);
+
+--
 -- Name: event_result_revisions event_result_revisions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -7761,6 +7945,13 @@ ALTER TABLE ONLY public.organiser_posts
 
 ALTER TABLE ONLY public.participant_profiles
     ADD CONSTRAINT participant_profiles_pkey PRIMARY KEY (id);
+
+--
+-- Name: participant_profiles participant_profiles_public_token_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.participant_profiles
+    ADD CONSTRAINT participant_profiles_public_token_key UNIQUE (public_token);
 
 --
 -- Name: payment_order_reservations payment_order_reservations_idempotency_key_key; Type: CONSTRAINT; Schema: public; Owner: -
@@ -9161,6 +9352,18 @@ CREATE TRIGGER tekron_result_notice AFTER INSERT OR UPDATE OF status, published_
 --
 
 CREATE TRIGGER trg_check_event_registration_mode_invariants BEFORE UPDATE OF registration_mode, state, registration_start_time, registration_end_time, end_time ON public.events FOR EACH ROW EXECUTE FUNCTION public.check_event_registration_mode_invariants();
+
+--
+-- Name: event_registrations trg_event_registrations_ticket_token; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_event_registrations_ticket_token BEFORE INSERT OR UPDATE ON public.event_registrations FOR EACH ROW EXECUTE FUNCTION public.tekron_assign_static_ticket_token();
+
+--
+-- Name: participant_profiles trg_participant_profiles_immutable_token; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_participant_profiles_immutable_token BEFORE UPDATE OF public_token ON public.participant_profiles FOR EACH ROW EXECUTE FUNCTION public.tekron_prevent_public_token_change();
 
 --
 -- Name: rate_limit_overrides trg_rate_limit_overrides_notify; Type: TRIGGER; Schema: public; Owner: -
@@ -13062,3 +13265,4 @@ CREATE POLICY worker_tekron_event_registrations_select ON public.event_registrat
 --
 -- PostgreSQL database dump complete
 --
+

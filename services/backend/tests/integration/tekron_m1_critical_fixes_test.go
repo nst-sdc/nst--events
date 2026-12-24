@@ -197,8 +197,8 @@ func TestTekronM1CriticalBugFixes(t *testing.T) {
 		RefreshInMS  int64
 		TicketSecret string
 	}
-	if err := json.Unmarshal(ticket.Body.Bytes(), &pass); err != nil || ticket.Code != 200 || pass.TicketSecret != "" || pass.Token == "" || pass.RefreshInMS <= 0 || pass.RefreshInMS > 30000 || !strings.Contains(ticket.Header().Get("Cache-Control"), "no-store") {
-		t.Fatalf("invalid mobile ticket response, HTTP %d", ticket.Code)
+	if err := json.Unmarshal(ticket.Body.Bytes(), &pass); err != nil || ticket.Code != 200 || pass.TicketSecret != "" || pass.Token == "" || pass.RefreshInMS != 0 || strings.Contains(pass.Token, reg.String()) || !strings.Contains(ticket.Header().Get("Cache-Control"), "no-store") {
+		t.Fatalf("invalid static ticket response, HTTP %d body=%s", ticket.Code, ticket.Body.String())
 	}
 	body := `{"method":"QR","token":"` + pass.Token + `"}`
 	scans := make(chan int, 8)

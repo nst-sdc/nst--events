@@ -12,6 +12,8 @@ const (
 	DefaultBodyLimitBytes int64 = 100 * 1024
 	// PolicyBodyLimitBytes matches /v1/admin/policies 256 KiB limit.
 	PolicyBodyLimitBytes int64 = 256 * 1024
+	// PaymentWebhookBodyLimitBytes allows 1 MiB signed webhook payloads for /v1/webhooks/payments.
+	PaymentWebhookBodyLimitBytes int64 = 1 << 20
 	// StudentImportBodyLimitBytes caps CSV/multipart student import at 2 MiB.
 	StudentImportBodyLimitBytes int64 = 2 * 1024 * 1024
 
@@ -32,6 +34,8 @@ func RouteLimits(next http.Handler) http.Handler {
 		limit := DefaultBodyLimitBytes
 		deadline := StandardDeadline
 		switch {
+		case path == "/v1/webhooks/payments":
+			limit = PaymentWebhookBodyLimitBytes
 		case strings.HasPrefix(path, "/v1/admin/students/import"):
 			limit = StudentImportBodyLimitBytes
 			deadline = UploadDeadline

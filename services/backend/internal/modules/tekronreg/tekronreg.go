@@ -42,8 +42,8 @@ func NewHandler(pool *database.AppPool, cfg config.Config) *Handler {
 }
 
 // MountRoutes mounts Tekron registration, intent, and team join-code routes under /v1.
-func (h *Handler) MountRoutes(r chi.Router, authn func(http.Handler) http.Handler) {
-	r.Post("/registration-intents", h.createRegistrationIntent)
+func (h *Handler) MountRoutes(r chi.Router, authn, optAuthn func(http.Handler) http.Handler) {
+	r.With(optAuthn).Post("/registration-intents", h.createRegistrationIntent)
 	r.With(authn).Get("/me/registration-intents/{id}", h.getRegistrationIntent)
 	r.With(authn).Post("/me/registration-intents/{id}/claim", h.claimRegistrationIntent)
 	r.With(authn).Patch("/me/registration-intents/{id}", h.updateRegistrationIntent)

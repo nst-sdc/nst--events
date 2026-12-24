@@ -4,6 +4,10 @@ import Link from 'next/link';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FeedbackButton } from '../../../../components/tekron/FeedbackButton';
 import { OnboardingModal } from '../../../../components/tekron/OnboardingModal';
+import {
+  PermanentProfileEditor,
+  type PermanentProfileData,
+} from '../../../../components/tekron/PermanentProfileEditor';
 import { PaymentCheckoutButton } from '../../../../components/tekron/PaymentCheckoutButton';
 import { TicketQRModal } from '../../../../components/tekron/TicketQRModal';
 import { API_BASE_URL, refreshToken } from '../../../../lib/api';
@@ -49,12 +53,9 @@ interface CertificateItem {
 interface ProfileResponse {
   completed: boolean;
   currentTermsVersion: number;
-  profile?: {
-    full_name?: string;
+  profile?: PermanentProfileData & {
     email?: string;
     phone?: string;
-    organisation_name?: string;
-    organisation_raw?: string;
     year_or_role?: string;
     terms_version?: number;
   };
@@ -69,7 +70,7 @@ type AuthViewState =
   | 'PROFILE_COMPLETE'
   | 'SESSION_ERROR';
 
-type DashboardTab = 'overview' | 'registrations' | 'tickets' | 'schedule' | 'achievements';
+type DashboardTab = 'overview' | 'registrations' | 'tickets' | 'schedule' | 'achievements' | 'profile';
 
 const TABS: Array<{ id: DashboardTab; label: string }> = [
   { id: 'overview', label: 'Overview' },
@@ -77,6 +78,7 @@ const TABS: Array<{ id: DashboardTab; label: string }> = [
   { id: 'tickets', label: 'My Tickets' },
   { id: 'schedule', label: 'My Schedule' },
   { id: 'achievements', label: 'Points & Certificates' },
+  { id: 'profile', label: 'Profile' },
 ];
 
 export default function TekronParticipantDashboardPage() {
@@ -312,7 +314,7 @@ export default function TekronParticipantDashboardPage() {
               )}
               <button
                 type="button"
-                onClick={() => setOnboardingMode('profile')}
+                onClick={() => (needsProfile ? setOnboardingMode('profile') : setActiveTab('profile'))}
                 className="rounded-lg border border-zinc-700 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
               >
                 {needsProfile ? 'Complete Onboarding' : 'Edit Profile'}
@@ -794,6 +796,33 @@ export default function TekronParticipantDashboardPage() {
                   )}
                 </section>
               </div>
+            )}
+            {activeTab === 'profile' && (
+              profileState?.completed && profileState.profile ? (
+                <PermanentProfileEditor
+                  profile={profileState.profile}
+                  onSaved={(updated) =>
+                    setProfileState((prev) =>
+                      prev
+                        ? { ...prev, profile: { ...prev.profile, ...updated } }
+                        : prev
+                    )
+                  }
+                />
+              ) : (
+                <section className="rounded-xl border border-zinc-800 bg-[#0b0f19] p-6 text-center">
+                  <p className="text-sm text-zinc-300">
+                    Complete onboarding first to create your permanent Tekron profile.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setOnboardingMode('profile')}
+                    className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
+                  >
+                    Complete Onboarding
+                  </button>
+                </section>
+              )
             )}
           </>
         )}

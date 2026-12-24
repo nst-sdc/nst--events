@@ -186,7 +186,7 @@ func TestTekron66DirectRuntimeAcceptance(t *testing.T) {
 	r.Route("/v1", func(sub chi.Router) {
 		festH.MountPublicRoutes(sub, passAuth)
 		profH.MountRoutes(sub, passAuth)
-		regH.MountRoutes(sub, passAuth)
+		regH.MountRoutes(sub, passAuth, passAuth)
 	})
 
 	do := func(actor uuid.UUID, method, path, body string) *httptest.ResponseRecorder {

@@ -1,93 +1,65 @@
 import React, { useEffect, useState } from 'react';
-import { AppState, Text, TouchableOpacity, View } from 'react-native';
+import { Text, TouchableOpacity, View } from 'react-native';
 import { toQR } from 'toqr';
 import { apiClient } from '../infrastructure/api';
 
-// Keep rotating credentials out of the persisted query cache and never request
-// the registration signing secret. The API supplies time until the next step.
+const STATIC_TICKET_TOKEN_PATTERN = /^[a-z0-9]{32,64}$/;
+
+// Static single-entry Tekron event ticket QR. Fetched on demand with no-store
+// and never includes personal data or registration IDs in the QR payload.
 export function TekronPass({ id }: { id: string }) {
   const [matrix, setMatrix] = useState<Uint8Array>();
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
+
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    let request: AbortController | undefined;
-    function stop() {
-      clearTimeout(timer);
-      request?.abort();
-    }
-    async function refresh() {
-      stop();
-      const controller = new AbortController();
-      request = controller;
-      const start = Date.now();
-      setFailed(false);
-      try {
-        const res = await apiClient('/v1/me/tickets/' + encodeURIComponent(id) + '/secret?format=qr', {
-          signal: controller.signal,
-          cache: 'no-store',
-        });
+    const controller = new AbortController();
+    setFailed(false);
+    setMatrix(undefined);
+
+    apiClient('/v1/me/tickets/' + encodeURIComponent(id) + '/secret?format=qr', {
+      signal: controller.signal,
+      cache: 'no-store',
+    })
+      .then((res) => {
         if (controller.signal.aborted) return;
-        if (
-          typeof res?.token !== 'string' ||
-          !res.token.startsWith(id + '.') ||
-          !Number.isFinite(res.refreshInMs) ||
-          res.refreshInMs < 1 ||
-          res.refreshInMs > 30000
-        ) {
+        const tok = typeof res?.token === 'string' ? res.token.trim() : '';
+        if (!STATIC_TICKET_TOKEN_PATTERN.test(tok)) {
           throw Error('Pass unavailable');
         }
-        // Conservative deadline includes time spent waiting for the network.
-        const remaining = res.refreshInMs - (Date.now() - start);
-        if (remaining <= 0) {
-          setMatrix(undefined);
-          timer = setTimeout(refresh, 1000);
-          return;
-        }
-        setMatrix(toQR(res.token, 0));
-        timer = setTimeout(() => {
-          setMatrix(undefined);
-          void refresh();
-        }, remaining);
-      } catch {
+        setMatrix(toQR(tok, 1));
+      })
+      .catch(() => {
         if (!controller.signal.aborted) {
           setMatrix(undefined);
           setFailed(true);
         }
-      }
-    }
-    const subscription = AppState.addEventListener('change', (status) => {
-      if (status === 'active') void refresh();
-      else {
-        stop();
-        setMatrix(undefined);
-      }
-    });
-    if (!AppState.currentState || AppState.currentState === 'active') void refresh();
+      });
+
     return () => {
-      stop();
-      subscription.remove();
+      controller.abort();
     };
   }, [id, retry]);
+
   const size = Math.sqrt(matrix?.length ?? 0);
   return (
     <View style={{ alignSelf: 'center', padding: 20, backgroundColor: '#fff', borderRadius: 8 }}>
       {failed ? (
         <TouchableOpacity accessibilityRole="button" onPress={() => setRetry((r) => r + 1)}>
-          <Text style={{ color: '#111', padding: 12 }}>Retry live pass</Text>
+          <Text style={{ color: '#111', padding: 12 }}>Retry entry pass</Text>
         </TouchableOpacity>
       ) : !matrix ? (
-        <Text style={{ color: '#111' }}>Refreshing pass…</Text>
+        <Text style={{ color: '#111' }}>Loading entry pass…</Text>
       ) : (
         <View
           accessible
           accessibilityRole="image"
-          accessibilityLabel="Live Tekron QR pass"
+          accessibilityLabel="Tekron event entry pass QR"
           testID="tekron-qr"
         >
           {Array.from({ length: size }, (_, y) => {
             const runs = [];
-            for (let x = 0; x < size;) {
+            for (let x = 0; x < size; ) {
               const from = x;
               const dark = matrix[y * size + x++];
               while (x < size && matrix[y * size + x] === dark) x++;

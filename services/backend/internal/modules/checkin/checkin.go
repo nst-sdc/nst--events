@@ -1,15 +1,12 @@
-// Package checkin implements Tekron ticket-scan QR check-in, manual lookup, undo, and swag claims.
+// Package checkin implements Tekron static ticket-token QR check-in, manual lookup, undo, and swag claims.
 package checkin
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -23,45 +20,14 @@ import (
 	"github.com/nst-sdc/nst--events/services/backend/internal/http/httputil"
 )
 
-const stepSeconds = 30
+const alreadyCheckedInMsg = "Already Checked In."
 
-// ComputeTicketToken computes a 30-second rotating HMAC-SHA256 token for a registration.
-func ComputeTicketToken(secret string, regID uuid.UUID, at time.Time) string {
-	step := at.UTC().Unix() / stepSeconds
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(regID.String()))
-	mac.Write([]byte(":"))
-	mac.Write([]byte(strconv.FormatInt(step, 10)))
-	sum := mac.Sum(nil)
-	return regID.String() + "." + hex.EncodeToString(sum[:16])
-}
+var staticTicketTokenPattern = regexp.MustCompile(`^[a-z0-9]{32,64}$`)
 
-// VerifyTicketToken verifies a rotating ticket token within +/- 2 steps (~60s).
-// Empty or whitespace-only secrets are strictly rejected to prevent forged HMACs.
-func VerifyTicketToken(secret string, regID uuid.UUID, token string, now time.Time) bool {
-	if strings.TrimSpace(secret) == "" {
-		return false
-	}
-	parts := strings.SplitN(strings.TrimSpace(token), ".", 2)
-	if len(parts) != 2 || parts[0] != regID.String() {
-		return false
-	}
-	provided, err := hex.DecodeString(parts[1])
-	if err != nil || len(provided) != 16 {
-		return false
-	}
-	curStep := now.UTC().Unix() / stepSeconds
-	for delta := int64(-2); delta <= 2; delta++ {
-		mac := hmac.New(sha256.New, []byte(secret))
-		mac.Write([]byte(regID.String()))
-		mac.Write([]byte(":"))
-		mac.Write([]byte(strconv.FormatInt(curStep+delta, 10)))
-		expected := mac.Sum(nil)[:16]
-		if hmac.Equal(provided, expected) {
-			return true
-		}
-	}
-	return false
+// IsValidTicketToken reports whether token matches the opaque static ticket token format.
+// It rejects empty strings, whitespace, legacy rotating "uuid.hmac" tokens, and values with PII.
+func IsValidTicketToken(token string) bool {
+	return staticTicketTokenPattern.MatchString(strings.TrimSpace(token))
 }
 
 // Handler serves /v1/me/tickets/{regId}/secret, /v1/events/{id}/check-ins*, and /v1/check-ins/{id}.
@@ -107,13 +73,13 @@ func (h *Handler) getTicketSecret(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	var secret, code, status string
+	var token, code, status string
 	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
 		var ownerID uuid.UUID
 		if qErr := tx.QueryRow(ctx, `
-			SELECT user_id, COALESCE(ticket_secret, ''), COALESCE(ticket_code, ''), registration_status::text
+			SELECT user_id, COALESCE(ticket_token, ''), COALESCE(ticket_code, ''), registration_status::text
 			FROM event_registrations WHERE id = $1 AND deleted_at IS NULL
-		`, regID).Scan(&ownerID, &secret, &code, &status); qErr != nil {
+		`, regID).Scan(&ownerID, &token, &code, &status); qErr != nil {
 			if errors.Is(qErr, pgx.ErrNoRows) {
 				return httputil.NotFound("Ticket not found")
 			}
@@ -131,24 +97,21 @@ func (h *Handler) getTicketSecret(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "private, no-store")
-	if r.URL.Query().Get("format") == "qr" {
-		if strings.TrimSpace(secret) == "" {
-			httputil.HandleError(w, httputil.Conflict("TICKET_UNAVAILABLE", "Ticket unavailable"))
-			return
-		}
-		now := time.Now().UTC()
-		httputil.WriteJSON(w, http.StatusOK, struct {
-			Token       string `json:"token"`
-			RefreshInMS int64  `json:"refreshInMs"`
-		}{ComputeTicketToken(secret, regID, now), stepSeconds*1000 - now.UnixMilli()%(stepSeconds*1000)})
+	if !IsValidTicketToken(token) {
+		httputil.HandleError(w, httputil.Conflict("TICKET_UNAVAILABLE", "Ticket unavailable"))
 		return
 	}
-	httputil.WriteJSON(w, http.StatusOK, map[string]any{
-		"registrationId": regID,
-		"ticketSecret":   secret,
-		"ticketCode":     code,
-		"serverTime":     time.Now().UTC(),
+	w.Header().Set("Cache-Control", "private, no-store")
+	httputil.WriteJSON(w, http.StatusOK, struct {
+		RegistrationID uuid.UUID `json:"registrationId"`
+		Token          string    `json:"token"`
+		TicketCode     string    `json:"ticketCode"`
+		ServerTime     time.Time `json:"serverTime"`
+	}{
+		RegistrationID: regID,
+		Token:          token,
+		TicketCode:     code,
+		ServerTime:     time.Now().UTC(),
 	})
 }
 
@@ -180,26 +143,21 @@ func (h *Handler) performCheckIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var targetRegID uuid.UUID
+	var qrToken string
+	var manualRegID uuid.UUID
 	if method == "QR" {
-		parts := strings.SplitN(strings.TrimSpace(body.Token), ".", 2)
-		if len(parts) != 2 {
+		qrToken = strings.TrimSpace(body.Token)
+		if !IsValidTicketToken(qrToken) {
 			httputil.HandleError(w, httputil.BadRequest("Invalid QR token"))
 			return
 		}
-		parsed, pErr := uuid.Parse(parts[0])
-		if pErr != nil {
-			httputil.HandleError(w, httputil.BadRequest("Invalid QR registration ID"))
-			return
-		}
-		targetRegID = parsed
 	} else {
 		parsed, pErr := uuid.Parse(body.RegistrationID)
 		if pErr != nil {
 			httputil.HandleError(w, httputil.BadRequest("Valid registrationId is required for manual check-in"))
 			return
 		}
-		targetRegID = parsed
+		manualRegID = parsed
 	}
 
 	ctx := r.Context()
@@ -209,15 +167,45 @@ func (h *Handler) performCheckIn(w http.ResponseWriter, r *http.Request) {
 			return pErr
 		}
 
-		var participantID uuid.UUID
-		var regStatus, secret, fullName, orgName string
-		var teamName pgtype.Text
+		var targetRegID, participantID uuid.UUID
+		var regStatus, fullName, orgName string
+		var photoURL, teamName pgtype.Text
 		var startTime, endTime time.Time
-		if qErr := tx.QueryRow(ctx, "SELECT * FROM public.tekron_gate_ticket($1,$2)", eventID, targetRegID).Scan(&participantID, &regStatus, &secret, &fullName, &orgName, &teamName, &startTime, &endTime); qErr != nil {
-			if errors.Is(qErr, pgx.ErrNoRows) {
+		var checkedInAt pgtype.Timestamptz
+
+		if method == "QR" {
+			var wrongEvent bool
+			var nullableReg, nullableParticipant pgtype.UUID
+			var nullableStart, nullableEnd pgtype.Timestamptz
+			if qErr := tx.QueryRow(ctx, "SELECT * FROM public.tekron_gate_ticket_by_token($1,$2)", eventID, qrToken).Scan(
+				&nullableReg, &nullableParticipant, &regStatus, &fullName, &photoURL, &orgName, &teamName, &nullableStart, &nullableEnd, &checkedInAt, &wrongEvent,
+			); qErr != nil {
+				if errors.Is(qErr, pgx.ErrNoRows) {
+					return httputil.NotFound("NOT_REGISTERED")
+				}
+				return qErr
+			}
+			if wrongEvent {
+				return httputil.Conflict("WRONG_EVENT", "This ticket belongs to a different event.")
+			}
+			if !nullableReg.Valid || !nullableParticipant.Valid || !nullableStart.Valid || !nullableEnd.Valid {
 				return httputil.NotFound("NOT_REGISTERED")
 			}
-			return qErr
+			targetRegID = uuid.UUID(nullableReg.Bytes)
+			participantID = uuid.UUID(nullableParticipant.Bytes)
+			startTime = nullableStart.Time
+			endTime = nullableEnd.Time
+		} else {
+			targetRegID = manualRegID
+			var unusedSecret string
+			if qErr := tx.QueryRow(ctx, "SELECT * FROM public.tekron_gate_ticket($1,$2)", eventID, targetRegID).Scan(
+				&participantID, &regStatus, &unusedSecret, &fullName, &orgName, &teamName, &startTime, &endTime,
+			); qErr != nil {
+				if errors.Is(qErr, pgx.ErrNoRows) {
+					return httputil.NotFound("NOT_REGISTERED")
+				}
+				return qErr
+			}
 		}
 
 		if participantID == actorID {
@@ -226,28 +214,39 @@ func (h *Handler) performCheckIn(w http.ResponseWriter, r *http.Request) {
 		if regStatus != "REGISTERED" {
 			return httputil.Conflict("TICKET_NOT_CONFIRMED", fmt.Sprintf("Registration status is %s", regStatus))
 		}
+		if checkedInAt.Valid {
+			return httputil.Conflict("ALREADY_CHECKED_IN", alreadyCheckedInMsg)
+		}
 		now := time.Now().UTC()
 		if now.Before(startTime.Add(-1*time.Hour)) || !now.Before(endTime) {
 			return httputil.Conflict("OUTSIDE_WINDOW", "Check-in window is not active")
 		}
-		if method == "QR" && !VerifyTicketToken(secret, targetRegID, body.Token, now) {
-			return httputil.Conflict("EXPIRED_TICKET", "QR code expired; ask participant to refresh")
-		}
 
 		var ci sqlc.CreateCheckInRow
-		err := tx.QueryRow(ctx, `SELECT id,server_time FROM public.tekron_gate_admit($1,$2,$3,$4,$5)`, eventID, targetRegID, method, body.DeviceID, body.Note).Scan(&ci.ID, &ci.ServerTime)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return httputil.Conflict("ALREADY_CHECKED_IN", "Already checked in or no longer eligible")
+		admitErr := tx.QueryRow(ctx, `SELECT id,server_time FROM public.tekron_gate_admit($1,$2,$3,$4,$5)`, eventID, targetRegID, method, body.DeviceID, body.Note).Scan(&ci.ID, &ci.ServerTime)
+		if errors.Is(admitErr, pgx.ErrNoRows) {
+			return httputil.Conflict("ALREADY_CHECKED_IN", alreadyCheckedInMsg)
 		}
-		if err != nil {
-			return fmt.Errorf("record check-in: %w", err)
+		if admitErr != nil {
+			return fmt.Errorf("record check-in: %w", admitErr)
 		}
 
+		var photo *string
+		if photoURL.Valid && strings.TrimSpace(photoURL.String) != "" {
+			v := strings.TrimSpace(photoURL.String)
+			photo = &v
+		}
+		var team *string
+		if teamName.Valid && strings.TrimSpace(teamName.String) != "" {
+			v := strings.TrimSpace(teamName.String)
+			team = &v
+		}
 		resp = map[string]any{
 			"checkInId":    ci.ID,
 			"name":         fullName,
+			"photoUrl":     photo,
 			"organisation": orgName,
-			"teamName":     teamName,
+			"teamName":     team,
 			"method":       method,
 			"serverTime":   ci.ServerTime,
 		}

@@ -7,6 +7,7 @@ import { apiClient } from '../infrastructure/api';
 import { useAuthStore } from '../store/auth';
 import { useAppTheme } from '../store/theme-store';
 import { TekronPass } from './TekronPass';
+import { TekronProfileQR } from './TekronProfileQR';
 
 interface Registration {
   id: string;
@@ -89,6 +90,7 @@ function Participant({ user, payments }: { user: string; payments: string }) {
   const [expanded, setExpanded] = useState(false);
   const [browse, setBrowse] = useState(false);
   const [awards, setAwards] = useState(false);
+  const [showProfileQR, setShowProfileQR] = useState(false);
   const [selected, setSelected] = useState<FestEvent>();
   const [joining, setJoining] = useState(false);
   const [team, setTeam] = useState('');
@@ -122,10 +124,10 @@ function Participant({ user, payments }: { user: string; payments: string }) {
   const profile = useQuery<{
     completed: boolean;
     currentTermsVersion: number;
-    profile: { terms_version: number };
+    profile: { terms_version: number; public_token?: string | null };
   }>({
     queryKey: ['tekron', 'profile', user],
-    enabled: expanded && !!selected,
+    enabled: expanded && (!!selected || showProfileQR),
     queryFn: ({ signal }) => apiClient('/v1/me/profile', { signal }),
   });
   const achievements = useQuery<{ total: number; certificates: Certificate[] }>({
@@ -272,7 +274,7 @@ function Participant({ user, payments }: { user: string; payments: string }) {
                   {row.status === 'REGISTERED' && !row.checkedInAt && (
                     <>
                       <Action
-                        label={pass === row.id ? 'Hide live pass' : 'Show live pass'}
+                        label={pass === row.id ? 'Hide entry pass' : 'Show entry pass'}
                         onPress={() => setPass(pass === row.id ? '' : row.id)}
                       />
                       {pass === row.id && <TekronPass id={row.id} />}
@@ -474,6 +476,20 @@ function Participant({ user, payments }: { user: string; payments: string }) {
               />
             </View>
           )}
+          <Action
+            label={showProfileQR ? 'Hide profile QR' : 'My profile QR'}
+            onPress={() => setShowProfileQR(!showProfileQR)}
+          />
+          {showProfileQR &&
+            (profile.isError || profile.isPaused ? (
+              <Action label="Retry profile QR" onPress={() => void profile.refetch()} />
+            ) : !profile.data || profile.isFetching ? (
+              <Text style={text}>Loading profile QR…</Text>
+            ) : !profile.data.completed ? (
+              <Text style={text}>Complete your Tekron profile to get your permanent QR.</Text>
+            ) : (
+              <TekronProfileQR publicToken={profile.data.profile?.public_token} />
+            ))}
           <Action
             label={awards ? 'Hide achievements' : 'Points and certificates'}
             onPress={() => setAwards(!awards)}

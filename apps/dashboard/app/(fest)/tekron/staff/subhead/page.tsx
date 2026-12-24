@@ -28,7 +28,7 @@ interface SubheadEventRow {
   id: string;
   title: string;
   slug: string;
-  departmentId: string;
+  departmentId: string | null;
   departmentName: string;
   startTime: string;
   endTime: string;
