@@ -208,6 +208,8 @@ func (h *Handler) getProfile(w http.ResponseWriter, r *http.Request) {
 			&prof.TermsVersion, &prof.TermsAcceptedAt, &prof.IsInternal,
 		)
 		if errors.Is(qErr, pgx.ErrNoRows) {
+			// Prefill Google name/avatar on initial onboarding with no extra request.
+			_ = tx.QueryRow(ctx, `SELECT full_name, avatar_url FROM users WHERE id = $1`, uid).Scan(&prof.FullName, &prof.AvatarURL)
 			return nil
 		}
 		if qErr != nil {
@@ -326,18 +328,21 @@ func (h *Handler) upsertProfile(w http.ResponseWriter, r *http.Request) {
 			return httputil.BadRequest("Name must be between 2 and 80 characters")
 		}
 
-		// Phone: required on initial onboarding, preserved when omitted on subsequent edits.
+		// Phone: optional during onboarding; when provided and non-empty, validate & normalize.
+		// Omitting preserves existing value; empty string clears it.
 		var phone string
 		if body.Phone != nil {
-			normalized, pErr := NormalizePhone(*body.Phone)
-			if pErr != nil {
-				return httputil.BadRequest(pErr.Error())
+			if strings.TrimSpace(*body.Phone) == "" {
+				phone = ""
+			} else {
+				normalized, pErr := NormalizePhone(*body.Phone)
+				if pErr != nil {
+					return httputil.BadRequest(pErr.Error())
+				}
+				phone = normalized
 			}
-			phone = normalized
 		} else if hasExisting {
 			phone = existing.Phone
-		} else {
-			return httputil.BadRequest("phone number is required")
 		}
 
 		// Terms: required on initial onboarding, preserved when omitted on subsequent edits.
@@ -382,7 +387,7 @@ func (h *Handler) upsertProfile(w http.ResponseWriter, r *http.Request) {
 				orgName = strings.TrimSpace(*body.OrganisationName)
 			}
 			hasOrgID := body.OrganisationID != nil && *body.OrganisationID != ""
-			if hasExisting && !hasOrgID && orgName == "" {
+			if !hasOrgID && orgName == "" {
 				orgID = pgtype.UUID{Valid: false}
 				orgRaw = nil
 			} else if hasOrgID {
@@ -574,17 +579,41 @@ func (h *Handler) acceptTerms(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, err)
 		return
 	}
+	var body struct {
+		AcceptTerms *bool `json:"acceptTerms"`
+		Version     *int  `json:"version"`
+	}
+	if r.ContentLength > 0 {
+		if dErr := httputil.DecodeJSON(r, &body); dErr != nil {
+			httputil.HandleError(w, dErr)
+			return
+		}
+		if body.AcceptTerms != nil && !*body.AcceptTerms {
+			httputil.HandleError(w, httputil.BadRequest("You must accept the terms to continue"))
+			return
+		}
+		if body.Version != nil && *body.Version != CurrentTermsVersion {
+			httputil.HandleError(w, httputil.BadRequest("Accepted terms version does not match current version"))
+			return
+		}
+	}
 	ctx := r.Context()
+	var updated int64
 	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
-		_, uErr := tx.Exec(ctx, `
+		tag, uErr := tx.Exec(ctx, `
 			UPDATE participant_profiles
 			SET terms_version = $2, terms_accepted_at = NOW(), updated_at = NOW()
 			WHERE user_id = $1
 		`, uid, CurrentTermsVersion)
+		updated = tag.RowsAffected()
 		return uErr
 	})
 	if err != nil {
 		httputil.HandleError(w, err)
+		return
+	}
+	if updated == 0 {
+		httputil.HandleError(w, httputil.BadRequest("Complete onboarding profile before accepting updated terms"))
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"termsVersion": CurrentTermsVersion})

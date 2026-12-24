@@ -267,3 +267,50 @@ Rule: Do NOT mark any item `PASS` until it has been manually executed on the tar
   - Verified unauthorized staff (`403`), cross-event token (`409 WRONG_EVENT`, zero PII), guessed token (`404`), and legacy rotating token (`400`) are rejected.
   - Verified concurrent duplicate scans return exactly 1 × `201` (with `name` + `photoUrl`) and 1 × `409` with exact detail `"Already Checked In."`, and 1 `CHECK_IN_CREATED` audit log row.
 - Physical phone-camera scanning (Sections 2 & 4) and signed-out ticket validation remain **NOT TESTED** and must be executed manually on real devices.
+
+---
+
+## 6. Feature 4: Tekron Onboarding Simplification
+
+- [ ] **O6.1 — First-time Google sign-in enters minimal onboarding**
+  - Steps: Sign in with a brand-new Google account (any email domain) and open `/tekron/me` (or tap Register on mobile).
+  - Expected: Onboarding form opens with Name, Phone (Optional), College/Organisation (Optional), Year/Role (Optional), and mandatory Terms checkbox.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **O6.2 — Google name prefill and editing persistence**
+  - Steps: Verify Google display name is prefilled on both web and mobile, edit it, complete onboarding, sign out, and sign back in with Google.
+  - Expected: Edited name persists and is NOT overwritten by the Google account name on subsequent sign-ins.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **O6.3 — Complete onboarding with all optional fields empty**
+  - Steps: Leave Phone, College/Organisation, and Year/Role empty, accept Terms, and submit on both web and mobile.
+  - Expected: Onboarding succeeds; returning user bypasses onboarding across reloads and devices.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **O6.4 — Mandatory terms acceptance enforced**
+  - Steps: Attempt to submit onboarding without checking Terms (both UI and direct API call with `acceptTerms: false` or omitted).
+  - Expected: Blocked in UI and rejected with `400` by backend; valid acceptance persists `terms_version` and `terms_accepted_at`.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- [ ] **O6.5 — Interrupted onboarding & repeated submit**
+  - Steps: Close onboarding midway and reopen; double-click/retry submitting onboarding.
+  - Expected: Resumes cleanly without error and creates exactly one profile with one stable `public_token`.
+  - Test result: `NOT TESTED`
+  - Actual result:
+  - Notes / bug ref:
+
+- **Automated Feature 4 gap-review log (2026-12-24):**
+  - Fixed `public.upsert_oauth_user` ([20261224015000_preserve_edited_name_on_oauth](file:///Users/sohamdhande/Docs_Local/nst-events/packages/database/prisma/migrations/20261224015000_preserve_edited_name_on_oauth/migration.sql)) so returning Google OAuth sign-ins never overwrite a user-edited `full_name`.
+  - Updated `requireProfileAndTerms` and `getRegistrationIntent` (plus web/mobile `ready` checks) to require both `terms_accepted_at IS NOT NULL` and `terms_version >= currentTermsVersion`.
+  - `scripts/tekron-migrations.sha256`: `209 14d463d8639ab64d16c03acb64368e1333707b58d02e6535333c94be6d391e0b`.
+  - Go `-race` DB integration tests (`internal/modules/profile`, `internal/modules/tekronreg`): **PASS**.
+  - Dashboard (`20/20` + `typecheck`), Mobile (`19/19` + `typecheck`), Shared (`30 passed, 3 skipped`): **PASS**.
+  - Real Google OAuth browser/device checks (`O6.1`–`O6.5`) remain **NOT TESTED**.

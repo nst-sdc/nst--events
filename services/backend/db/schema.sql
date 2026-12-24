@@ -5885,14 +5885,16 @@ BEGIN
          OR v_user.google_sub LIKE 'unverified%'
          OR v_user.google_sub IS NULL THEN
         UPDATE users
-        SET google_sub = p_google_sub, full_name = p_full_name, updated_at = NOW()
+        SET google_sub = p_google_sub,
+            full_name = COALESCE(NULLIF(btrim(v_user.full_name), ''), p_full_name),
+            updated_at = NOW()
         WHERE id = v_user.id
         RETURNING * INTO v_user;
       ELSE
         RAISE EXCEPTION 'ACCOUNT_LINK_CONFLICT: Email is already linked to another Google identity'
           USING ERRCODE = 'U0001';
       END IF;
-    ELSIF v_user.full_name IS DISTINCT FROM p_full_name THEN
+    ELSIF btrim(COALESCE(v_user.full_name, '')) = '' AND btrim(COALESCE(p_full_name, '')) <> '' THEN
       UPDATE users
       SET full_name = p_full_name, updated_at = NOW()
       WHERE id = v_user.id
@@ -5908,7 +5910,7 @@ BEGIN
   ON CONFLICT (google_sub) DO UPDATE
   SET
     email = EXCLUDED.email,
-    full_name = EXCLUDED.full_name,
+    full_name = COALESCE(NULLIF(btrim(users.full_name), ''), EXCLUDED.full_name),
     updated_at = NOW()
   WHERE users.deleted_at IS NULL
   RETURNING *;

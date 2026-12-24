@@ -228,9 +228,10 @@ func (h *Handler) getRegistrationIntent(w http.ResponseWriter, r *http.Request) 
 		}
 
 		var termsVer int
-		profileErr := tx.QueryRow(ctx, `SELECT terms_version FROM participant_profiles WHERE user_id = $1`, uid).Scan(&termsVer)
+		var termsAcceptedAt pgtype.Timestamptz
+		profileErr := tx.QueryRow(ctx, `SELECT terms_version, terms_accepted_at FROM participant_profiles WHERE user_id = $1`, uid).Scan(&termsVer, &termsAcceptedAt)
 		profileCompleted := profileErr == nil
-		termsCurrent := profileCompleted && termsVer >= profile.CurrentTermsVersion
+		termsCurrent := profileCompleted && termsAcceptedAt.Valid && termsVer >= profile.CurrentTermsVersion
 
 		var activeTeams, activeParticipants int32
 		if regType == "TEAM" && maxCap != nil {

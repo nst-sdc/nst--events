@@ -264,30 +264,89 @@ func TestPermanentProfileLifecyclePublicAndSecurity(t *testing.T) {
 		t.Fatal("expected DB CHECK to reject >40 char element in interests")
 	}
 
-	// 12. Initial onboarding still rejects missing phone or acceptTerms=false.
+	// 12. Feature 4 minimal onboarding: name + acceptTerms=true are mandatory; phone, organisation, yearOrRole are optional.
 	uNew := uuid.New()
+	uMin := uuid.New()
 	t.Cleanup(func() {
 		cCtx, cCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cCancel()
-		_, _ = adminPool.Exec(cCtx, `DELETE FROM participant_profiles WHERE user_id = $1`, uNew)
-		_, _ = adminPool.Exec(cCtx, `DELETE FROM users WHERE id = $1`, uNew)
+		_, _ = adminPool.Exec(cCtx, `DELETE FROM participant_profiles WHERE user_id IN ($1, $2)`, uNew, uMin)
+		_, _ = adminPool.Exec(cCtx, `DELETE FROM users WHERE id IN ($1, $2)`, uNew, uMin)
 	})
 	if _, err := adminPool.Exec(ctx, `
 		INSERT INTO users (id, google_sub, email, full_name, global_role)
-		VALUES ($1, $2, $3, 'New Student', 'STUDENT')
-	`, uNew, "sub-"+uNew.String()[:8], "new-"+uNew.String()[:8]+"@example.com"); err != nil {
-		t.Fatalf("seed uNew: %v", err)
+		VALUES
+			($1, $2, $3, 'New Student', 'STUDENT'),
+			($4, $5, $6, 'Google Prefill', 'PARTICIPANT')
+	`, uNew, "sub-"+uNew.String()[:8], "new-"+uNew.String()[:8]+"@example.com",
+		uMin, "sub-"+uMin.String()[:8], "min-"+uMin.String()[:8]+"@example.com"); err != nil {
+		t.Fatalf("seed uNew/uMin: %v", err)
 	}
-	if rec := do(uNew, http.MethodPatch, "/v1/me/profile", `{"fullName":"New Student","acceptTerms":true}`); rec.Code != http.StatusBadRequest {
-		t.Fatalf("onboarding without phone expected 400, got %d %s", rec.Code, rec.Body.String())
+	// GET /v1/me/profile prefills Google name even before onboarding is completed.
+	if prefill := do(uMin, http.MethodGet, "/v1/me/profile", ""); prefill.Code != http.StatusOK || !strings.Contains(prefill.Body.String(), `"full_name":"Google Prefill"`) {
+		t.Fatalf("expected Google name prefill for incomplete profile, got %d %s", prefill.Code, prefill.Body.String())
 	}
-	if rec := do(uNew, http.MethodPatch, "/v1/me/profile", `{"fullName":"New Student","phone":"9876543210","acceptTerms":false}`); rec.Code != http.StatusBadRequest {
+	if rec := do(uNew, http.MethodPatch, "/v1/me/profile", `{"fullName":"New Student","acceptTerms":false}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("onboarding with acceptTerms=false expected 400, got %d %s", rec.Code, rec.Body.String())
 	}
+	if rec := do(uMin, http.MethodPatch, "/v1/me/profile", `{"fullName":"Edited Name"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("onboarding without acceptTerms expected 400, got %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := do(uMin, http.MethodPatch, "/v1/me/profile", `{"fullName":"Edited Name","phone":"abc","acceptTerms":true}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("onboarding with invalid non-empty phone expected 400, got %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := do(uMin, http.MethodPost, "/v1/me/terms", `{"acceptTerms":true,"version":1}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("accepting terms before onboarding profile expected 400, got %d %s", rec.Code, rec.Body.String())
+	}
+	// External participant completes onboarding with ALL optional fields empty, then repeats submit idempotently.
+	minRec1 := do(uMin, http.MethodPatch, "/v1/me/profile", `{"fullName":"Edited Name","phone":"","organisationName":"","yearOrRole":"","acceptTerms":true}`)
+	if minRec1.Code != http.StatusOK {
+		t.Fatalf("minimal onboarding failed: %d %s", minRec1.Code, minRec1.Body.String())
+	}
+	var min1 struct {
+		PublicToken     string     `json:"public_token"`
+		FullName        string     `json:"full_name"`
+		Phone           string     `json:"phone"`
+		TermsVersion    int        `json:"terms_version"`
+		TermsAcceptedAt *time.Time `json:"terms_accepted_at"`
+	}
+	_ = json.Unmarshal(minRec1.Body.Bytes(), &min1)
+	if min1.FullName != "Edited Name" || min1.Phone != "" || min1.TermsVersion != CurrentTermsVersion || min1.TermsAcceptedAt == nil {
+		t.Fatalf("unexpected minimal onboarding result: %+v", min1)
+	}
+	minRec2 := do(uMin, http.MethodPatch, "/v1/me/profile", `{"fullName":"Edited Name","phone":"","organisationName":"","acceptTerms":true}`)
+	var min2 struct {
+		PublicToken string `json:"public_token"`
+	}
+	_ = json.Unmarshal(minRec2.Body.Bytes(), &min2)
+	if minRec2.Code != http.StatusOK || min2.PublicToken != min1.PublicToken {
+		t.Fatalf("repeated onboarding submit changed public_token or failed: %d %s", minRec2.Code, minRec2.Body.String())
+	}
+	if rec := do(uMin, http.MethodPost, "/v1/me/terms", `{"acceptTerms":false,"version":1}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("terms with acceptTerms=false expected 400, got %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := do(uMin, http.MethodPost, "/v1/me/terms", `{"acceptTerms":true,"version":999}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("terms with mismatched version expected 400, got %d %s", rec.Code, rec.Body.String())
+	}
 
-	// 13. Internal user editing bio/skills must NOT increment organisations.use_count.
-	if rec := do(uNew, http.MethodPatch, "/v1/me/profile", `{"fullName":"New Student","phone":"9876543210","acceptTerms":true}`); rec.Code != http.StatusOK {
-		t.Fatalf("internal onboarding failed: %d %s", rec.Code, rec.Body.String())
+	// Subsequent Google OAuth sign-in must NOT overwrite the user-edited name.
+	var oauthNameAfter string
+	if err := adminPool.QueryRow(ctx, `
+		SELECT full_name FROM public.upsert_oauth_user($1, $2, 'Google Overwrite Attempt')
+	`, "sub-"+uMin.String()[:8], "min-"+uMin.String()[:8]+"@example.com").Scan(&oauthNameAfter); err != nil {
+		t.Fatalf("upsert_oauth_user returning sign-in: %v", err)
+	}
+	if oauthNameAfter != "Edited Name" {
+		t.Fatalf("returning Google OAuth sign-in overwrote edited name: got %q want %q", oauthNameAfter, "Edited Name")
+	}
+	afterProf := do(uMin, http.MethodGet, "/v1/me/profile", "")
+	if afterProf.Code != http.StatusOK || !strings.Contains(afterProf.Body.String(), `"full_name":"Edited Name"`) {
+		t.Fatalf("profile refresh did not retain edited name: %d %s", afterProf.Code, afterProf.Body.String())
+	}
+
+	// 13. Internal user onboarding without phone still works and editing bio/skills must NOT increment organisations.use_count.
+	if rec := do(uNew, http.MethodPatch, "/v1/me/profile", `{"fullName":"New Student","acceptTerms":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("internal minimal onboarding failed: %d %s", rec.Code, rec.Body.String())
 	}
 	var useCountBefore, useCountAfter int
 	if err := adminPool.QueryRow(ctx, `SELECT use_count FROM organisations WHERE normalized_name = 'newton school of technology'`).Scan(&useCountBefore); err != nil {

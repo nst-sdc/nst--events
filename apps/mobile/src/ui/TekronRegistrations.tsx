@@ -95,8 +95,10 @@ function Participant({ user, payments }: { user: string; payments: string }) {
   const [joining, setJoining] = useState(false);
   const [team, setTeam] = useState('');
   const [name, setName] = useState('');
+  const [nameEdited, setNameEdited] = useState(false);
   const [org, setOrg] = useState('');
   const [phone, setPhone] = useState('');
+  const [yearOrRole, setYearOrRole] = useState('');
   const [accepted, setAccepted] = useState(false);
   const [pass, setPass] = useState('');
   const [cancel, setCancel] = useState('');
@@ -124,7 +126,7 @@ function Participant({ user, payments }: { user: string; payments: string }) {
   const profile = useQuery<{
     completed: boolean;
     currentTermsVersion: number;
-    profile: { terms_version: number; public_token?: string | null };
+    profile: { terms_version: number; terms_accepted_at?: string | null; full_name?: string; public_token?: string | null };
   }>({
     queryKey: ['tekron', 'profile', user],
     enabled: expanded && (!!selected || showProfileQR),
@@ -147,7 +149,9 @@ function Participant({ user, payments }: { user: string; payments: string }) {
   const dashboard = checkoutDestination(process.env.EXPO_PUBLIC_WEB_APP_URL);
   const isTeam = selected?.registration_type === 'TEAM';
   const ready =
-    profile.data?.completed && profile.data.profile.terms_version >= profile.data.currentTermsVersion;
+    profile.data?.completed &&
+    Boolean(profile.data.profile.terms_accepted_at) &&
+    profile.data.profile.terms_version >= profile.data.currentTermsVersion;
   async function submit(action: () => Promise<string>) {
     if (locked.current || useAuthStore.getState().userId !== user) return;
     locked.current = true;
@@ -176,23 +180,26 @@ function Participant({ user, payments }: { user: string; payments: string }) {
     if (profile.data?.completed) {
       await apiClient('/v1/me/terms', {
         method: 'POST',
-        body: JSON.stringify({ version: profile.data.currentTermsVersion }),
+        body: JSON.stringify({ acceptTerms: true, version: profile.data.currentTermsVersion }),
       });
     } else {
       await apiClient('/v1/me/profile', {
         method: 'PATCH',
         body: JSON.stringify({
-          fullName: name.trim(),
+          fullName: (nameEdited ? name : profile.data?.profile?.full_name || name).trim(),
           organisationName: org.trim(),
           phone: phone.trim(),
+          yearOrRole: yearOrRole.trim() || null,
           acceptTerms: accepted,
         }),
       });
     }
     setAccepted(false);
     setName('');
+    setNameEdited(false);
     setPhone('');
     setOrg('');
+    setYearOrRole('');
     if (useAuthStore.getState().userId === user) await profile.refetch();
     return 'Profile saved. Confirm your event below.';
   }
@@ -385,23 +392,33 @@ function Participant({ user, payments }: { user: string; payments: string }) {
                         style={input}
                         placeholder="Full name"
                         accessibilityLabel="Full name"
-                        value={name}
-                        onChangeText={setName}
+                        value={nameEdited ? name : (profile.data.profile?.full_name ?? name)}
+                        onChangeText={(v) => {
+                          setNameEdited(true);
+                          setName(v);
+                        }}
                       />
                       <TextInput
                         style={input}
-                        placeholder="Organisation"
-                        accessibilityLabel="Organisation"
+                        placeholder="Organisation (Optional)"
+                        accessibilityLabel="Organisation (Optional)"
                         value={org}
                         onChangeText={setOrg}
                       />
                       <TextInput
                         style={input}
-                        placeholder="Phone"
-                        accessibilityLabel="Phone"
+                        placeholder="Phone (Optional)"
+                        accessibilityLabel="Phone (Optional)"
                         keyboardType="phone-pad"
                         value={phone}
                         onChangeText={setPhone}
+                      />
+                      <TextInput
+                        style={input}
+                        placeholder="Year / Role (Optional)"
+                        accessibilityLabel="Year / Role (Optional)"
+                        value={yearOrRole}
+                        onChangeText={setYearOrRole}
                       />
                     </>
                   )}
@@ -420,8 +437,10 @@ function Participant({ user, payments }: { user: string; payments: string }) {
                     disabled={
                       !accepted ||
                       busy ||
-                      (!profile.data.completed &&
-                        (!org.trim() || name.trim().length < 2 || name.trim().length > 80))
+                      (!profile.data.completed && (() => {
+                        const effective = (nameEdited ? name : (profile.data.profile?.full_name ?? name)).trim();
+                        return effective.length < 2 || effective.length > 80;
+                      })())
                     }
                     onPress={() => void submit(saveProfile)}
                   />
