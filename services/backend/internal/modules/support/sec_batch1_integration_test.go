@@ -144,13 +144,13 @@ func TestSecurityBatch1SupportTicketsReadRLS(t *testing.T) {
 	}
 
 	// Anonymous receipt-token lookup still succeeds via HTTP & fails for wrong token.
-	okReq := httptest.NewRequest(http.MethodGet, "/support/tickets/"+tokenA, nil)
+	okReq := httptest.NewRequestWithContext(ctx, http.MethodGet, "/support/tickets/"+tokenA, nil)
 	okRec := httptest.NewRecorder()
 	r.ServeHTTP(okRec, okReq)
 	if okRec.Code != http.StatusOK {
 		t.Fatalf("receipt lookup expected 200, got %d: %s", okRec.Code, okRec.Body.String())
 	}
-	badReq := httptest.NewRequest(http.MethodGet, "/support/tickets/wrong-token", nil)
+	badReq := httptest.NewRequestWithContext(ctx, http.MethodGet, "/support/tickets/wrong-token", nil)
 	badRec := httptest.NewRecorder()
 	r.ServeHTTP(badRec, badReq)
 	if badRec.Code != http.StatusNotFound {

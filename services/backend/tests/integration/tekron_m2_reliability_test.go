@@ -68,7 +68,7 @@ func TestTekronM2RegistrationTeamWaitlistAndWorkerReliability(t *testing.T) {
 			u, "sub-m2-"+u.String()[:8], "m2-"+u.String()[:8]+"@example.com"); err != nil {
 			t.Fatalf("seed user: %v", err)
 		}
-		if _, err := adminPool.Exec(ctx, `INSERT INTO participant_profiles (user_id, phone, organisation_raw, terms_version) VALUES ($1,'+919999900001','ADYPU',1)`, u); err != nil {
+		if _, err := adminPool.Exec(ctx, `INSERT INTO participant_profiles (user_id, phone, organisation_raw, terms_version, terms_accepted_at) VALUES ($1,'+919999900001','ADYPU',1,NOW())`, u); err != nil {
 			t.Fatalf("seed profile: %v", err)
 		}
 	}

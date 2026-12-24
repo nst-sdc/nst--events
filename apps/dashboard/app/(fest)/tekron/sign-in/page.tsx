@@ -19,6 +19,22 @@ const AUTH_ERROR_MESSAGES: Record<string, string> = {
     'This account has been deactivated. Contact the Tekron organisers if you believe this is a mistake.',
 };
 
+const AUTH_ERROR_HEADINGS: Record<string, string> = {
+  authentication_failed: 'Authentication failed',
+  access_denied: 'Google sign-in cancelled',
+  INSTITUTIONAL_DOMAIN_NOT_ALLOWED: 'Account could not be signed in',
+  STUDENT_ACCESS_NOT_AUTHORIZED: 'Account could not be signed in',
+  'Account deactivated': 'Account deactivated',
+};
+
+function getAuthErrorHeading(raw: string): string {
+  const trimmed = raw.trim();
+  const matchedKey = Object.keys(AUTH_ERROR_HEADINGS).find(
+    (k) => k.toUpperCase() === trimmed.toUpperCase()
+  );
+  return matchedKey ? AUTH_ERROR_HEADINGS[matchedKey] : 'Unable to sign in';
+}
+
 export function getAuthErrorMessage(raw: string | null): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
@@ -60,6 +76,7 @@ function SignInCard() {
   const [dismissedError, setDismissedError] = useState<string | null>(null);
   const errorMessage =
     rawError && dismissedError !== rawError ? getAuthErrorMessage(rawError) : null;
+  const errorHeading = errorMessage && rawError ? getAuthErrorHeading(rawError) : null;
   const googleHref = `${API_BASE_URL}/auth/google?returnTo=${encodeURIComponent(returnTo)}`;
 
   useEffect(() => {
@@ -102,17 +119,20 @@ function SignInCard() {
         {errorMessage && (
           <div
             role="alert"
-            className="mt-5 flex items-start justify-between gap-3 rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-red-200"
+            className="mt-5 rounded-lg border border-red-500/40 bg-red-500/10 p-4 text-sm text-red-200"
           >
-            <span>{errorMessage}</span>
-            <button
-              type="button"
-              onClick={handleDismiss}
-              aria-label="Dismiss error"
-              className="shrink-0 font-semibold text-red-300 hover:text-white"
-            >
-              Dismiss
-            </button>
+            <div className="flex items-start justify-between gap-2">
+              <p className="font-semibold text-red-100">{errorHeading}</p>
+              <button
+                type="button"
+                onClick={handleDismiss}
+                aria-label="Dismiss error"
+                className="shrink-0 text-xs font-semibold text-red-300 hover:text-white"
+              >
+                Dismiss
+              </button>
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-red-200/90">{errorMessage}</p>
           </div>
         )}
 
@@ -121,7 +141,7 @@ function SignInCard() {
           onClick={handleDismiss}
           className="mt-7 flex w-full items-center justify-center rounded-lg bg-blue-600 px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
         >
-          Continue with Google
+          {errorMessage ? 'Try again with Google' : 'Continue with Google'}
         </a>
 
         <p className="mt-5 text-center text-xs text-zinc-500">

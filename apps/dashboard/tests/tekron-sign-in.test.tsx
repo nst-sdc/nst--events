@@ -27,7 +27,7 @@ describe('TekronSignInPage Error Feedback (Feature 9)', () => {
 
     render(<TekronSignInPage />);
     expect(screen.getByRole('alert').textContent).toContain('not permitted to sign in right now');
-    expect(screen.getByRole('link', { name: 'Continue with Google' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Try again with Google/i })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss error' }));
     expect(screen.queryByRole('alert')).toBeNull();

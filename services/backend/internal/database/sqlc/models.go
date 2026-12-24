@@ -3451,6 +3451,16 @@ type SupportTicket struct {
 	UpdatedAt   time.Time           `json:"updated_at"`
 }
 
+type SupportTicketMessage struct {
+	ID           uuid.UUID   `json:"id"`
+	TicketID     uuid.UUID   `json:"ticket_id"`
+	SenderType   string      `json:"sender_type"`
+	SenderUserID pgtype.UUID `json:"sender_user_id"`
+	SenderLabel  string      `json:"sender_label"`
+	Body         string      `json:"body"`
+	CreatedAt    time.Time   `json:"created_at"`
+}
+
 type SystemPolicy struct {
 	Slug                string             `json:"slug"`
 	Title               string             `json:"title"`

@@ -97,7 +97,7 @@ func TestSupportTicketConversationAuthOrderingAndAudit(t *testing.T) {
 		festB, "sup-"+staffB.String()[:8]+"@example.com", staffB)
 
 	doReq := func(actor *uuid.UUID, method, path, body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		if actor != nil {
 			req.Header.Set("X-Test-User", actor.String())

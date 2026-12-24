@@ -232,17 +232,27 @@ func TestPhaseDOAuthOIDCRefreshAndSecurityVersion(t *testing.T) {
 	}
 
 	// 4. Reject unverified email, disallowed domain, and unauthorized @adypu.edu.in student
-	fakeGoogle.tokens["tok-unverified"] = auth.VerifiedGoogleUser{Sub: "s1", Email: studentEmail, EmailVerified: false}
-	fakeGoogle.tokens["tok-gmail"] = auth.VerifiedGoogleUser{Sub: "s2", Email: "outsider@gmail.com", EmailVerified: true}
-	fakeGoogle.tokens["tok-unauth-adypu"] = auth.VerifiedGoogleUser{Sub: "s3", Email: unauthStudentEmail, EmailVerified: true}
-	for _, tok := range []string{"tok-unverified", "tok-gmail", "tok-unauth-adypu"} {
-		req = httptest.NewRequest(http.MethodPost, "/auth/mobile/login-id-token", strings.NewReader(`{"id_token":"`+tok+`"}`))
+	for _, tc := range []struct {
+		tok  string
+		user auth.VerifiedGoogleUser
+	}{
+		{"tok-unverified", auth.VerifiedGoogleUser{Sub: "s1", Email: studentEmail, EmailVerified: false}},
+		{"tok-gmail", auth.VerifiedGoogleUser{Sub: "s2", Email: "outsider@gmail.com", EmailVerified: true}},
+		{"tok-unauth-adypu", auth.VerifiedGoogleUser{Sub: "s3", Email: unauthStudentEmail, EmailVerified: true}},
+	} {
+		nonce, _, nErr := authSvc.CreateMobileNonce(ctx)
+		if nErr != nil {
+			t.Fatalf("CreateMobileNonce for %s: %v", tc.tok, nErr)
+		}
+		tc.user.Nonce = nonce
+		fakeGoogle.tokens[tc.tok] = tc.user
+		req = httptest.NewRequestWithContext(ctx, http.MethodPost, "/auth/mobile/login-id-token", strings.NewReader(`{"id_token":"`+tc.tok+`"}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-App-Version", "1.0.0")
 		rec = httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusForbidden {
-			t.Fatalf("login %s: got %d want 403 (%s)", tok, rec.Code, rec.Body.String())
+			t.Fatalf("login %s: got %d want 403 (%s)", tc.tok, rec.Code, rec.Body.String())
 		}
 	}
 
