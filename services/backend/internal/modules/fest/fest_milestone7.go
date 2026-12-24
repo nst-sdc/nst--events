@@ -182,9 +182,9 @@ func (h *Handler) updateEventTimings(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, result)
 }
 
-func authorizedFestIDsForCap(subj festauthz.Subject, cap festauthz.Capability, requested *uuid.UUID, denyMsg string) ([]uuid.UUID, error) {
+func authorizedFestIDsForCap(subj festauthz.Subject, capability festauthz.Capability, requested *uuid.UUID, denyMsg string) ([]uuid.UUID, error) {
 	if requested != nil {
-		if !festauthz.Allow(subj, cap, festauthz.Target{FestID: *requested}) {
+		if !festauthz.Allow(subj, capability, festauthz.Target{FestID: *requested}) {
 			return nil, httputil.Forbidden(denyMsg)
 		}
 		return []uuid.UUID{*requested}, nil
@@ -198,7 +198,7 @@ func authorizedFestIDsForCap(subj festauthz.Subject, cap festauthz.Capability, r
 		if _, ok := seen[m.FestID]; ok {
 			continue
 		}
-		if festauthz.Allow(subj, cap, festauthz.Target{FestID: m.FestID}) {
+		if festauthz.Allow(subj, capability, festauthz.Target{FestID: m.FestID}) {
 			seen[m.FestID] = struct{}{}
 			ids = append(ids, m.FestID)
 		}

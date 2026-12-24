@@ -116,7 +116,7 @@ func TestIssueForEventGuardrailsIntegration(t *testing.T) {
 		evReady, regEligible, regCancelled, eligibleUser, cancelledUser, staffID)
 
 	postIssue := func(evID uuid.UUID) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/v1/staff/events/"+evID.String()+"/certificates/issue", nil)
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/staff/events/"+evID.String()+"/certificates/issue", nil)
 		req.Header.Set("X-Test-User", staffID.String())
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)

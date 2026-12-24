@@ -164,7 +164,7 @@ func TestSecurityBatch1CertificatesRLSAndIssuance(t *testing.T) {
 	}
 
 	// Public verification still works without auth and exposes only approved fields.
-	req := httptest.NewRequest(http.MethodGet, "/v1/verify/"+certID.String(), nil)
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/verify/"+certID.String(), nil)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -192,7 +192,7 @@ func TestSecurityBatch1CertificatesRLSAndIssuance(t *testing.T) {
 	privateReason := "Private disciplinary note #9918"
 	mustExec(`INSERT INTO certificates (id, event_id, user_id, kind, name_snapshot, issued_at, revoked_at, revoked_by, revoke_reason) VALUES ($1, $2, $3, 'WINNER', 'Owner Name', NOW()-INTERVAL '1 hour', NOW(), $4, $5)`,
 		revokedCertID, evA, owner, srcA, privateReason)
-	revReq := httptest.NewRequest(http.MethodGet, "/v1/verify/"+revokedCertID.String(), nil)
+	revReq := httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/verify/"+revokedCertID.String(), nil)
 	revRec := httptest.NewRecorder()
 	r.ServeHTTP(revRec, revReq)
 	if revRec.Code != http.StatusOK {

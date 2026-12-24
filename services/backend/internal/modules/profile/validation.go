@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 )
 
+// Participant profile validation limits.
 const (
 	MaxPhotoURLLen   = 500
 	MaxBranchLen     = 80

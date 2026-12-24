@@ -45,7 +45,7 @@ func TestExpiredPaymentReservationCleanupIntegration(t *testing.T) {
 		if bErr != nil {
 			return bErr
 		}
-		defer func() { _ = tx.Rollback(context.Background()) }()
+		defer func() { _ = tx.Rollback(txCtx) }()
 		if err := fn(tx, sqlc.New(tx)); err != nil {
 			return err
 		}

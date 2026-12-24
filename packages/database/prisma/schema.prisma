@@ -87,6 +87,7 @@ model User {
   certificates              Certificate[]
   supportTicketsOwned       SupportTicket[]             @relation("SupportTicketUser")
   supportTicketsAssigned    SupportTicket[]             @relation("SupportTicketAssignee")
+  supportTicketMessages     SupportTicketMessage[]
 
   revokedCertificates Certificate[] @relation("CertificateRevoker")
   eventFeedback EventFeedback[]
@@ -315,6 +316,7 @@ model EventRegistration {
   waitlistPosition         Int?                        @map("waitlist_position")
   holdExpiresAt            DateTime?                   @map("hold_expires_at") @db.Timestamptz(6)
   ticketCode               String?                     @unique @map("ticket_code")
+  ticketToken              String?                     @unique @map("ticket_token")
   ticketSecret             String?                     @map("ticket_secret")
   checkedInAt              DateTime?                   @map("checked_in_at") @db.Timestamptz(6)
   swagClaimedAt            DateTime?                   @map("swag_claimed_at") @db.Timestamptz(6)
@@ -1995,7 +1997,7 @@ model Organisation {
 model ParticipantProfile {
   id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId          String    @unique @map("user_id") @db.Uuid
-  publicToken     String    @unique @default(dbgenerated("encode(gen_random_bytes(16), 'hex')")) @map("public_token")
+  publicToken     String    @unique @default(dbgenerated("encode(gen_random_bytes(16), 'hex'::text)")) @map("public_token")
   organisationId  String?   @map("organisation_id") @db.Uuid
   organisationRaw String?   @map("organisation_raw")
   phone           String
@@ -2159,6 +2161,7 @@ model FestResult {
   event     Event             @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   publisher User?             @relation(fields: [publishedBy], references: [id], onUpdate: NoAction)
   entries   FestResultEntry[]
+  points    PointsLedger[]
 
   @@unique([eventId, kind, version])
   @@map("fest_results")
@@ -2199,8 +2202,9 @@ model PointsLedger {
   reason    String?
   createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  event  Event       @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  result FestResult? @relation(fields: [resultId], references: [id], onDelete: SetNull, onUpdate: NoAction)
 
   @@unique([eventId, userId, source])
   @@index([userId])
@@ -2246,13 +2250,30 @@ model SupportTicket {
   createdAt  DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt  DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  fest     Fest   @relation(fields: [festId], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  user     User?  @relation("SupportTicketUser", fields: [userId], references: [id], onUpdate: NoAction)
-  assignee User?  @relation("SupportTicketAssignee", fields: [assignedTo], references: [id], onUpdate: NoAction)
-  event    Event? @relation(fields: [eventId], references: [id], onUpdate: NoAction)
+  fest     Fest                   @relation(fields: [festId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  user     User?                  @relation("SupportTicketUser", fields: [userId], references: [id], onUpdate: NoAction)
+  assignee User?                  @relation("SupportTicketAssignee", fields: [assignedTo], references: [id], onUpdate: NoAction)
+  event    Event?                 @relation(fields: [eventId], references: [id], onUpdate: NoAction)
+  messages SupportTicketMessage[]
 
   @@index([festId, status])
   @@map("support_tickets")
+}
+
+model SupportTicketMessage {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ticketId     String   @map("ticket_id") @db.Uuid
+  senderType   String   @map("sender_type")
+  senderUserId String?  @map("sender_user_id") @db.Uuid
+  senderLabel  String   @map("sender_label")
+  body         String
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  ticket     SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  senderUser User?         @relation(fields: [senderUserId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([ticketId, createdAt, id], map: "support_ticket_messages_ticket_created_idx")
+  @@map("support_ticket_messages")
 }
 
 model Job {

@@ -81,8 +81,8 @@ func TestMountRoutesUsesOptAuthnForRegistrationIntents(t *testing.T) {
 			next.ServeHTTP(w, r)
 		})
 	}
-	authn := func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	authn := func(_ http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			authnCalled = true
 			w.WriteHeader(http.StatusUnauthorized)
 		})

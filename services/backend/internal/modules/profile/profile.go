@@ -349,16 +349,17 @@ func (h *Handler) upsertProfile(w http.ResponseWriter, r *http.Request) {
 		// Terms: required on initial onboarding, preserved when omitted on subsequent edits.
 		termsVer := int32(CurrentTermsVersion)
 		var termsAcceptedAt *time.Time
-		if body.AcceptTerms != nil {
+		switch {
+		case body.AcceptTerms != nil:
 			if !*body.AcceptTerms {
 				return httputil.BadRequest("You must accept the terms to continue")
 			}
 			now := time.Now().UTC()
 			termsAcceptedAt = &now
-		} else if hasExisting {
+		case hasExisting:
 			termsVer = existing.TermsVersion
 			termsAcceptedAt = existing.TermsAcceptedAt
-		} else {
+		default:
 			return httputil.BadRequest("You must accept the terms to continue")
 		}
 
@@ -388,10 +389,11 @@ func (h *Handler) upsertProfile(w http.ResponseWriter, r *http.Request) {
 				orgName = strings.TrimSpace(*body.OrganisationName)
 			}
 			hasOrgID := body.OrganisationID != nil && *body.OrganisationID != ""
-			if !hasOrgID && orgName == "" {
+			switch {
+			case !hasOrgID && orgName == "":
 				orgID = pgtype.UUID{Valid: false}
 				orgRaw = nil
-			} else if hasOrgID {
+			case hasOrgID:
 				parsed, parseErr := uuid.Parse(*body.OrganisationID)
 				if parseErr != nil {
 					return httputil.BadRequest("Invalid organisationId")
@@ -403,7 +405,7 @@ func (h *Handler) upsertProfile(w http.ResponseWriter, r *http.Request) {
 					return err
 				}
 				orgRaw = nullableString(orgName)
-			} else {
+			default:
 				normOrg := NormalizeOrganisation(orgName)
 				if normOrg == "" || len(orgName) > 120 {
 					return httputil.BadRequest("Valid organisation name (1–120 chars) is required")
