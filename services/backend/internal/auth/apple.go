@@ -163,7 +163,7 @@ func ValidateAppleClaims(claims map[string]any, allowedAudiences []string, now t
 
 	expSec, ok := numericClaim(claims["exp"])
 	if !ok || now.Unix() >= expSec {
-		return VerifiedAppleUser{}, errors.New("Apple identity token expired")
+		return VerifiedAppleUser{}, errors.New("apple identity token expired")
 	}
 
 	if rawIAT, exists := claims["iat"]; exists {
@@ -231,7 +231,7 @@ func (c *AppleOIDCClient) getKey(ctx context.Context, kid string) (*rsa.PublicKe
 	key = c.keys[kid]
 	c.mu.RUnlock()
 	if key == nil {
-		return nil, fmt.Errorf("Apple JWKS key not found for kid %q", kid)
+		return nil, fmt.Errorf("apple JWKS key not found for kid %q", kid)
 	}
 	return key, nil
 }
@@ -245,7 +245,7 @@ func (c *AppleOIDCClient) refreshKeys(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("auth: fetch Apple JWKS: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("auth: Apple JWKS returned status %d", resp.StatusCode)
 	}
