@@ -15,7 +15,8 @@ import { Title, Body, MonoLabel, Mono, Display } from '../../src/ui/core/Typogra
 import { StatusBadge } from '../../src/ui/core/StatusBadge';
 import { ActivityIndicator } from '../../src/ui/core/ActivityIndicator';
 import { logout } from '../../src/services/session';
-import { PRIVACY_POLICY_URL, SUPPORT_EMAIL } from '../../src/infrastructure/config';
+import { apiClient } from '../../src/infrastructure/api';
+import { PRIVACY_POLICY_URL } from '../../src/infrastructure/config';
 import { useUserProfile } from '../../src/hooks/use-user-profile';
 import { DevClubCreditsModal } from '../../src/ui/brand/DevClubCreditsModal';
 import { MOBILE_APP_VERSION } from '../../src/infrastructure/brand-config';
@@ -34,8 +35,11 @@ export default function SettingsScreen() {
   } = useNotificationPreferences();
 
   const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [showCreditsModal, setShowCreditsModal] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isSwitchingAccount, setIsSwitchingAccount] = useState(false);
 
   const handleConfirmLogout = async () => {
@@ -67,14 +71,25 @@ export default function SettingsScreen() {
 
   const { data: profile } = useUserProfile();
 
-  const handleRequestDeactivation = async () => {
-    const email = profile?.email || '';
-    const subject = encodeURIComponent(email ? `Account Deactivation Request - ${email}` : 'Account Deactivation Request');
-    const body = encodeURIComponent(
-      `Student Email: ${email || '[Your institutional email]'}\n\nI request to deactivate my NST Events account access.\n\n(I understand that historical academic and attendance records are permanently retained per institutional policy.)`
-    );
-    const mailtoUrl = `mailto:${SUPPORT_EMAIL}?subject=${subject}&body=${body}`;
-    await Linking.openURL(mailtoUrl);
+  const handleOpenDeleteModal = () => {
+    setDeleteError(null);
+    setShowDeleteModal(true);
+  };
+
+  const handleConfirmDeleteAccount = async () => {
+    setDeleteError(null);
+    setIsDeletingAccount(true);
+    try {
+      await apiClient('/v1/me', { method: 'DELETE' });
+      setShowDeleteModal(false);
+      await logout();
+    } catch (err: any) {
+      setDeleteError(
+        err?.message ||
+          'Unable to delete your account right now. Cancel active registrations and wait for pending payments or refunds to finish.'
+      );
+      setIsDeletingAccount(false);
+    }
   };
 
   const styles = useMemo(() => StyleSheet.create({
@@ -377,14 +392,16 @@ export default function SettingsScreen() {
         </TouchableOpacity>
         <TouchableOpacity
           style={styles.optionRow}
-          onPress={handleRequestDeactivation}
+          onPress={handleOpenDeleteModal}
           activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel="Delete Account"
         >
           <View style={styles.optionContent}>
-            <Title>Request Account Deactivation</Title>
-            <Mono>Institutional data retention policy applies</Mono>
+            <Title>Delete Account</Title>
+            <Mono>Permanently remove profile and sign in access</Mono>
           </View>
-          <MonoLabel>[ EMAIL ]</MonoLabel>
+          <MonoLabel>[ DELETE ]</MonoLabel>
         </TouchableOpacity>
       </View>
 
@@ -484,6 +501,54 @@ export default function SettingsScreen() {
         visible={showCreditsModal}
         onClose={() => setShowCreditsModal(false)}
       />
+
+      <Modal
+        visible={showDeleteModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => !isDeletingAccount && setShowDeleteModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <StatusBadge status="[DELETE ACCOUNT]" type="error" />
+
+            <Title style={styles.modalTitle}>DELETE YOUR ACCOUNT?</Title>
+
+            <Body style={styles.modalBody}>
+              This permanently removes your profile data{profile?.email ? ` (${profile.email})` : ''} and signs you out. Active event registrations, pending payments, or pending refunds must be resolved first. Historical attendance and payment ledger records may be retained in anonymized form as required by policy.
+            </Body>
+
+            {deleteError ? (
+              <View
+                style={{
+                  borderWidth: 1,
+                  borderColor: theme.colors.error,
+                  backgroundColor: theme.colors.errorContainer,
+                  padding: 10,
+                }}
+              >
+                <MonoLabel style={{ color: theme.colors.onErrorContainer }}>{deleteError}</MonoLabel>
+              </View>
+            ) : null}
+
+            <View style={styles.modalActions}>
+              <Button
+                title={isDeletingAccount ? 'DELETING ACCOUNT...' : 'CONFIRM DELETE ACCOUNT'}
+                variant="danger"
+                onPress={handleConfirmDeleteAccount}
+                loading={isDeletingAccount}
+                disabled={isDeletingAccount}
+              />
+              <Button
+                title="CANCEL"
+                variant="secondary"
+                onPress={() => setShowDeleteModal(false)}
+                disabled={isDeletingAccount}
+              />
+            </View>
+          </View>
+        </View>
+      </Modal>
     </MobileShell>
   );
 }

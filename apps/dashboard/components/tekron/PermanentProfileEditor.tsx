@@ -89,6 +89,9 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [qrEnlarged, setQrEnlarged] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!qrEnlarged) return;
@@ -536,7 +539,14 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
           </div>
         </div>
 
-        <div className="flex justify-end pt-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+          <p className="text-xs text-zinc-400">
+            By saving, your chosen public fields appear on your shareable Tekron profile. See our{' '}
+            <Link href="/privacy-policy" className="text-blue-400 underline hover:text-blue-300">
+              Privacy Policy
+            </Link>
+            .
+          </p>
           <button
             type="submit"
             disabled={saving}
@@ -546,6 +556,85 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
           </button>
         </div>
       </form>
+
+      <div className="mt-6 rounded-xl border border-red-900/60 bg-red-950/20 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-red-200">Delete Account</h3>
+            <p className="mt-1 text-xs text-zinc-400">
+              Permanently remove your profile data and sign-in access. Active registrations, pending payments, or pending refunds must be resolved first.
+            </p>
+          </div>
+          {!showDeleteConfirm && (
+            <button
+              type="button"
+              onClick={() => {
+                setDeleteError(null);
+                setShowDeleteConfirm(true);
+              }}
+              className="rounded-lg border border-red-700 px-4 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-900/40"
+            >
+              Delete Account
+            </button>
+          )}
+        </div>
+
+        {showDeleteConfirm && (
+          <div className="mt-3 space-y-3 border-t border-red-900/50 pt-3">
+            <p className="text-xs text-red-200">
+              Confirm permanent account deletion? Attendance and payment ledger records may be retained in anonymized form as required by institutional policy.
+            </p>
+            {deleteError && (
+              <p role="alert" className="rounded-lg border border-red-700 bg-red-950/60 px-3 py-2 text-xs text-red-200">
+                {deleteError}
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={deletingAccount}
+                onClick={async () => {
+                  setDeleteError(null);
+                  setDeletingAccount(true);
+                  try {
+                    const res = await tekronFetch('/v1/me', { method: 'DELETE' });
+                    if (!res.ok) {
+                      const body = (await res.json().catch(() => null)) as { detail?: string; title?: string } | null;
+                      setDeleteError(
+                        body?.detail ||
+                          body?.title ||
+                          'Unable to delete your account right now. Resolve active registrations or pending payments first.'
+                      );
+                      setDeletingAccount(false);
+                      return;
+                    }
+                    if (typeof window !== 'undefined') {
+                      window.location.assign('/tekron');
+                    }
+                  } catch {
+                    setDeleteError('Network error while deleting account. Please try again.');
+                    setDeletingAccount(false);
+                  }
+                }}
+                className="rounded-lg bg-red-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+              >
+                {deletingAccount ? 'Deleting…' : 'Confirm Delete Account'}
+              </button>
+              <button
+                type="button"
+                disabled={deletingAccount}
+                onClick={() => {
+                  setDeleteError(null);
+                  setShowDeleteConfirm(false);
+                }}
+                className="rounded-lg border border-zinc-700 px-4 py-1.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
     </section>
   );
 }

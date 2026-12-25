@@ -1,0 +1,1 @@
+clubs,hackathon,registration,attendance,qr,schedule,students,tekron

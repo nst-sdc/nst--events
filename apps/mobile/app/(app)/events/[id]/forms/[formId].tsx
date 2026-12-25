@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { View } from 'react-native';
+import { View, Linking, TouchableOpacity } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { PRIVACY_POLICY_URL } from '../../../../../src/infrastructure/config';
 import { useEventForm, useSubmitEventForm } from '../../../../../src/hooks/useEventForms';
 import { useAppTheme } from '../../../../../src/store/theme-store';
 import { MobileShell } from '../../../../../src/ui/core/MobileShell';
@@ -155,6 +156,25 @@ export default function EventFormScreen() {
 
           {form.fields.length > 0 && (
             <View style={{ gap: theme.spacing.sm, marginTop: theme.spacing.md }}>
+              <View
+                style={{
+                  borderWidth: 1,
+                  borderColor: theme.colors.borderHairline,
+                  padding: theme.spacing.md,
+                  gap: 6,
+                }}
+              >
+                <Body style={{ color: theme.colors.onSurfaceVariant, fontSize: 12 }}>
+                  By submitting this form, you agree to share your responses with the event organisers for registration and event management. You can delete your account anytime in Settings.
+                </Body>
+                <TouchableOpacity
+                  onPress={() => Linking.openURL(PRIVACY_POLICY_URL)}
+                  accessibilityRole="link"
+                  accessibilityLabel="Read Privacy Policy"
+                >
+                  <MonoLabel style={{ color: theme.colors.primary }}>[ PRIVACY POLICY ]</MonoLabel>
+                </TouchableOpacity>
+              </View>
               <Button
                 title={isSubmitting ? '[ SUBMITTING... ]' : '[ SUBMIT FORM ]'}
                 onPress={handleSubmit}

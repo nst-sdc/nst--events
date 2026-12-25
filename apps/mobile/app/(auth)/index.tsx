@@ -1,7 +1,9 @@
-import React, { useState, useMemo } from 'react';
-import { View, Text, StyleSheet, StatusBar, TouchableOpacity, Platform, Linking } from 'react-native';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { View, Text, StyleSheet, StatusBar, TouchableOpacity, Platform, Linking, Animated } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import * as AppleAuthentication from 'expo-apple-authentication';
+import { haptics } from '../../src/lib/haptics';
 import { useAppTheme } from '../../src/store/theme-store';
 import { Button } from '../../src/ui/Button';
 import { NstLogo } from '../../src/ui/NstLogo';
@@ -9,6 +11,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
 import { useAuthStore } from '../../src/store/auth';
 import { apiClient, API_BASE_URL } from '../../src/infrastructure/api';
+import { useAppConfig } from '../../src/hooks/use-app-config';
 import { beginMobilePKCETransaction, exchangeMobilePKCECode } from '../../src/lib/oauth-pkce';
 import { SUPPORT_EMAIL, PRIVACY_POLICY_URL } from '../../src/infrastructure/config';
 import { DevClubBadge } from '../../src/ui/brand/DevClubBadge';
@@ -31,10 +34,133 @@ export default function LoginGatewayScreen() {
   const topInset = Math.max(insets.top, Platform.OS === 'android' ? (StatusBar.currentHeight || 24) : 0, 12);
   const bottomInset = Math.max(insets.bottom, 16);
   const setSession = useAuthStore((state) => state.setSession);
+  const { data: appConfig } = useAppConfig();
+  const isTekronMode = appConfig?.tekronMode === true;
   const [authError, setAuthError] = useState<AuthError | null>(null);
   const [attemptedEmail, setAttemptedEmail] = useState<string>('');
   const [loading, setLoading] = useState(false);
+  const [appleAvailable, setAppleAvailable] = useState(false);
+  const [appleNotReadyMsg, setAppleNotReadyMsg] = useState(false);
+  const appleShakeX = useRef(new Animated.Value(0)).current;
   const [isCreditsOpen, setIsCreditsOpen] = useState(false);
+
+  const handleAppleNotReady = () => {
+    void haptics.impactMedium();
+    setAppleNotReadyMsg(true);
+    appleShakeX.setValue(0);
+    Animated.sequence([
+      Animated.timing(appleShakeX, { toValue: -8, duration: 45, useNativeDriver: true }),
+      Animated.timing(appleShakeX, { toValue: 8, duration: 45, useNativeDriver: true }),
+      Animated.timing(appleShakeX, { toValue: -6, duration: 45, useNativeDriver: true }),
+      Animated.timing(appleShakeX, { toValue: 6, duration: 45, useNativeDriver: true }),
+      Animated.timing(appleShakeX, { toValue: 0, duration: 45, useNativeDriver: true }),
+    ]).start();
+  };
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return;
+    let active = true;
+    AppleAuthentication.isAvailableAsync()
+      .then((available) => {
+        if (active) setAppleAvailable(available);
+      })
+      .catch(() => {
+        if (active) setAppleAvailable(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleAppleLogin = async () => {
+    setLoading(true);
+    setAuthError(null);
+    try {
+      const nonceResp = await fetch(`${API_BASE_URL}/auth/mobile/nonce`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Client-Platform': 'mobile', 'X-App-Version': '1.0.0' },
+      });
+      if (!nonceResp.ok) {
+        throw new Error('Failed to start Apple Sign-In');
+      }
+      const nonceData = (await nonceResp.json()) as { nonce?: string };
+      if (!nonceData?.nonce) {
+        throw new Error('Missing server nonce');
+      }
+
+      const credential = await AppleAuthentication.signInAsync({
+        requestedScopes: [
+          AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
+          AppleAuthentication.AppleAuthenticationScope.EMAIL,
+        ],
+        nonce: nonceData.nonce,
+      });
+
+      if (!credential.identityToken) {
+        throw new Error('Apple Sign-In did not return an identity token');
+      }
+
+      const fullName = [credential.fullName?.givenName, credential.fullName?.familyName]
+        .filter(Boolean)
+        .join(' ')
+        .trim();
+
+      const exchangeResp = await fetch(`${API_BASE_URL}/auth/mobile/apple`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Client-Platform': 'mobile', 'X-App-Version': '1.0.0' },
+        body: JSON.stringify({
+          id_token: credential.identityToken,
+          full_name: fullName || undefined,
+        }),
+      });
+      if (!exchangeResp.ok) {
+        const errBody = (await exchangeResp.json().catch(() => null)) as { detail?: string; title?: string } | null;
+        throw new Error(errBody?.detail || errBody?.title || 'Apple Sign-In failed');
+      }
+
+      const tokens = (await exchangeResp.json()) as { access_token?: string; refresh_token?: string };
+      if (!tokens.access_token || !tokens.refresh_token) {
+        throw new Error('Token exchange failed');
+      }
+
+      const userProfile: any = await apiClient('/users/me', {
+        headers: { Authorization: `Bearer ${tokens.access_token}` },
+      });
+      if (!userProfile?.id) {
+        throw new Error('Failed to verify user profile');
+      }
+      await setSession(userProfile.id, tokens.access_token, tokens.refresh_token);
+
+      const pendingDeepLink = useAuthStore.getState().pendingDeepLink;
+      if (pendingDeepLink) {
+        useAuthStore.getState().setPendingDeepLink(null);
+        router.replace(pendingDeepLink as any);
+      } else {
+        router.replace('/(app)');
+      }
+    } catch (err: any) {
+      if (err?.code === 'ERR_REQUEST_CANCELED') {
+        return;
+      }
+      useAuthStore.getState().setPendingDeepLink(null);
+      const rawCode = String(err?.message || '').trim();
+      if (rawCode === 'INSTITUTIONAL_DOMAIN_NOT_ALLOWED') {
+        setAuthError({
+          type: 'INSTITUTIONAL_DOMAIN_NOT_ALLOWED',
+          title: 'INSTITUTIONAL DOMAIN NOT ALLOWED',
+          message: 'Please sign in with an authorized institutional account or during open fest registration.',
+        });
+      } else {
+        setAuthError({
+          type: 'GENERIC',
+          title: 'AUTHENTICATION FAILED',
+          message: err?.message || 'Failed to complete Apple Sign-In',
+        });
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleGoogleLogin = async () => {
     setLoading(true);
@@ -414,6 +540,37 @@ export default function LoginGatewayScreen() {
             variant="primary"
             style={styles.ctaButton}
           />
+
+          {Platform.OS === 'ios' && appleAvailable && isTekronMode && (
+            <View style={{ width: '100%', gap: 6 }}>
+              <Animated.View style={{ transform: [{ translateX: appleShakeX }] }}>
+                <AppleAuthentication.AppleAuthenticationButton
+                  buttonType={AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN}
+                  buttonStyle={
+                    theme.mode === 'dark'
+                      ? AppleAuthentication.AppleAuthenticationButtonStyle.WHITE
+                      : AppleAuthentication.AppleAuthenticationButtonStyle.BLACK
+                  }
+                  cornerRadius={14}
+                  style={{ width: '100%', height: 54 }}
+                  onPress={handleAppleNotReady}
+                />
+              </Animated.View>
+              {appleNotReadyMsg && (
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={{
+                    fontFamily: theme.typography.interRegular,
+                    fontSize: 11,
+                    color: theme.colors.onSurfaceVariant,
+                    textAlign: 'center',
+                  }}
+                >
+                  This feature is not ready yet.
+                </Text>
+              )}
+            </View>
+          )}
 
           {Platform.OS === 'web' && typeof __DEV__ !== 'undefined' && __DEV__ && !!devToken && !!devUserId && (
             <Button

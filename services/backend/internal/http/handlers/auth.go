@@ -48,6 +48,7 @@ func (h *AuthHandler) Routes() chi.Router {
 	r.Get("/google/callback", h.handleGoogleCallback)
 	r.Post("/mobile/nonce", h.handleMobileNonce)
 	r.Post("/mobile/login-id-token", h.handleMobileLoginIDToken)
+	r.Post("/mobile/apple", h.handleMobileAppleLogin)
 	r.Post("/mobile/exchange", h.handleMobileExchange)
 	r.With(middleware.ValidateClientPlatform).Post("/refresh", h.handleRefresh)
 	r.With(middleware.ValidateClientPlatform).Post("/logout", h.handleLogout)
@@ -334,6 +335,51 @@ func (h *AuthHandler) handleMobileLoginIDToken(w http.ResponseWriter, r *http.Re
 	// Nonce claim is extracted from the verified Google ID token and atomically matched/consumed
 	// against server-issued state; any client-supplied expected nonce is ignored.
 	res, err := h.svc.LoginWithMobileIDToken(r.Context(), body.IDToken, middleware.ClientIP(r), r.UserAgent())
+	if err != nil {
+		h.logEvent(r, auth.EventInput{
+			EventType:     "LOGIN_FAILED",
+			Platform:      "mobile",
+			IP:            middleware.ClientIP(r),
+			UserAgent:     r.UserAgent(),
+			FailureReason: err.Error(),
+		})
+		writeMappedAuthError(w, err)
+		return
+	}
+
+	h.logEvent(r, auth.EventInput{
+		EventType: "LOGIN_SUCCESS",
+		UserID:    mustParseUUID(res.User),
+		Platform:  "mobile",
+		IP:        middleware.ClientIP(r),
+		UserAgent: r.UserAgent(),
+	})
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"access_token":  res.AccessToken,
+		"refresh_token": res.RefreshToken,
+		"expires_in":    res.ExpiresIn,
+	})
+}
+
+func (h *AuthHandler) handleMobileAppleLogin(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		IDToken  string `json:"id_token"`
+		FullName string `json:"full_name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.IDToken) == "" {
+		h.logEvent(r, auth.EventInput{
+			EventType:     "LOGIN_FAILED",
+			Platform:      "mobile",
+			IP:            middleware.ClientIP(r),
+			UserAgent:     r.UserAgent(),
+			FailureReason: "Missing or invalid Apple id_token",
+		})
+		writeAuthProblem(w, http.StatusUnauthorized, "UNAUTHORIZED", "Missing or invalid Apple id_token")
+		return
+	}
+
+	res, err := h.svc.LoginWithAppleIDToken(r.Context(), body.IDToken, body.FullName, middleware.ClientIP(r), r.UserAgent())
 	if err != nil {
 		h.logEvent(r, auth.EventInput{
 			EventType:     "LOGIN_FAILED",

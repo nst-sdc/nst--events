@@ -86,6 +86,7 @@ type Service struct {
 	pool      *database.AppPool
 	jwt       *JWTService
 	google    GoogleOAuthClient
+	apple     AppleOAuthClient
 	telemetry *TelemetryLogger
 	logger    *slog.Logger
 	now       func() time.Time
@@ -105,11 +106,15 @@ func NewService(
 		pool:      pool,
 		jwt:       jwtSvc,
 		google:    googleClient,
+		apple:     NewAppleOIDCClient(AppleDefaultBundleID),
 		telemetry: telemetry,
 		logger:    logger,
 		now:       time.Now,
 	}
 }
+
+// SetAppleClient overrides the AppleOAuthClient (primarily for tests or custom Services IDs).
+func (s *Service) SetAppleClient(c AppleOAuthClient) { s.apple = c }
 
 // JWT returns the configured JWTService.
 func (s *Service) JWT() *JWTService { return s.jwt }
@@ -244,6 +249,75 @@ func (s *Service) LoginWithMobileIDToken(
 	}
 
 	return s.completeGoogleLogin(ctx, gUser, ipAddress, userAgent)
+}
+
+// LoginWithAppleIDToken validates a Sign in with Apple identity token for native iOS login,
+// consumes the single-use server-issued OIDC nonce, and completes the shared session flow.
+// Apple subjects are namespaced with "apple:" in users.google_sub to prevent cross-provider collisions.
+func (s *Service) LoginWithAppleIDToken(
+	ctx context.Context,
+	rawIDToken string,
+	fullName string,
+	ipAddress string,
+	userAgent string,
+) (TokenResponse, error) {
+	if s.apple == nil || s.pool == nil {
+		return TokenResponse{}, errors.New("auth: apple auth dependencies not initialized")
+	}
+	if !s.cfg.OpenGoogleSignIn {
+		return TokenResponse{}, forbiddenErr("Sign in with Apple is only enabled during open fest registration")
+	}
+
+	// Verify RS256 signature, issuer, audience, expiry, and email_verified BEFORE consuming any nonce.
+	aUser, err := s.apple.VerifyIdentityToken(ctx, rawIDToken)
+	if err != nil {
+		if errors.Is(err, ErrEmailNotVerified) {
+			return TokenResponse{}, forbiddenErr(ErrEmailNotVerified.Error())
+		}
+		return TokenResponse{}, unauthorizedErr(err.Error())
+	}
+
+	nonce := strings.TrimSpace(aUser.Nonce)
+	if nonce == "" {
+		return TokenResponse{}, unauthorizedErr("Missing OAuth nonce")
+	}
+	consumed, err := s.ConsumeMobileNonce(ctx, nonce)
+	if err != nil {
+		return TokenResponse{}, err
+	}
+	if !consumed {
+		return TokenResponse{}, unauthorizedErr("Invalid, expired, or already-used OAuth nonce")
+	}
+
+	appleSub := "apple:" + aUser.Sub
+	email := aUser.Email
+	emailVerified := aUser.EmailVerified
+	if email == "" {
+		// Subsequent Apple sign-ins may omit email; look up previously linked Apple user.
+		err = database.WithSystemTx(ctx, s.pool, func(tx pgx.Tx, _ *sqlc.Queries) error {
+			return tx.QueryRow(ctx, `SELECT email FROM users WHERE google_sub = $1 AND deleted_at IS NULL`, appleSub).Scan(&email)
+		})
+		if err != nil || strings.TrimSpace(email) == "" {
+			return TokenResponse{}, unauthorizedErr("Apple identity token is missing email for first-time sign-in")
+		}
+		emailVerified = true
+	}
+
+	name := strings.TrimSpace(fullName)
+	if name == "" {
+		name = strings.SplitN(email, "@", 2)[0]
+		if name == "" {
+			name = "Participant"
+		}
+	}
+
+	return s.completeGoogleLogin(ctx, VerifiedGoogleUser{
+		Sub:           appleSub,
+		Email:         email,
+		Name:          name,
+		EmailVerified: emailVerified,
+		Nonce:         nonce,
+	}, ipAddress, userAgent)
 }
 
 func (s *Service) completeGoogleLogin(

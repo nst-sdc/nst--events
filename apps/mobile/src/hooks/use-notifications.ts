@@ -115,11 +115,11 @@ export function useNotifications() {
         return;
       }
 
-      // 3. Strict Permission rules
-      const { status: existingStatus } = await Notifications.getPermissionsAsync();
-      let finalStatus = existingStatus;
+      // 3. Strict Permission rules: only request once when undetermined and permitted to ask.
+      const permission = await Notifications.getPermissionsAsync();
+      let finalStatus = permission.status;
 
-      if (existingStatus !== 'granted') {
+      if (permission.status === 'undetermined' && permission.canAskAgain !== false) {
         const { status } = await Notifications.requestPermissionsAsync();
         finalStatus = status;
       }

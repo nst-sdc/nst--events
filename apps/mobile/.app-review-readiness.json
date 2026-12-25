@@ -1,0 +1,22 @@
+{
+  "build": "1.0.0 (2)",
+  "checked_on": "2026-12-25",
+  "enforce": false,
+  "checks": {
+    "demo_account": "todo",
+    "live_backend": "pass",
+    "review_notes": "todo",
+    "screenshots_match_build": "todo",
+    "account_deletion_device_test": "todo",
+    "privacy_labels_match_runtime": "todo",
+    "iap_reachable_by_reviewer": "n/a"
+  },
+  "notes": {
+    "live_backend": "Production Go API and Postgres stack deployed via CI run 51706979637 (commit 8e1e991) at https://events.nstsdc.org.",
+    "demo_account": "Create and verify a non-admin test account for App Store Connect Notes for Review and Play Console App Access instructions.",
+    "review_notes": "Explain campus attendance QR/geofence verification, camera & location usage, and the Guideline 4.8 institutional Google Workspace (@adypu.edu.in) vs open Tekron sign-in policy.",
+    "account_deletion_device_test": "In-app Delete Account wired to DELETE /v1/me in Settings and /tekron/me; verify end-to-end on a physical iOS and Android device.",
+    "privacy_labels_match_runtime": "Match App Store Privacy Nutrition Labels and Play Data Safety form to ios.privacyManifests (Name, Email, UserID, PreciseLocation, DeviceID) plus event form responses and Expo push tokens.",
+    "iap_reachable_by_reviewer": "No in-app purchases or digital subscriptions. Campus events are free; paid Tekron event tickets are in-person event registrations processed via Razorpay."
+  }
+}
