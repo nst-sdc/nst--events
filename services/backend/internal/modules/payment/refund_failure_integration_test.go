@@ -87,7 +87,7 @@ func TestRefundFailedWebhookAuditNotificationAndRegression(t *testing.T) {
 		if err != nil {
 			t.Fatalf("marshal webhook: %v", err)
 		}
-		req := httptest.NewRequest(http.MethodPost, "/webhooks/payments", bytes.NewReader(raw))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/webhooks/payments", bytes.NewReader(raw))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Razorpay-Signature", signTestHMAC(whSecret, raw))
 		req.Header.Set("X-Razorpay-Event-Id", eventIDHeader)

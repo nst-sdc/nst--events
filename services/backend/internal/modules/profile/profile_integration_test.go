@@ -71,7 +71,7 @@ func TestPermanentProfileLifecyclePublicAndSecurity(t *testing.T) {
 	r.Route("/v1", func(sub chi.Router) { h.MountRoutes(sub, passAuth) })
 
 	do := func(actor uuid.UUID, method, path, body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 		if body != "" {
 			req.Header.Set("Content-Type", "application/json")
 		}

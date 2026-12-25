@@ -89,7 +89,7 @@ func TestGetEventLiveTeamAndParticipantCapacity(t *testing.T) {
 
 	// 1. TEAM event: 1 active team (out of 10) => teamsLeft=9, seatsLeft=9; 2 active participants (out of 30) => participantsLeft=28.
 	teamRec := httptest.NewRecorder()
-	r.ServeHTTP(teamRec, httptest.NewRequest(http.MethodGet, "/tekron/events/"+evTeam.String()+"/live", nil))
+	r.ServeHTTP(teamRec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/tekron/events/"+evTeam.String()+"/live", nil))
 	if teamRec.Code != http.StatusOK {
 		t.Fatalf("TEAM live = %d: %s", teamRec.Code, teamRec.Body.String())
 	}
@@ -116,7 +116,7 @@ func TestGetEventLiveTeamAndParticipantCapacity(t *testing.T) {
 
 	// 2. INDIVIDUAL event: 1 active participant (out of 20) => seatsLeft=19, participantsLeft=nil.
 	soloRec := httptest.NewRecorder()
-	r.ServeHTTP(soloRec, httptest.NewRequest(http.MethodGet, "/tekron/events/"+evSolo.String()+"/live", nil))
+	r.ServeHTTP(soloRec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/tekron/events/"+evSolo.String()+"/live", nil))
 	if soloRec.Code != http.StatusOK {
 		t.Fatalf("INDIVIDUAL live = %d: %s", soloRec.Code, soloRec.Body.String())
 	}

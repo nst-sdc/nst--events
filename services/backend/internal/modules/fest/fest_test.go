@@ -112,18 +112,18 @@ func TestAuthorizedFestIDsForCapScoping(t *testing.T) {
 }
 
 func TestParseOptionalFestID(t *testing.T) {
-	reqEmpty := httptest.NewRequest(http.MethodGet, "/v1/staff/audit-logs", nil)
+	reqEmpty := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/staff/audit-logs", nil)
 	if id, err := parseOptionalFestID(reqEmpty); err != nil || id != nil {
 		t.Fatalf("expected nil, nil for empty festId, got id=%v err=%v", id, err)
 	}
 
 	want := uuid.New()
-	reqValid := httptest.NewRequest(http.MethodGet, "/v1/staff/audit-logs?festId="+want.String(), nil)
+	reqValid := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/staff/audit-logs?festId="+want.String(), nil)
 	if id, err := parseOptionalFestID(reqValid); err != nil || id == nil || *id != want {
 		t.Fatalf("expected %v, got id=%v err=%v", want, id, err)
 	}
 
-	reqBad := httptest.NewRequest(http.MethodGet, "/v1/staff/audit-logs?festId=not-a-uuid", nil)
+	reqBad := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/staff/audit-logs?festId=not-a-uuid", nil)
 	if _, err := parseOptionalFestID(reqBad); err == nil {
 		t.Fatal("expected error for invalid festId")
 	}
@@ -138,7 +138,7 @@ func TestAuditLogsAndRefundsRejectInvalidFestID(t *testing.T) {
 		"/staff/audit-logs?festId=invalid",
 		"/staff/refunds?festId=invalid",
 	} {
-		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)
 		// Auth runs before festId parsing when user context is absent.

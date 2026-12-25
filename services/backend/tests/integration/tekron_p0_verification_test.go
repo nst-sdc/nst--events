@@ -173,7 +173,7 @@ func TestTekronP0CrossFestScopingAndEdgeCases(t *testing.T) {
 		tekronreg.NewHandler(appPool, config.Config{PaymentsMode: "test"}).MountRoutes(sub, passAuth, passAuth)
 	})
 	do := func(actor uuid.UUID, method, path, body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 		if body != "" {
 			req.Header.Set("Content-Type", "application/json")
 		}

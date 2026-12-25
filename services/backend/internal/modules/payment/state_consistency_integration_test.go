@@ -108,7 +108,7 @@ func TestPaymentAndRegistrationStateConsistencyIntegration(t *testing.T) {
 			"amount_paise":       amount,
 			"currency":           "INR",
 		})
-		req := httptest.NewRequest(http.MethodPost, "/webhooks/payments", bytes.NewReader(raw))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/webhooks/payments", bytes.NewReader(raw))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Gateway-Signature", signTestHMAC(whSecret, raw))
 		rec := httptest.NewRecorder()
@@ -125,7 +125,7 @@ func TestPaymentAndRegistrationStateConsistencyIntegration(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		body, _ := json.Marshal(map[string]string{"gatewayPaymentId": gwPayTeam, "signature": sig})
-		req := httptest.NewRequest(http.MethodPost, "/payments/"+payTeam.String()+"/confirm", bytes.NewReader(body))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/payments/"+payTeam.String()+"/confirm", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req = req.WithContext(middleware.WithAuthenticatedUserID(req.Context(), u1))
 		rec := httptest.NewRecorder()

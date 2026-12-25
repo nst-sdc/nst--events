@@ -59,7 +59,7 @@ func TestDisabledGatewayRejectsBeforeReservationAndEnabledSucceeds(t *testing.T)
 		regID, eventID, userID, "DG"+uuid.NewString()[:6])
 
 	postCheckout := func(router chi.Router) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/registrations/"+regID.String()+"/payments", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/registrations/"+regID.String()+"/payments", nil)
 		req.Header.Set("Idempotency-Key", idempKey)
 		req = req.WithContext(middleware.WithAuthenticatedUserID(req.Context(), userID))
 		rec := httptest.NewRecorder()

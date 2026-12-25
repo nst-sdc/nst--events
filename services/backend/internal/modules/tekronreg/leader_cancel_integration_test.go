@@ -89,7 +89,7 @@ func TestLeaderCancelTransferAndConcurrentSafety(t *testing.T) {
 	r.Route("/v1", func(sub chi.Router) { h.MountRoutes(sub, authn, authn) })
 
 	cancelReq := func(user, reg uuid.UUID) int {
-		req := httptest.NewRequest(http.MethodDelete, "/v1/tekron/registrations/"+reg.String(), nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/tekron/registrations/"+reg.String(), nil)
 		req.Header.Set("X-Test-User", user.String())
 		rr := httptest.NewRecorder()
 		r.ServeHTTP(rr, req)

@@ -220,7 +220,7 @@ func TestSecurityBatch1CertificatesRLSAndIssuance(t *testing.T) {
 	// --- Batch 1A Item 4: downloadCertificate under strict certificates_read RLS ---
 	dl := func(actor, id uuid.UUID) *httptest.ResponseRecorder {
 		t.Helper()
-		dReq := httptest.NewRequest(http.MethodGet, "/v1/me/certificates/"+id.String()+"/download", nil)
+		dReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/me/certificates/"+id.String()+"/download", nil)
 		dReq.Header.Set("X-Test-User", actor.String())
 		dRec := httptest.NewRecorder()
 		r.ServeHTTP(dRec, dReq)

@@ -80,7 +80,7 @@ func TestListDepartmentsRequiresActiveFestMember(t *testing.T) {
 		festID, "df-"+staffID.String()[:8]+"@example.com", staffID)
 
 	doGet := func(uid uuid.UUID) int {
-		req := httptest.NewRequest(http.MethodGet, "/staff/departments?festId="+festID.String(), nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/staff/departments?festId="+festID.String(), nil)
 		req.Header.Set("X-Test-User", uid.String())
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)

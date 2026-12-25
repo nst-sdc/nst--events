@@ -148,7 +148,7 @@ func TestPhaseDOAuthOIDCRefreshAndSecurityVersion(t *testing.T) {
 	// 1. OAuth state, PKCE & one-time nonce replay check
 	const pkceVerifier = "phase-d-pkce-verifier-secret-at-least-43-characters-long-12345"
 	pkceChallenge := auth.ComputePKCES256Challenge(pkceVerifier)
-	req := httptest.NewRequest(http.MethodGet, "/auth/google?platform=mobile&code_challenge_method=S256&code_challenge="+url.QueryEscape(pkceChallenge), nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/auth/google?platform=mobile&code_challenge_method=S256&code_challenge="+url.QueryEscape(pkceChallenge), nil)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusFound {
@@ -176,7 +176,7 @@ func TestPhaseDOAuthOIDCRefreshAndSecurityVersion(t *testing.T) {
 	}
 
 	cbURL := "/auth/google/callback?code=tok-student&state=" + url.QueryEscape(rawState)
-	req = httptest.NewRequest(http.MethodGet, cbURL, nil)
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, cbURL, nil)
 	req.AddCookie(stateCookie)
 	req.AddCookie(nonceCookie)
 	rec = httptest.NewRecorder()
@@ -191,7 +191,7 @@ func TestPhaseDOAuthOIDCRefreshAndSecurityVersion(t *testing.T) {
 	mobileCode := strings.TrimPrefix(loc, "nstevents://(auth)/callback?code=")
 
 	// 2. Mobile single-use code exchange succeeds once, fails on replay
-	req = httptest.NewRequest(http.MethodPost, "/auth/mobile/exchange", strings.NewReader(`{"code":"`+mobileCode+`","code_verifier":"`+pkceVerifier+`"}`))
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/auth/mobile/exchange", strings.NewReader(`{"code":"`+mobileCode+`","code_verifier":"`+pkceVerifier+`"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-App-Version", "1.0.0")
 	rec = httptest.NewRecorder()
@@ -210,7 +210,7 @@ func TestPhaseDOAuthOIDCRefreshAndSecurityVersion(t *testing.T) {
 		t.Fatalf("expected non-empty tokens in exchange response: %+v", exResp)
 	}
 
-	req = httptest.NewRequest(http.MethodPost, "/auth/mobile/exchange", strings.NewReader(`{"code":"`+mobileCode+`","code_verifier":"`+pkceVerifier+`"}`))
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/auth/mobile/exchange", strings.NewReader(`{"code":"`+mobileCode+`","code_verifier":"`+pkceVerifier+`"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-App-Version", "1.0.0")
 	rec = httptest.NewRecorder()
@@ -221,7 +221,7 @@ func TestPhaseDOAuthOIDCRefreshAndSecurityVersion(t *testing.T) {
 
 	// 3. /users/me and /v1/users/me compatibility parity
 	for _, path := range []string{"/users/me", "/v1/users/me"} {
-		req = httptest.NewRequest(http.MethodGet, path, nil)
+		req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 		req.Header.Set("Authorization", "Bearer "+exResp.AccessToken)
 		req.Header.Set("X-App-Version", "1.0.0")
 		rec = httptest.NewRecorder()
@@ -270,7 +270,7 @@ func TestPhaseDOAuthOIDCRefreshAndSecurityVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("bump security_version: %v", err)
 	}
-	req = httptest.NewRequest(http.MethodGet, "/v1/users/me", nil)
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/users/me", nil)
 	req.Header.Set("Authorization", "Bearer "+mentorRes.AccessToken)
 	req.Header.Set("X-App-Version", "1.0.0")
 	rec = httptest.NewRecorder()
@@ -493,7 +493,7 @@ func TestPhaseDDEC07AuthorizationMatrixAndTeamCompat(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, nil)
 		req.Header.Set("Authorization", "Bearer "+tokens[tc.user])
 		req.Header.Set("X-App-Version", "1.0.0")
 		rec := httptest.NewRecorder()
@@ -513,7 +513,7 @@ func TestPhaseDDEC07AuthorizationMatrixAndTeamCompat(t *testing.T) {
 		{"club_core", teamA.String(), http.StatusForbidden},
 		{"club_member", uuid.New().String(), http.StatusNotFound},
 	} {
-		req := httptest.NewRequest(http.MethodGet, "/v1/teams/"+tc.id+"/invitations", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/teams/"+tc.id+"/invitations", nil)
 		req.Header.Set("Authorization", "Bearer "+tokens[tc.user])
 		req.Header.Set("X-App-Version", "1.0.0")
 		rec := httptest.NewRecorder()

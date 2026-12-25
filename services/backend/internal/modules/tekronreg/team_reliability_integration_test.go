@@ -123,7 +123,7 @@ func TestTeamRegistrationReliabilityIntegration(t *testing.T) {
 		evValid, evBadBounds, festID, "rel-ev-ok-"+suffix, "rel-ev-bad-"+suffix, u1)
 
 	doReq := func(actor uuid.UUID, method, path, body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req = req.WithContext(middleware.WithAuthenticatedUserID(req.Context(), actor))
 		rec := httptest.NewRecorder()

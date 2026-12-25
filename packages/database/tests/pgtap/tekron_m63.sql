@@ -7,7 +7,8 @@ SELECT is_empty($$
     AND has_function_privilege('nst_worker', p.oid, 'EXECUTE')
     AND p.proname NOT IN ('tekron_queue_clock_notices','tekron_notice_current',
                           'tekron_increment_event_registration_count','claim_tekron_jobs',
-                          'bind_tekron_job','finish_tekron_job')
+                          'bind_tekron_job','finish_tekron_job',
+                          'tekron_cleanup_expired_payment_reservations')
     AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid='pg_policy'::regclass
                     AND d.refclassid='pg_proc'::regclass AND d.refobjid=p.oid)
     AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid='pg_proc'::regclass

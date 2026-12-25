@@ -33,7 +33,7 @@ func TestAdjustPointsRequiresAuth(t *testing.T) {
 		return next
 	})
 
-	req := httptest.NewRequest(http.MethodPost, "/staff/points/adjust", strings.NewReader(`{"eventId":"00000000-0000-0000-0000-000000000001","userId":"00000000-0000-0000-0000-000000000002","points":5,"reason":"bonus"}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/staff/points/adjust", strings.NewReader(`{"eventId":"00000000-0000-0000-0000-000000000001","userId":"00000000-0000-0000-0000-000000000002","points":5,"reason":"bonus"}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)

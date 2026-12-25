@@ -93,7 +93,7 @@ func TestMountRoutesUsesOptAuthnForRegistrationIntents(t *testing.T) {
 	h.MountRoutes(r, authn, optAuthn)
 
 	// Invalid body ensures handler returns 400 before hitting nil DB pool.
-	req := httptest.NewRequest(http.MethodPost, "/registration-intents", strings.NewReader(`{"eventId":"bad"}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/registration-intents", strings.NewReader(`{"eventId":"bad"}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
@@ -108,7 +108,7 @@ func TestMountRoutesUsesOptAuthnForRegistrationIntents(t *testing.T) {
 	}
 
 	// /me/registration-intents/{id} must still use required authn.
-	meReq := httptest.NewRequest(http.MethodGet, "/me/registration-intents/"+uuid.NewString(), nil)
+	meReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/me/registration-intents/"+uuid.NewString(), nil)
 	meRec := httptest.NewRecorder()
 	r.ServeHTTP(meRec, meReq)
 	if !authnCalled || meRec.Code != http.StatusUnauthorized {

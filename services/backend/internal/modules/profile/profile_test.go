@@ -130,7 +130,7 @@ func TestProfileRouteAuthAndInvalidPublicToken(t *testing.T) {
 	h.MountRoutes(r, func(next http.Handler) http.Handler { return next })
 
 	// Invalid public token rejected with 404 before hitting DB.
-	pubReq := httptest.NewRequest(http.MethodGet, "/profiles/public/123", nil)
+	pubReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/profiles/public/123", nil)
 	pubRec := httptest.NewRecorder()
 	r.ServeHTTP(pubRec, pubReq)
 	if pubRec.Code != http.StatusNotFound {
@@ -138,7 +138,7 @@ func TestProfileRouteAuthAndInvalidPublicToken(t *testing.T) {
 	}
 
 	// Unauthenticated PATCH /me/profile rejected with 401.
-	patchReq := httptest.NewRequest(http.MethodPatch, "/me/profile", strings.NewReader(`{"fullName":"Test"}`))
+	patchReq := httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/me/profile", strings.NewReader(`{"fullName":"Test"}`))
 	patchRec := httptest.NewRecorder()
 	r.ServeHTTP(patchRec, patchReq)
 	if patchRec.Code != http.StatusUnauthorized {

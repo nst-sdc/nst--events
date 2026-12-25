@@ -27,7 +27,7 @@ func doJSONReq(t *testing.T, h http.Handler, method, path, token, body string) *
 	} else {
 		bodyReader = strings.NewReader("")
 	}
-	req := httptest.NewRequest(method, path, bodyReader)
+	req := httptest.NewRequestWithContext(t.Context(), method, path, bodyReader)
 	req.Header.Set("X-App-Version", "1.0.0")
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
@@ -482,7 +482,7 @@ func TestPhaseEBusinessDomainsAndRLSEndToEnd(t *testing.T) {
 	fw, _ := mw.CreateFormFile("file", "students.csv")
 	_, _ = fw.Write([]byte("email\ncsv_" + uuid.New().String()[:6] + "@adypu.edu.in\n"))
 	_ = mw.Close()
-	csvReq := httptest.NewRequest(http.MethodPost, "/v1/admin/students/import", &buf)
+	csvReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/admin/students/import", &buf)
 	csvReq.Header.Set("Content-Type", mw.FormDataContentType())
 	csvReq.Header.Set("Authorization", "Bearer "+tokPlatform)
 	csvReq.Header.Set("X-App-Version", "1.0.0")

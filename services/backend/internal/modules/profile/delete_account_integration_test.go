@@ -102,7 +102,7 @@ func TestDeleteAccountGuardrailsAndIdempotencyIntegration(t *testing.T) {
 		payRefund, regRefund, "da_ord_"+uuid.NewString()[:8], "da-idem-"+uuid.NewString())
 
 	doDelete := func(uid uuid.UUID) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodDelete, "/me", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/me", nil)
 		req.Header.Set("X-Test-User", uid.String())
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)

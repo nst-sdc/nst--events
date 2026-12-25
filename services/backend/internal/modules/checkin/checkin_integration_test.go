@@ -143,7 +143,7 @@ func TestStaticTicketQRIntegration(t *testing.T) {
 		if body != nil {
 			_ = json.NewEncoder(&buf).Encode(body)
 		}
-		req := httptest.NewRequest(method, path, &buf)
+		req := httptest.NewRequestWithContext(t.Context(), method, path, &buf)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Test-User", user.String())
 		rr := httptest.NewRecorder()
