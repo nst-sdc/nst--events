@@ -82,7 +82,7 @@ DELETE FROM event_registrations WHERE user_id = :user_id AND event_id = :event_i
 SELECT throws_ok($$ SELECT register_event('00000000-0000-0000-0000-000000000100'::uuid) $$, 'U0006', 'EVENT_LOCKED', 'Locked event rejects registration');
 
 -- Unlock event, set end_time far in past
-UPDATE events SET is_locked = false, end_time = now() - interval '25 hours', registration_start_time = now() - interval '27 hours', registration_end_time = now() - interval '26 hours' WHERE id = :event_id;
+UPDATE events SET is_locked = false, start_time = now() - interval '26 hours', end_time = now() - interval '25 hours', registration_start_time = now() - interval '27 hours', registration_end_time = now() - interval '26 hours' WHERE id = :event_id;
 SELECT throws_ok($$ SELECT register_event('00000000-0000-0000-0000-000000000100'::uuid) $$, 'U0006', 'EVENT_LOCKED', 'Expired event rejects registration');
 
 SELECT * FROM finish();

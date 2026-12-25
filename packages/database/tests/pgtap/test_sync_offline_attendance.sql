@@ -75,7 +75,7 @@ DELETE FROM attendance_records;
 -- Event ended 30 mins ago (now() - 30 minutes). Lock boundary is Event end + 24h.
 -- Test A: Scan = T+1h, Sync = T+72h.
 -- We'll set Event end to now() - 72h.
-UPDATE events SET end_time = now() - interval '72 hours', registration_start_time = now() - interval '74 hours', registration_end_time = now() - interval '73 hours' WHERE id = :event_id;
+UPDATE events SET start_time = now() - interval '73 hours', end_time = now() - interval '72 hours', registration_start_time = now() - interval '74 hours', registration_end_time = now() - interval '73 hours' WHERE id = :event_id;
 UPDATE attendance_sessions SET open_at = now() - interval '74 hours', close_at = now() - interval '47 hours' WHERE id = :session_id;
 -- Lock boundary was 48 hours ago.
 -- Scan = event_end + 1h (i.e. now - 71h)
