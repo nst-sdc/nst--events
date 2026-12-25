@@ -126,6 +126,36 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
+  /auth/mobile/apple:
+    post:
+      operationId: mobileLoginWithApple
+      summary: Exchange Sign in with Apple identity token for mobile session
+      tags: [Auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id_token]
+              properties:
+                id_token:
+                  type: string
+                full_name:
+                  type: string
+      responses:
+        '200':
+          description: Mobile session tokens
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthTokenResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
   /v1/users/me:
     get:
       operationId: getCurrentUser
