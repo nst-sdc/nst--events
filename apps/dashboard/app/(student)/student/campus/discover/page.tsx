@@ -8,7 +8,7 @@ import { apiClient } from '../../../../../lib/api';
 import type { EventsResponse } from '../../../../../hooks/useEvents';
 import { EVENT_TYPES as SHARED_EVENT_TYPES, type EventListItem } from '@nst/shared';
 import { Skeleton } from '../../../../../components/ui/Skeleton';
-import { PosterEventCard } from '../../../../../components/student/home/PosterEventCard';
+import { PosterEventCard, sortEventsForFeed } from '../../../../../components/student/home/PosterEventCard';
 import { EventPreviewModal } from '../../../../../components/student/home/EventPreviewModal';
 
 const EVENT_TYPES = [
@@ -96,7 +96,7 @@ export default function DiscoverPage() {
     router.push(pathname);
   }, [pathname, router]);
 
-  const events = eventsPages?.pages.flatMap((page) => page.data || []) || [];
+  const events = sortEventsForFeed(eventsPages?.pages.flatMap((page) => page.data || []) || []);
   const hasMore = Boolean(hasNextPage);
   const hasActiveFilters = Boolean(queryQ || queryType);
 

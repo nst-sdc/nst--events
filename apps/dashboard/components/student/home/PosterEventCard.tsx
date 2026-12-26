@@ -14,7 +14,42 @@ const POSTER_THEMES = [
   'from-[#14532D] via-[#166534] to-[#2E7D4F]',
 ];
 
-function getStatusPill(event: EventListItem): { label: string; className: string } {
+export function formatEventVenue(locationName?: string | null): string {
+  const trimmed = (locationName ?? '').trim();
+  if (!trimmed) return 'Venue TBA';
+  if (/^([A-Za-z]-?)?\d{2,4}[A-Za-z]?$/.test(trimmed)) {
+    return `Room ${trimmed}`;
+  }
+  return trimmed;
+}
+
+export function getEventStatusPill(event: EventListItem, nowMs: number = Date.now()): { label: string; className: string } {
+  if (event.state === 'CANCELLED') {
+    return {
+      label: 'Cancelled',
+      className: 'bg-red-50 text-red-700 border-red-200 dark:bg-red-500/15 dark:text-red-300 dark:border-red-500/25',
+    };
+  }
+
+  const startMs = event.startTime ? dayjs(event.startTime).valueOf() : NaN;
+  const endMs = event.endTime ? dayjs(event.endTime).valueOf() : NaN;
+  const hasStart = Number.isFinite(startMs);
+  const hasEnd = Number.isFinite(endMs);
+
+  if ((hasEnd && endMs < nowMs) || (!hasEnd && hasStart && startMs < nowMs)) {
+    return {
+      label: 'Ended',
+      className: 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-white/10 dark:text-slate-300 dark:border-white/15',
+    };
+  }
+
+  if (hasStart && hasEnd && startMs <= nowMs && endMs >= nowMs) {
+    return {
+      label: 'Live now',
+      className: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/25',
+    };
+  }
+
   const lockState = event.lock_state ?? (event.isLocked ? 'MANUALLY_LOCKED' : 'UNLOCKED');
   if (lockState !== 'UNLOCKED') {
     return {
@@ -46,6 +81,28 @@ function getStatusPill(event: EventListItem): { label: string; className: string
   }
 }
 
+export function sortEventsForFeed(events: EventListItem[], nowMs: number = Date.now()): EventListItem[] {
+  const bucket = (ev: EventListItem): number => {
+    const startMs = ev.startTime ? dayjs(ev.startTime).valueOf() : NaN;
+    const endMs = ev.endTime ? dayjs(ev.endTime).valueOf() : NaN;
+    const hasStart = Number.isFinite(startMs);
+    const hasEnd = Number.isFinite(endMs);
+    if (ev.state === 'CANCELLED') return 3;
+    if ((hasEnd && endMs < nowMs) || (!hasEnd && hasStart && startMs < nowMs)) return 2;
+    if (hasStart && hasEnd && startMs <= nowMs && endMs >= nowMs) return 0;
+    return 1;
+  };
+  return [...events].sort((a, b) => {
+    const ba = bucket(a);
+    const bb = bucket(b);
+    if (ba !== bb) return ba - bb;
+    const ta = a.startTime ? dayjs(a.startTime).valueOf() : Number.MAX_SAFE_INTEGER;
+    const tb = b.startTime ? dayjs(b.startTime).valueOf() : Number.MAX_SAFE_INTEGER;
+    // Live/upcoming: soonest first; ended/cancelled: most recent first.
+    return ba <= 1 ? ta - tb : tb - ta;
+  });
+}
+
 interface PosterEventCardProps {
   event: EventListItem;
   index: number;
@@ -66,7 +123,10 @@ export function PosterEventCard({
       ? meta.banner_url.trim()
       : typeof meta.bannerUrl === 'string' && meta.bannerUrl.trim()
         ? meta.bannerUrl.trim()
-        : null;
+        : typeof (event as { bannerUrl?: unknown }).bannerUrl === 'string' &&
+            ((event as { bannerUrl?: string }).bannerUrl ?? '').trim()
+          ? ((event as { bannerUrl?: string }).bannerUrl ?? '').trim()
+          : null;
   const bannerUrl = rawBanner;
 
   useEffect(() => {
@@ -76,13 +136,13 @@ export function PosterEventCard({
   const showImage = Boolean(bannerUrl && !imgFailed);
   const gradientClass = POSTER_THEMES[index % POSTER_THEMES.length];
   const categoryLabel = EVENT_TYPE_LABELS[event.eventType] || event.eventType || 'Campus Event';
-  const statusPill = getStatusPill(event);
+  const statusPill = getEventStatusPill(event);
   const dateText = event.startTime ? dayjs(event.startTime).format('DD MMM · h:mm A') : 'TBA';
   const rawDescription =
     (typeof event.description === 'string' ? event.description.trim() : '') ||
     (typeof meta.description === 'string' ? meta.description.trim() : '');
   const description = rawDescription || null;
-  const venue = event.locationName || 'Main Campus';
+  const venue = formatEventVenue(event.locationName);
   const eventCode = `NST / EVENT ${String(index + 1).padStart(3, '0')}`;
 
   return (
@@ -107,7 +167,7 @@ export function PosterEventCard({
             <img
               src={bannerUrl!}
               alt={event.title}
-              loading="lazy"
+              loading={index < 3 ? 'eager' : 'lazy'}
               decoding="async"
               onError={() => setImgFailed(true)}
               className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
@@ -190,23 +250,30 @@ export function PosterEventCard({
             {event.title}
           </h3>
 
-          {description && (
-            <p className="text-[13px] text-[#475467] dark:text-[#94A3B8] leading-relaxed line-clamp-2">
+          {description ? (
+            <p
+              title={description}
+              className="text-[13px] text-[#475467] dark:text-[#94A3B8] leading-relaxed line-clamp-2 min-h-[2.65rem]"
+            >
               {description}
+            </p>
+          ) : (
+            <p className="text-[13px] text-[#94A3B8] dark:text-[#64748B] leading-relaxed italic min-h-[2.65rem]">
+              Open event details for schedule and registration info.
             </p>
           )}
         </div>
 
         {/* Footer Metadata */}
-        <div className="pt-3.5 border-t border-slate-100 dark:border-white/10 flex items-center justify-between gap-3 text-xs">
+        <div className="pt-3.5 border-t border-slate-100 dark:border-white/10 flex items-end justify-between gap-3 text-xs">
           <div className="flex flex-col gap-1 min-w-0 text-[#667085] dark:text-[#94A3B8]">
-            <span className="inline-flex items-center gap-1.5 truncate">
+            <span className="inline-flex items-center gap-1.5">
               <Calendar className="w-3.5 h-3.5 shrink-0 text-[#0057FF] dark:text-[#7AA2FF]" />
               <span className="truncate">{dateText}</span>
             </span>
-            <span className="inline-flex items-center gap-1.5 truncate">
-              <MapPin className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{venue}</span>
+            <span className="inline-flex items-start gap-1.5" title={venue}>
+              <MapPin className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span className="line-clamp-2 break-words">{venue}</span>
             </span>
           </div>
 

@@ -27,7 +27,7 @@ import { useDebounce } from '../../../../hooks/useDebounce';
 import { Skeleton } from '../../../../components/ui/Skeleton';
 import { ErrorState } from '../../../../components/ui/ErrorState';
 import { CampusWeekCard } from '../../../../components/student/home/CampusWeekCard';
-import { PosterEventCard } from '../../../../components/student/home/PosterEventCard';
+import { PosterEventCard, sortEventsForFeed } from '../../../../components/student/home/PosterEventCard';
 import { EventPreviewModal } from '../../../../components/student/home/EventPreviewModal';
 
 dayjs.extend(isBetween);
@@ -230,7 +230,7 @@ export default function StudentHomePage() {
   const formattedFirstName =
     rawFirstName.charAt(0).toUpperCase() + rawFirstName.slice(1).toLowerCase();
 
-  const backendEvents = eventsResponse?.data || [];
+  const backendEvents = sortEventsForFeed(eventsResponse?.data || []);
   const hasActiveFilter = Boolean(debouncedSearch || selectedCategory !== 'ALL');
 
   return (
