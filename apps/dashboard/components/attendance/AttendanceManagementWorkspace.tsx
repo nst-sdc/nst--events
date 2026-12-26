@@ -22,6 +22,7 @@ import {
   useBulkManualAttendance,
   useAttendanceDisputes,
   useResolveAttendanceDispute,
+  useReviewFlaggedAttendance,
   AttendanceDispute,
   AttendanceRosterItem, 
   AttendanceRosterFilter 
@@ -307,6 +308,7 @@ export function AttendanceManagementWorkspace({ eventId }: AttendanceManagementW
   const disputes = useMemo(() => disputesData?.pages.flatMap(p => p.data) || [], [disputesData]);
   const pendingDisputes = useMemo(() => disputes.filter(d => d.status === 'PENDING'), [disputes]);
   const resolveDisputeMutation = useResolveAttendanceDispute(eventId);
+  const reviewFlagged = useReviewFlaggedAttendance(eventId);
 
   const [reviewingDispute, setReviewingDispute] = useState<AttendanceDispute | null>(null);
   const [disputeResolution, setDisputeResolution] = useState<'APPROVED' | 'REJECTED'>('APPROVED');
@@ -880,7 +882,21 @@ export function AttendanceManagementWorkspace({ eventId }: AttendanceManagementW
                       </div>
 
                       {/* Quick Actions (Desktop col-3) */}
-                      <div className="sm:col-span-3 flex items-center sm:justify-end gap-2 mt-2 sm:mt-0">
+                      <div className="sm:col-span-3 flex items-center sm:justify-end gap-2 mt-2 sm:mt-0 flex-wrap">
+                        {auth.canManageAttendance &&
+                          record?.id &&
+                          (record.auditMetadata as Record<string, unknown> | null)?.device_collision_detected === true && (
+                            <button
+                              type="button"
+                              onClick={() => reviewFlagged.mutate(record.id)}
+                              disabled={reviewFlagged.isPending && reviewFlagged.variables === record.id}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-500/40 hover:bg-amber-100 dark:hover:bg-amber-500/25 disabled:opacity-50 cursor-pointer"
+                              title="Clear device collision flag after reviewing"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              <span>{reviewFlagged.isPending && reviewFlagged.variables === record.id ? 'Reviewing…' : 'Mark Reviewed'}</span>
+                            </button>
+                          )}
                         {isExcused ? (
                           <span className="text-xs text-purple-600 dark:text-purple-400 italic">
                             Dispute Protected

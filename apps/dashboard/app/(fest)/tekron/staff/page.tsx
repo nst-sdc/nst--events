@@ -66,6 +66,9 @@ export default function TekronStaffPage() {
   const [newEmail, setNewEmail] = useState('');
   const [newRole, setNewRole] = useState<FestRoleValue>('VOLUNTEER');
   const [newDepartmentId, setNewDepartmentId] = useState('');
+  const [newDeptName, setNewDeptName] = useState('');
+  const [newDeptSlug, setNewDeptSlug] = useState('');
+  const [deptBusy, setDeptBusy] = useState(false);
   const [confirmDeactivateId, setConfirmDeactivateId] = useState<string | null>(null);
   const [rosterBusyId, setRosterBusyId] = useState<string | null>(null);
   const [ticketBusyId, setTicketBusyId] = useState<string | null>(null);
@@ -194,6 +197,45 @@ export default function TekronStaffPage() {
       return map;
     }, new Map<string, string>()).entries()
   ).map(([id, name]) => ({ id, name }));
+
+  const handleCreateDepartment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!festId || !newDeptName.trim()) return;
+    const slug = (newDeptSlug.trim() || newDeptName.trim())
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    if (!slug) {
+      setError('Please enter a valid department name or slug.');
+      return;
+    }
+    setDeptBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await tekronFetch('/v1/staff/departments', {
+        method: 'POST',
+        body: JSON.stringify({
+          festId,
+          name: newDeptName.trim(),
+          slug,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(json?.detail || json?.title || 'Failed to create department.');
+        return;
+      }
+      setNewDeptName('');
+      setNewDeptSlug('');
+      setNotice(`Created department "${json?.name || slug}".`);
+      await loadWorkspace();
+    } catch {
+      setError('Network error while creating department.');
+    } finally {
+      setDeptBusy(false);
+    }
+  };
 
   const handleAddMember = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -580,6 +622,39 @@ export default function TekronStaffPage() {
                   className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500"
                 >
                   Add to Roster
+                </button>
+              </form>
+            )}
+
+            {hasCap('fest.ops') && (
+              <form
+                onSubmit={handleCreateDepartment}
+                className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-950/60 p-3"
+              >
+                <span className="text-xs font-semibold text-zinc-300 mr-1">Create Department:</span>
+                <input
+                  type="text"
+                  required
+                  value={newDeptName}
+                  onChange={(e) => setNewDeptName(e.target.value)}
+                  placeholder="Department name (e.g. Hospitality)"
+                  aria-label="New department name"
+                  className="flex-1 min-w-[180px] rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-white"
+                />
+                <input
+                  type="text"
+                  value={newDeptSlug}
+                  onChange={(e) => setNewDeptSlug(e.target.value)}
+                  placeholder="slug (optional)"
+                  aria-label="New department slug"
+                  className="w-40 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-white font-mono"
+                />
+                <button
+                  type="submit"
+                  disabled={deptBusy || !newDeptName.trim()}
+                  className="rounded-lg border border-blue-500/40 bg-blue-600/20 px-3 py-1.5 text-xs font-semibold text-blue-200 hover:bg-blue-600/30 disabled:opacity-50"
+                >
+                  {deptBusy ? 'Creating…' : 'Add Department'}
                 </button>
               </form>
             )}

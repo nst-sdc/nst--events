@@ -314,3 +314,26 @@ export function useSubmitAttendanceDispute(eventId: string) {
     }
   });
 }
+
+export function useReviewFlaggedAttendance(eventId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (attendanceId: string) => {
+      return apiClient<{
+        id: string;
+        session_id: string;
+        user_id: string;
+        status: string;
+        method: string;
+        audit_metadata: Record<string, unknown> | null;
+      }>(`/v1/attendance/${attendanceId}/review`, {
+        method: 'PATCH',
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['attendance-roster', eventId] });
+      queryClient.invalidateQueries({ queryKey: ['attendance', eventId] });
+      queryClient.invalidateQueries({ queryKey: ['event', eventId] });
+    },
+  });
+}
