@@ -156,7 +156,7 @@ func (h *Handler) getHeadOverview(w http.ResponseWriter, r *http.Request) {
 			       e.start_time, e.end_time, e.max_capacity,
 			       public.tekron_event_active_seat_count(e.id),
 			       public.tekron_event_checked_in_count(e.id),
-			       (SELECT COUNT(*)::int FROM event_staff es WHERE es.event_id = e.id AND es.active = true),
+			       (SELECT COUNT(*)::int FROM event_staff es WHERE es.event_id = e.id AND es.active = true AND (es.expires_at IS NULL OR es.expires_at > now())),
 			       (SELECT COUNT(*)::int FROM audit_logs al WHERE al.entity_id = e.id AND al.action = 'EVENT_TIMINGS_CHANGED')
 			FROM events e
 			JOIN departments d ON d.id = e.department_id

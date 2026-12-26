@@ -363,8 +363,8 @@ const eventDetailStyles = `
   }
 `;
 
-export default function StudentEventDetailPage({ params }: { params: Promise<{ id: string }> | { id: string } }) {
-  const { id: eventId } = 'then' in params ? use(params as Promise<{ id: string }>) : params;
+export default function StudentEventDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id: eventId } = use(params);
   const router = useRouter();
   const { setClubAdminMode, setActiveClubId } = useClubAdmin();
 

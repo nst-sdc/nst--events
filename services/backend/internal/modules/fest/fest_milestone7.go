@@ -270,7 +270,13 @@ func (h *Handler) listStaffAuditLogs(w http.ResponseWriter, r *http.Request) {
 					OR EXISTS (SELECT 1 FROM schedule_items si WHERE si.id = al.entity_id AND si.fest_id = ANY($1::uuid[]))
 					OR EXISTS (SELECT 1 FROM faq_items fi WHERE fi.id = al.entity_id AND fi.fest_id = ANY($1::uuid[]))
 				))
-				OR (al.entity_type = 'TEKRON_RESULT' AND EXISTS (
+				OR (al.entity_type='STAFF_OPERATION' AND EXISTS (
+                    SELECT FROM staff_operations op WHERE op.id=al.entity_id AND op.fest_id=ANY($1::uuid[])
+                ))
+                OR (al.entity_type='EVENT_REGISTRATION' AND al.action LIKE 'STAFF_%' AND EXISTS (
+                    SELECT FROM events e WHERE e.id::text=al.new_state->>'eventId' AND e.fest_id=ANY($1::uuid[]) AND public.tekron_desk_manager(e.id)
+                ))
+                OR (al.entity_type = 'TEKRON_RESULT' AND EXISTS (
 					SELECT 1 FROM fest_results fr JOIN events e ON e.id = fr.event_id
 					WHERE fr.id = al.entity_id AND e.fest_id = ANY($1::uuid[])
 				))

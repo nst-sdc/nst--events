@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/nst-sdc/nst--events/services/backend/internal/database"
 	"github.com/nst-sdc/nst--events/services/backend/internal/database/sqlc"
@@ -226,6 +227,10 @@ func (h *Handler) performCheckIn(w http.ResponseWriter, r *http.Request) {
 		admitErr := tx.QueryRow(ctx, `SELECT id,server_time FROM public.tekron_gate_admit($1,$2,$3,$4,$5)`, eventID, targetRegID, method, body.DeviceID, body.Note).Scan(&ci.ID, &ci.ServerTime)
 		if errors.Is(admitErr, pgx.ErrNoRows) {
 			return httputil.Conflict("ALREADY_CHECKED_IN", alreadyCheckedInMsg)
+		}
+		var gateErr *pgconn.PgError
+		if errors.As(admitErr, &gateErr) && gateErr.Code == "P1002" {
+			return httputil.Conflict("ENTRY_RESTRICTED", "Entry restricted. Refer the participant to the event manager.")
 		}
 		if admitErr != nil {
 			return fmt.Errorf("record check-in: %w", admitErr)

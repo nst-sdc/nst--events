@@ -1,6 +1,7 @@
 'use client';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { sanitizeCsvField } from './csv';
 import React, { useState, useMemo } from 'react';
 import {
   Table,
@@ -55,19 +56,6 @@ import {
 } from '../../../../hooks/useAdminTrafficSecurity';
 
 const { Paragraph } = Typography;
-
-/**
- * Escapes characters that can trigger CSV formula execution in spreadsheet software.
- * Prepends a single quote (') to cells starting with =, +, -, @, tab, or carriage return.
- */
-export function sanitizeCsvField(field: unknown): string {
-  if (field === null || field === undefined) return '""';
-  let str = String(field);
-  if (/^[=+\-@\t\r]/.test(str)) {
-    str = `'${str}`;
-  }
-  return `"${str.replace(/"/g, '""')}"`;
-}
 
 export default function TrafficSecurityAnalyticsPage() {
   const { token } = theme.useToken();

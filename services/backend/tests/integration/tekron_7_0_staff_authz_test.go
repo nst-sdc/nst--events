@@ -3,6 +3,7 @@ package integration
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -224,6 +225,35 @@ func TestTekron70StaffAuthorizationIntegration(t *testing.T) {
 				t.Fatalf("%s: got %d, want %d (body=%s)", tc.name, rec.Code, tc.want, rec.Body.String())
 			}
 		})
+	}
+
+	// Department A check-in access must not spill into a kit-only assignment in B.
+	if _, err := adminPool.Exec(ctx, `UPDATE fest_members SET can_checkin_dept = true
+		WHERE fest_id = $1 AND user_id = $2 AND department_id = $3`, festID, subA, deptA); err != nil {
+		t.Fatalf("delegate check-in: %v", err)
+	}
+	if _, err := adminPool.Exec(ctx, `INSERT INTO event_staff (event_id, user_id, added_by, can_swag)
+		VALUES ($1, $2, $3, true)`, evB, subA, src2); err != nil {
+		t.Fatalf("assign kit distribution: %v", err)
+	}
+	overview := do(subA, http.MethodGet, "/v1/staff/subhead/overview?festSlug="+festSlug, "")
+	var workbench struct {
+		Events []struct {
+			ID         uuid.UUID `json:"id"`
+			CanCheckin bool      `json:"canCheckin"`
+			CanSwag    bool      `json:"canSwag"`
+		} `json:"events"`
+	}
+	if err := json.NewDecoder(overview.Body).Decode(&workbench); err != nil {
+		t.Fatalf("decode workbench: %v", err)
+	}
+	if overview.Code != http.StatusOK || len(workbench.Events) != 2 {
+		t.Fatalf("workbench returned %d with %d events", overview.Code, len(workbench.Events))
+	}
+	for _, event := range workbench.Events {
+		if event.CanCheckin != (event.ID == evA) || event.CanSwag != (event.ID == evB) {
+			t.Fatalf("unexpected gate permissions: %+v", event)
+		}
 	}
 
 	// 5. Immediate revocation: deactivating SUBHEAD immediately denies audit-logs.

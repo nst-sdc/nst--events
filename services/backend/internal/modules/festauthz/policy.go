@@ -162,7 +162,7 @@ func LoadSubject(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (Subject, err
 		SELECT es.event_id, e.fest_id, e.department_id, es.can_checkin, es.can_swag
 		FROM event_staff es
 		JOIN events e ON e.id = es.event_id
-		WHERE es.user_id = $1 AND es.active = true AND e.deleted_at IS NULL
+		WHERE es.user_id = $1 AND es.active = true AND (es.expires_at IS NULL OR es.expires_at > now()) AND e.deleted_at IS NULL
 	`, userID)
 	if err != nil {
 		return subj, err
@@ -405,7 +405,7 @@ func AssignedToEvent(ctx context.Context, tx pgx.Tx, festID uuid.UUID, deptID, e
 	}
 	var ok bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM events e JOIN event_staff a ON a.event_id=e.id
-        WHERE e.id=$1 AND e.fest_id=$2 AND e.department_id=$3 AND e.deleted_at IS NULL AND a.user_id=$4 AND a.active)`,
+        WHERE e.id=$1 AND e.fest_id=$2 AND e.department_id=$3 AND e.deleted_at IS NULL AND a.user_id=$4 AND a.active AND (a.expires_at IS NULL OR a.expires_at>now()))`,
 		eventID, festID, deptID, userID).Scan(&ok)
 	return ok, err
 }

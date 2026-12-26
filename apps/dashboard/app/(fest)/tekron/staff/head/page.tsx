@@ -167,10 +167,10 @@ export default function HeadDepartmentConsolePage() {
         tekronFetch(`/v1/staff/support/tickets?festId=${json.festId}`).then(async (r) => {
           if (r.ok) setTickets((await r.json()).tickets || []);
         }),
-        tekronFetch('/v1/staff/audit-logs').then(async (r) => {
+        tekronFetch(`/v1/staff/audit-logs?festId=${encodeURIComponent(json.festId)}`).then(async (r) => {
           if (r.ok) setAuditLogs(((await r.json()).auditLogs || []).slice(0, 20));
         }),
-        tekronFetch('/v1/staff/refunds').then(async (r) => {
+        tekronFetch(`/v1/staff/refunds?festId=${encodeURIComponent(json.festId)}`).then(async (r) => {
           if (r.ok) setRefunds(((await r.json()).refunds || []).slice(0, 20));
         }),
       ]);
@@ -214,7 +214,13 @@ export default function HeadDepartmentConsolePage() {
 
   const handleSaveTimings = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingEvent) return;
+    if (!editingEvent || savingTiming) return;
+    const startTime = toISOOrNull(newStart);
+    const endTime = toISOOrNull(newEnd);
+    if (!startTime || !endTime || endTime <= startTime || reason.trim().length < 3) {
+      setTimingMsg('Choose an end time after the start and enter a reason of at least three characters.');
+      return;
+    }
     setSavingTiming(true);
     setTimingMsg(null);
     try {
@@ -222,8 +228,8 @@ export default function HeadDepartmentConsolePage() {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          startTime: toISOOrNull(newStart),
-          endTime: toISOOrNull(newEnd),
+          startTime,
+          endTime,
           reason: reason.trim(),
         }),
       });
@@ -234,6 +240,8 @@ export default function HeadDepartmentConsolePage() {
       }
       setEditingEvent(null);
       await loadOverview(true);
+    } catch {
+      setTimingMsg('Unable to confirm the timing change. Refresh the schedule before retrying.');
     } finally {
       setSavingTiming(false);
     }
@@ -604,7 +612,7 @@ export default function HeadDepartmentConsolePage() {
           <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-bold text-white">Global Refund History (Read-Only)</h2>
-              <Link href="/tekron/staff/payments" className="text-[11px] font-medium text-blue-400 hover:underline">
+              <Link href="/tekron/staff/refunds" className="text-[11px] font-medium text-blue-400 hover:underline">
                 View all →
               </Link>
             </div>

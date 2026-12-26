@@ -171,7 +171,7 @@ SELECT id, fest_id, user_id, event_id, email, category, subject, body, status, t
 FROM support_tickets WHERE access_token = $1 LIMIT 1;
 
 -- name: ListFestSupportTickets :many
-SELECT id, fest_id, user_id, event_id, email, category, subject, status, assigned_to, created_at, updated_at
+SELECT id, fest_id, user_id, event_id, email, category, subject, body, status, assigned_to, created_at, updated_at
 FROM support_tickets WHERE fest_id = $1
 ORDER BY created_at DESC LIMIT 100;
 

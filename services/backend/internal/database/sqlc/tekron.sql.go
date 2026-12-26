@@ -968,7 +968,7 @@ func (q *Queries) ListFestSponsors(ctx context.Context, festID uuid.UUID) ([]Spo
 }
 
 const listFestSupportTickets = `-- name: ListFestSupportTickets :many
-SELECT id, fest_id, user_id, event_id, email, category, subject, status, assigned_to, created_at, updated_at
+SELECT id, fest_id, user_id, event_id, email, category, subject, body, status, assigned_to, created_at, updated_at
 FROM support_tickets WHERE fest_id = $1
 ORDER BY created_at DESC LIMIT 100
 `
@@ -981,6 +981,7 @@ type ListFestSupportTicketsRow struct {
 	Email      string              `json:"email"`
 	Category   string              `json:"category"`
 	Subject    string              `json:"subject"`
+	Body       string              `json:"body"`
 	Status     SupportTicketStatus `json:"status"`
 	AssignedTo pgtype.UUID         `json:"assigned_to"`
 	CreatedAt  time.Time           `json:"created_at"`
@@ -1004,6 +1005,7 @@ func (q *Queries) ListFestSupportTickets(ctx context.Context, festID uuid.UUID) 
 			&i.Email,
 			&i.Category,
 			&i.Subject,
+			&i.Body,
 			&i.Status,
 			&i.AssignedTo,
 			&i.CreatedAt,

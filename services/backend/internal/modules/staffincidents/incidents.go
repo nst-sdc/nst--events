@@ -805,6 +805,7 @@ func (h *Handler) assignIncident(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
+		Version    *int   `json:"version"`
 		AssignedTo string `json:"assignedTo"`
 		Note       string `json:"note"`
 	}
@@ -819,11 +820,12 @@ func (h *Handler) assignIncident(w http.ResponseWriter, r *http.Request) {
 	}
 	var newVer int
 	err = database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error {
+		var version int
 		var festID, deptID uuid.UUID
 		var eventID, prevAssigned *uuid.UUID
 		if err := tx.QueryRow(r.Context(), `
-			SELECT fest_id, department_id, event_id, assigned_to FROM staff_incidents WHERE id = $1
-		`, incID).Scan(&festID, &deptID, &eventID, &prevAssigned); err != nil {
+			SELECT fest_id, department_id, event_id, assigned_to, version FROM staff_incidents WHERE id = $1
+		`, incID).Scan(&festID, &deptID, &eventID, &prevAssigned, &version); err != nil {
 			return err
 		}
 		subj, err := festauthz.LoadSubject(r.Context(), tx, userID)
@@ -833,14 +835,20 @@ func (h *Handler) assignIncident(w http.ResponseWriter, r *http.Request) {
 		if !canManageIncident(subj, festID, deptID, eventID) {
 			return errForbidden
 		}
+		if req.Version != nil && *req.Version != version {
+			return errConflict
+		}
 		var targetOK bool
 		if err := tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM fest_members WHERE fest_id = $1 AND user_id = $2 AND active = true)`, festID, assigneeID).Scan(&targetOK); err != nil || !targetOK {
 			return errBadInput
 		}
 		if err := tx.QueryRow(r.Context(), `
 			UPDATE staff_incidents SET assigned_to = $2, version = version + 1, updated_at = NOW()
-			WHERE id = $1 RETURNING version
-		`, incID, assigneeID).Scan(&newVer); err != nil {
+			WHERE id = $1 AND version = $3 RETURNING version
+		`, incID, assigneeID, version).Scan(&newVer); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errConflict
+			}
 			return err
 		}
 		actorRole, _ := primaryRoleForFest(subj, festID)
@@ -856,6 +864,10 @@ func (h *Handler) assignIncident(w http.ResponseWriter, r *http.Request) {
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		httputil.WriteProblem(w, http.StatusNotFound, "INCIDENT_NOT_FOUND", "Incident not found")
+		return
+	}
+	if errors.Is(err, errConflict) {
+		httputil.WriteProblem(w, http.StatusConflict, "VERSION_CONFLICT", "Incident was modified concurrently. Review the latest assignment and try again.")
 		return
 	}
 	if errors.Is(err, errForbidden) {

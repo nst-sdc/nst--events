@@ -102,6 +102,10 @@ func TestTekron13StaffShiftsAuthorizationAttendanceAndRLS(t *testing.T) {
 	}
 	_ = json.Unmarshal(cRec.Body.Bytes(), &created)
 
+	if rec := do(headA, http.MethodPost, "/v1/staff/shifts/"+created.ID+"/assign", `{"assignedTo":"`+volA2.String()+`","version":99}`); rec.Code != http.StatusConflict || !bytes.Contains(rec.Body.Bytes(), []byte("VERSION_CONFLICT")) {
+		t.Fatalf("expected a stale shift assignment to conflict, got %d %s", rec.Code, rec.Body.String())
+	}
+
 	// 2. Overlapping shift for volA rejected -> 409.
 	if rec := do(headA, http.MethodPost, "/v1/staff/shifts", `{"festSlug":"`+festSlug+`","title":"Overlap Attempt","departmentId":"`+deptA.String()+`","assignedTo":"`+volA.String()+`","startsAt":"`+tMidStart+`","endsAt":"`+tMidEnd+`"}`); rec.Code != http.StatusConflict {
 		t.Fatalf("overlapping shift expected 409, got %d %s", rec.Code, rec.Body.String())

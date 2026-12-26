@@ -1,5 +1,6 @@
 'use client';
 
+import {downloadReport} from '@/lib/tekron-csv';
 import Link from 'next/link';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { TekronAuthButton } from '../../../../../components/tekron/TekronAuthButton';
@@ -159,7 +160,7 @@ export default function SRCCommandCentrePage() {
       setState('ready');
 
       const [audRes, supRes] = await Promise.all([
-        tekronFetch('/v1/staff/audit-logs'),
+        tekronFetch(`/v1/staff/audit-logs?festId=${encodeURIComponent(json.festId)}`),
         tekronFetch(`/v1/staff/support/tickets?festId=${json.festId}`),
       ]);
       if (audRes.ok) {
@@ -184,6 +185,12 @@ export default function SRCCommandCentrePage() {
     }, 0);
     return () => window.clearTimeout(id);
   }, [loadOverview]);
+
+  useEffect(() => {
+    if(state!=='ready'||refreshing||editingEvent)return;
+    const timer=setInterval(()=>{if(!document.hidden && navigator.onLine)void loadOverview(true)},30000);
+    return ()=>clearInterval(timer);
+  },[state,refreshing,editingEvent,loadOverview]);
 
   const filteredEvents = useMemo(() => {
     const list = data?.events || [];
@@ -227,7 +234,13 @@ export default function SRCCommandCentrePage() {
 
   const handleSaveTimings = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingEvent) return;
+    if (!editingEvent || savingTiming) return;
+    const startTime = toISOOrNull(newStart);
+    const endTime = toISOOrNull(newEnd);
+    if (!startTime || !endTime || endTime <= startTime || reason.trim().length < 3) {
+      setTimingMsg('Choose an end time after the start and enter a reason of at least three characters.');
+      return;
+    }
     setSavingTiming(true);
     setTimingMsg(null);
     try {
@@ -235,8 +248,8 @@ export default function SRCCommandCentrePage() {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          startTime: toISOOrNull(newStart),
-          endTime: toISOOrNull(newEnd),
+          startTime,
+          endTime,
           reason: reason.trim(),
         }),
       });
@@ -247,6 +260,8 @@ export default function SRCCommandCentrePage() {
       }
       setEditingEvent(null);
       await loadOverview(true);
+    } catch {
+      setTimingMsg('Unable to confirm the timing change. Refresh the schedule before retrying.');
     } finally {
       setSavingTiming(false);
     }
@@ -337,7 +352,7 @@ export default function SRCCommandCentrePage() {
             </Link>
             <h1 className="mt-1 text-3xl font-extrabold tracking-tight text-white">SRC Command Centre</h1>
             <p className="mt-1 text-xs text-slate-400">
-              {data.festName} • Last refreshed {formatDateTime(data.refreshedAt)}
+              {data.festName} • Auto-refresh every 30s • Last refreshed {formatDateTime(data.refreshedAt)}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -466,6 +481,10 @@ export default function SRCCommandCentrePage() {
         <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-lg font-bold text-white">Live Event Operations</h2>
+            <button className="rounded-lg border border-slate-600 p-2 text-sm" onClick={()=>downloadReport('attendance',[
+              ['Event','Department','Registered','Checked in','Capacity','Start'],
+              ...filteredEvents.map(e=>[e.title,e.departmentName,e.registrationCount,e.checkedInCount,e.maxCapacity,e.startTime])
+            ])}>Export filtered CSV</button>
             <div className="flex flex-wrap gap-2">
               <input
                 type="search"
@@ -563,6 +582,7 @@ export default function SRCCommandCentrePage() {
                       <td className="px-4 py-3 text-slate-200">
                         {ev.registrationCount}
                         {ev.maxCapacity ? ` / ${ev.maxCapacity}` : ''}
+                        {ev.maxCapacity && ev.registrationCount >= ev.maxCapacity * 0.9 ? <span className="block text-xs text-amber-300">{ev.registrationCount>=ev.maxCapacity?'Registration capacity reached':'Over 90% registered'}</span> : null}
                       </td>
                       <td className="px-4 py-3 text-slate-200">
                         {ev.checkedInCount} ({ev.attendancePercent}%)

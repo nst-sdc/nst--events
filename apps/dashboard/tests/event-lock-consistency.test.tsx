@@ -157,7 +157,7 @@ describe('Event Lock Consistency (WEB-36A & WEB-50)', () => {
       });
 
       render(
-        <EventDetailPage params={{ id: 'evt_123' } as any} />
+        <EventDetailPage params={Promise.resolve({ id: 'evt_123' })} />
       );
       
       await screen.findByRole('heading', { name: 'Test Event', level: 1 });

@@ -126,10 +126,10 @@ export default function SubheadWorkbenchPage() {
         tekronFetch(`/v1/staff/support/tickets?festId=${json.festId}`).then(async (r) => {
           if (r.ok) setTickets((await r.json()).tickets || []);
         }),
-        tekronFetch('/v1/staff/audit-logs').then(async (r) => {
+        tekronFetch(`/v1/staff/audit-logs?festId=${encodeURIComponent(json.festId)}`).then(async (r) => {
           if (r.ok) setAuditLogs(((await r.json()).auditLogs || []).slice(0, 20));
         }),
-        tekronFetch('/v1/staff/refunds').then(async (r) => {
+        tekronFetch(`/v1/staff/refunds?festId=${encodeURIComponent(json.festId)}`).then(async (r) => {
           if (r.ok) setRefunds(((await r.json()).refunds || []).slice(0, 20));
         }),
       ]);
@@ -332,7 +332,7 @@ export default function SubheadWorkbenchPage() {
               </Link>
             )}
             {canSwag && (
-              <Link href="/tekron/staff/checkin" className="rounded-xl border border-cyan-500/40 bg-cyan-600/15 p-4 hover:border-cyan-400">
+              <Link href="/tekron/staff/checkin?mode=swag" className="rounded-xl border border-cyan-500/40 bg-cyan-600/15 p-4 hover:border-cyan-400">
                 <p className="text-sm font-bold text-white">Swag Distribution →</p>
                 <p className="mt-1 text-xs text-slate-300">Track kit claims for authorised events</p>
               </Link>
@@ -451,7 +451,7 @@ export default function SubheadWorkbenchPage() {
           <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-bold text-white">Global Refund History (Read-Only)</h2>
-              <Link href="/tekron/staff/payments" className="text-[11px] font-medium text-blue-400 hover:underline">
+              <Link href="/tekron/staff/refunds" className="text-[11px] font-medium text-blue-400 hover:underline">
                 View all →
               </Link>
             </div>

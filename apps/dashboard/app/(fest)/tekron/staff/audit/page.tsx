@@ -1,5 +1,6 @@
 'use client';
 
+import { tekronFestId } from '@/lib/tekron-staff';
 import Link from 'next/link';
 import React, { useEffect, useMemo, useState } from 'react';
 import { tekronFetch } from '../../../../../lib/tekron-fetch';
@@ -23,7 +24,9 @@ export default function TekronStaffAuditPage() {
     let active = true;
     const load = async () => {
       try {
-        const res = await tekronFetch('/v1/staff/audit-logs');
+        const festId = await tekronFestId();
+        if (!active) return;
+        const res = await tekronFetch(`/v1/staff/audit-logs?festId=${encodeURIComponent(festId)}`);
         if (!active) return;
         if (res.status === 401) {
           setState('unauthenticated');
@@ -39,6 +42,7 @@ export default function TekronStaffAuditPage() {
           return;
         }
         const json = await res.json();
+        if (!active) return;
         setLogs(Array.isArray(json?.auditLogs) ? json.auditLogs : []);
         setState('ready');
       } catch {

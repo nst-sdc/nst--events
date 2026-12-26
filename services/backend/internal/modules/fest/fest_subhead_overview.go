@@ -91,6 +91,7 @@ func (h *Handler) getSubheadOverview(w http.ResponseWriter, r *http.Request) {
 
 		// Strictly SUBHEAD only (SRC/HEAD use their own consoles; VOLUNTEER forbidden).
 		deptIDs := make([]string, 0, 2)
+		volunteerDepts := make([]string, 0, len(subj.Memberships))
 		seenDept := make(map[uuid.UUID]struct{}, 2)
 		isSubhead := false
 		for _, m := range subj.Memberships {
@@ -100,6 +101,9 @@ func (h *Handler) getSubheadOverview(w http.ResponseWriter, r *http.Request) {
 			isSubhead = true
 			if m.CanManageVolunteers {
 				del.CanManageVolunteers = true
+				if m.DepartmentID != nil {
+					volunteerDepts = append(volunteerDepts, m.DepartmentID.String())
+				}
 			}
 			if m.CanCheckinDept {
 				del.CanCheckinDept = true
@@ -118,9 +122,7 @@ func (h *Handler) getSubheadOverview(w http.ResponseWriter, r *http.Request) {
 			return httputil.Forbidden("SUBHEAD role required for SUBHEAD Operations Workbench")
 		}
 
-		evCheckinMap := make(map[uuid.UUID]bool, 4)
-		evSwagMap := make(map[uuid.UUID]bool, 4)
-		assignedEvIDs := make([]string, 0, 4)
+		assignedEvIDs := make([]string, 0, len(subj.Assignments))
 		for _, a := range subj.Assignments {
 			if a.FestID != festID {
 				continue
@@ -128,11 +130,9 @@ func (h *Handler) getSubheadOverview(w http.ResponseWriter, r *http.Request) {
 			assignedEvIDs = append(assignedEvIDs, a.EventID.String())
 			if a.CanCheckIn {
 				del.HasEventCheckin = true
-				evCheckinMap[a.EventID] = true
 			}
 			if a.CanSwag {
 				del.HasEventSwag = true
-				evSwagMap[a.EventID] = true
 			}
 		}
 
@@ -152,6 +152,9 @@ func (h *Handler) getSubheadOverview(w http.ResponseWriter, r *http.Request) {
 				depts = append(depts, d)
 			}
 			dRows.Close()
+			if err := dRows.Err(); err != nil {
+				return err
+			}
 		}
 
 		now := time.Now().UTC()
@@ -162,7 +165,7 @@ func (h *Handler) getSubheadOverview(w http.ResponseWriter, r *http.Request) {
 				SELECT e.id, e.title, COALESCE(e.slug, ''), e.department_id, COALESCE(d.name, ''),
 				       e.start_time, e.end_time,
 				       public.tekron_event_active_seat_count(e.id),
-				       (SELECT COUNT(*)::int FROM event_staff es WHERE es.event_id = e.id AND es.active = true),
+				       (SELECT COUNT(*)::int FROM event_staff es WHERE es.event_id = e.id AND es.active = true AND (es.expires_at IS NULL OR es.expires_at > now())),
 				       (SELECT COUNT(*)::int FROM audit_logs al WHERE al.entity_id = e.id AND al.action = 'EVENT_TIMINGS_CHANGED')
 				FROM events e
 				LEFT JOIN departments d ON d.id = e.department_id
@@ -196,8 +199,9 @@ func (h *Handler) getSubheadOverview(w http.ResponseWriter, r *http.Request) {
 					ev.Status = "UPCOMING"
 					metrics.UpcomingEvents++
 				}
-				ev.CanCheckin = del.CanCheckinDept || evCheckinMap[ev.ID]
-				ev.CanSwag = del.CanSwagDept || evSwagMap[ev.ID]
+				target := festauthz.Target{FestID: festID, DepartmentID: ev.DepartmentID, EventID: ev.ID}
+				ev.CanCheckin = festauthz.Allow(subj, festauthz.CapCheckIn, target)
+				ev.CanSwag = festauthz.Allow(subj, festauthz.CapManageSwag, target)
 				metrics.AssignedEvents++
 				metrics.TotalRegistrations += ev.RegistrationCount
 				events = append(events, ev)
@@ -209,20 +213,24 @@ func (h *Handler) getSubheadOverview(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// Active volunteer count shown ONLY when can_manage_volunteers is explicitly delegated.
-		if del.CanManageVolunteers && len(deptIDs) > 0 {
-			_ = tx.QueryRow(ctx, `
+		if len(volunteerDepts) > 0 {
+			if err := tx.QueryRow(ctx, `
 				SELECT COUNT(*)::int FROM fest_members
 				WHERE fest_id = $1 AND department_id::text = ANY($2) AND fest_role = 'VOLUNTEER' AND active = true
-			`, festID, deptIDs).Scan(&metrics.ActiveVolunteers)
+			`, festID, volunteerDepts).Scan(&metrics.ActiveVolunteers); err != nil {
+				return err
+			}
 		}
 
 		// Explicit global read-only summaries (NO payment status or totals!).
-		_ = tx.QueryRow(ctx, `
+		if err := tx.QueryRow(ctx, `
 			SELECT COUNT(*)::int FROM support_tickets
 			WHERE fest_id = $1 AND status IN ('OPEN', 'IN_PROGRESS')
-		`, festID).Scan(&metrics.GlobalOpenTickets)
+		`, festID).Scan(&metrics.GlobalOpenTickets); err != nil {
+			return err
+		}
 
-		_ = tx.QueryRow(ctx, `
+		if err := tx.QueryRow(ctx, `
 			SELECT
 				COUNT(*) FILTER (WHERE p.status = 'REFUNDED')::int,
 				COUNT(*) FILTER (WHERE p.status = 'REFUND_PENDING')::int
@@ -230,7 +238,9 @@ func (h *Handler) getSubheadOverview(w http.ResponseWriter, r *http.Request) {
 			JOIN event_registrations r ON r.id = p.registration_id
 			JOIN events e ON e.id = r.event_id
 			WHERE e.fest_id = $1
-		`, festID).Scan(&metrics.GlobalRefunded, &metrics.GlobalRefPending)
+		`, festID).Scan(&metrics.GlobalRefunded, &metrics.GlobalRefPending); err != nil {
+			return err
+		}
 
 		return nil
 	})

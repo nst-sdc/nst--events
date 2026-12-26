@@ -174,6 +174,10 @@ func TestTekron14StaffIncidentsEscalationNotificationsAndRLS(t *testing.T) {
 		Version         int     `json:"version"`
 	}
 	_ = json.Unmarshal(cRec.Body.Bytes(), &created)
+
+	if rec := do(headA, http.MethodPost, "/v1/staff/incidents/"+created.ID+"/assign", `{"assignedTo":"`+headA.String()+`","version":99}`); rec.Code != http.StatusConflict || !bytes.Contains(rec.Body.Bytes(), []byte("VERSION_CONFLICT")) {
+		t.Fatalf("expected a stale incident assignment to conflict, got %d %s", rec.Code, rec.Body.String())
+	}
 	if created.EscalatedToRole == nil || *created.EscalatedToRole != "SRC" {
 		t.Fatalf("expected CRITICAL escalation to SRC, got %v", created.EscalatedToRole)
 	}

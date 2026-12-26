@@ -16,7 +16,7 @@
 | **DEC-01** | Pre-Launch Go Migration Timing | **APPROVED** | Migration proceeds pre-launch |
 | **DEC-02** | Repository Topology | **APPROVED** | Monorepo `services/backend/` (Phase A) |
 | **DEC-03** | Queue Architecture | **APPROVED** | `notification_jobs` + `FOR UPDATE SKIP LOCKED` (Phase G) |
-| **DEC-04** | TOTP Attendance Crypto (`30s` vs `ADR-005`) | **PROPOSED** | **Gate before Phase F** attendance implementation |
+| **DEC-04** | TOTP Attendance Crypto (`30s` vs `ADR-005`) | **APPROVED** | Approved 2026-12-17 (`v1` 30s HMAC, `[0,-1]`, offline disabled + DB revoke) |
 | **DEC-05** | Rate Limiting Across 6 API Replicas | **APPROVED** | Fixed-topology V1 approval (`RATE_LIMIT_REPLICAS=6`) |
 | **DEC-06** | Migration Tooling & Prisma History | **APPROVED** | Prisma Migrate retained as sole authority (Phase B/K) |
 | **DEC-07** | `FACULTY_MENTOR` Dual-Tier Semantics & Dead Routes | **APPROVED** | Approved 2026-12-16 (`GlobalRole` vs `ClubRole` + route cleanup) |
@@ -47,22 +47,14 @@
 - **Implementation Consequences:** Port `worker.ts` claim query and `enqueueNotification` to Go (`pgx` + `sqlc`); remove `pgmq` claims from docs.
 - **Required Tests:** Multi-goroutine `SKIP LOCKED` claim test, stale `PROCESSING` recovery (>5m), `DEAD_LETTER` routing, and `/v1/admin/queue/*` parity.
 
-## DEC-04: TOTP Attendance Crypto (`30s` + `session.qrSecret` vs. `ADR-005`)
-- **Status:** **PROPOSED** *(Gate: must be verified and reconciled with `ADR-005` before Phase F)*
-- **Evidence:** `apps/api/src/modules/attendance/totp.utils.ts:3-68` and `tests/load/lib/totp.js:1-18` implement a custom versioned token (`v1:<sessionId>:<16-char Base64URL HMAC-SHA256>`) with `TOTP_WINDOW_SECONDS = 30`, `±1` window drift, and per-session `session.qrSecret`. Canonical `ADR-005` specifies `15s` and env var `ATTENDANCE_QR_SECRET`.
-- **Technical Rationale:** Retaining `30s` + `session.qrSecret` is **provisional only** (an unapproved migration assumption). Do **not** assume SHA-256 or custom truncation is canonical until verified against mobile/scanner expectations and reconciled with `ADR-005`.
-- **Required Verification Checklist (Before Phase F):**
-  1. HMAC digest algorithm (`SHA-256` in `totp.utils.ts:19` vs any RFC 6238 expectation).
-  2. Secret generation, storage, and encoding (`attendance_sessions.qr_secret` vs `ATTENDANCE_QR_SECRET`).
-  3. Time-step duration (`30s` vs `15s`).
-  4. Number of digits / truncation format (16-char Base64URL string vs RFC 6238 6-digit dynamic truncation).
-  5. Current time-step validation (`floor(nowMs / 30000)`).
-  6. Accepted drift window (`[epoch, epoch-1, epoch+1]`).
-  7. Rejection boundaries (`epoch ± 2`, malformed prefix/parts).
-  8. Constant-time comparison (`crypto/subtle.ConstantTimeCompare`).
-  9. Per-session `attendance_sessions.qr_secret` behavior.
-  10. Compatibility with mobile scanner and `tests/load/lib/totp.js`.
-  11. Formal `ADR-005` reconciliation.
+## DEC-04: Attendance QR Protocol (`30s` + `session.qrSecret` vs. `ADR-005`)
+- **Status:** **APPROVED** *(Approved `2026-12-17` — see [DEC-04-totp-attendance-protocol.md](./DEC-04-totp-attendance-protocol.md))*
+- **Evidence:** `apps/api/src/modules/attendance/totp.utils.ts:3-68`, `apps/api/src/modules/events/events.service.ts:1172`, and `tests/load/lib/totp.js:1-18` implement a custom time-based HMAC-SHA256 QR protocol (`v1:<sessionId>:<16-char Base64URL>`) with `TOTP_WINDOW_SECONDS = 30` and per-session CSPRNG `qr_secret` (UTF-8 bytes).
+- **Approved Decisions:**
+  1. Retain the `v1` custom HMAC-SHA256 QR protocol, per-session CSPRNG `qr_secret`, and `30s` default rotation window; reconcile `ADR-005` (`15s` / `ATTENDANCE_QR_SECRET`) to match.
+  2. Restrict online verification (`POST /v1/attendance/mark`) to `[currentEpoch, currentEpoch - 1]` and reject future (`+1`) epochs.
+  3. Disable unverified student-initiated offline attendance sync by default for V1 (`ATTENDANCE_OFFLINE_SYNC_ENABLED=false`, returning `OFFLINE_SYNC_DISABLED`) and authorize Phase F to add a forward-only Prisma migration revoking `EXECUTE` on `public.sync_offline_attendance(jsonb)` and `public.sync_offline_attendance_v9(jsonb)` from `nst_app` and `nst_worker` while preserving `PUBLIC` revocation. Any future offline attendance feature requires a separate security design and explicit approval.
+- **Required Phase F Tests:** Cross-language Node/Go HMAC vectors, `[0, -1]` acceptance / `+1` & `-2` rejection, multi-replica QR verification, `409 ALREADY_RECORDED` duplicate parity, `OFFLINE_SYNC_DISABLED` API check, and PostgreSQL integration tests verifying effective DB privileges (including function ownership and inherited role memberships) while confirming `mark_attendance_v5` remains functional.
 
 ## DEC-05: Rate Limiting Across 6 API Replicas
 - **Status:** **APPROVED** *(Approved for V1 implementation)*

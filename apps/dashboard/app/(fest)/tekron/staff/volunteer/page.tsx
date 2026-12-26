@@ -221,7 +221,7 @@ export default function VolunteerWorkspacePage() {
             <div className="flex flex-wrap gap-2 pt-1">
               {data.nextAssignment.canCheckin && (
                 <Link
-                  href="/tekron/staff/checkin"
+                  href={`/tekron/staff/checkin?eventId=${encodeURIComponent(data.nextAssignment.eventId)}`}
                   className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-blue-600 px-4 text-sm font-bold text-white hover:bg-blue-500"
                 >
                   Open Check-In Scanner →
@@ -229,7 +229,7 @@ export default function VolunteerWorkspacePage() {
               )}
               {data.nextAssignment.canSwag && (
                 <Link
-                  href="/tekron/staff/checkin"
+                  href={`/tekron/staff/checkin?eventId=${encodeURIComponent(data.nextAssignment.eventId)}`}
                   className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-cyan-500/40 bg-cyan-600/20 px-4 text-sm font-bold text-cyan-200"
                 >
                   Swag Distribution →
@@ -290,7 +290,7 @@ export default function VolunteerWorkspacePage() {
                           <div className="flex flex-wrap gap-2 pt-1">
                             {a.canCheckin && (
                               <Link
-                                href="/tekron/staff/checkin"
+                                href={`/tekron/staff/checkin?eventId=${encodeURIComponent(a.eventId)}`}
                                 className="inline-flex min-h-[40px] items-center rounded-lg bg-blue-600/20 border border-blue-500/40 px-3 text-xs font-semibold text-blue-200"
                               >
                                 Check-In Scanner →
@@ -298,7 +298,7 @@ export default function VolunteerWorkspacePage() {
                             )}
                             {a.canSwag && (
                               <Link
-                                href="/tekron/staff/checkin"
+                                href={`/tekron/staff/checkin?eventId=${encodeURIComponent(a.eventId)}`}
                                 className="inline-flex min-h-[40px] items-center rounded-lg bg-cyan-600/20 border border-cyan-500/40 px-3 text-xs font-semibold text-cyan-200"
                               >
                                 Swag →

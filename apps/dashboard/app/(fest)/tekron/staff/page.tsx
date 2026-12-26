@@ -1,6 +1,8 @@
 'use client';
 
+import { StaffDay } from '@/components/tekron/StaffDay';
 import Link from 'next/link';
+import { staffVisibility, type StaffVisibility } from '@/lib/tekron-staff';
 import React, { useCallback, useEffect, useState } from 'react';
 import { EventStaffManager } from '../../../../components/tekron/EventStaffManager';
 import { TekronAuthButton } from '../../../../components/tekron/TekronAuthButton';
@@ -10,7 +12,7 @@ import { tekronFetch } from '../../../../lib/tekron-fetch';
 interface StaffEventRow {
   id: string;
   title: string;
-  fest_visibility?: string | null;
+  fest_visibility?: StaffVisibility;
   registration_count: number;
 }
 
@@ -42,7 +44,6 @@ interface SupportTicketRow {
   status: string;
   category: string;
   email: string;
-  assignedTo?: string | null;
 }
 
 type FestRoleValue = 'SRC_2YR' | 'SRC_1YR' | 'HEAD' | 'SUBHEAD' | 'VOLUNTEER';
@@ -57,9 +58,13 @@ export default function TekronStaffPage() {
   const [departments, setDepartments] = useState<Array<{ id: string; name: string }>>([]);
   const [rosterScope, setRosterScope] = useState<'FEST' | 'DEPARTMENT' | null>(null);
   const [rosterDepts, setRosterDepts] = useState<string[]>([]);
+  const [departmentIds, setDepartmentIds] = useState<string[]>([]);
+  const [threadLoading, setThreadLoading] = useState(false);
   const [rosterSearch, setRosterSearch] = useState('');
   const [rosterLoading, setRosterLoading] = useState(true);
   const [rosterError, setRosterError] = useState<string | null>(null);
+  const [ticketsFailed, setTicketsFailed] = useState(false);
+  const [eventsFailed, setEventsFailed] = useState(false);
   const [tickets, setTickets] = useState<SupportTicketRow[]>([]);
   const [error, setError] = useState<string | null>(null);
 
@@ -85,7 +90,14 @@ export default function TekronStaffPage() {
     ].filter(Boolean) as FestRoleValue[]
   );
 
+  const selectedRole = appointableRoles.includes(newRole) ? newRole : appointableRoles[0];
+  const needsDepartment = !hasCap('fest.ops') || selectedRole === 'HEAD' || selectedRole === 'SUBHEAD';
+  const canRemove = (role?: string) =>
+    role === 'SRC' || role === 'SRC_2YR' ? hasCap('staff.appoint_src') : appointableRoles.some((r) => r === role);
+
   const loadWorkspace = useCallback(async () => {
+    setRosterLoading(true);
+    setError(null);
     try {
       const headers = { 'X-Client-Platform': 'web', 'X-App-Version': '1.0.0' };
       const festRes = await fetch(`${API_BASE_URL}/v1/fests/tekron`, { headers });
@@ -101,7 +113,7 @@ export default function TekronStaffPage() {
       }
       setFestId(id);
 
-      const rolesRes = await tekronFetch('/v1/staff/me/roles');
+      const rolesRes = await tekronFetch(`/v1/staff/me/roles?festId=${encodeURIComponent(id)}`);
       if (rolesRes.status === 401) {
         setAuthState('unauthenticated');
         return;
@@ -122,21 +134,26 @@ export default function TekronStaffPage() {
         setAuthState('forbidden');
         return;
       }
-      setAuthState('ready');
-
       const requests: Promise<void>[] = [];
       requests.push(
         tekronFetch(`/v1/staff/events?festId=${id}`).then(async (evRes) => {
-          if (evRes.ok) setEvents((await evRes.json()).events || []);
+          if (!evRes.ok) throw new Error('Unable to load staff events.');
+          setEvents((await evRes.json()).events || []);
+          setEventsFailed(false);
+        }).catch(() => {
+          setEvents([]);
+          setEventsFailed(true);
         }),
       );
       if (caps['staff.manage_dept'] || caps['dept.ops'] || caps['fest.ops']) {
         requests.push(
           tekronFetch(`/v1/staff/departments?festId=${id}`).then(async (deptRes) => {
-            if (deptRes.ok) {
-              const deptJson = await deptRes.json();
-              setDepartments(Array.isArray(deptJson?.departments) ? deptJson.departments : []);
-            }
+            if (!deptRes.ok) throw new Error('Departments unavailable');
+            const deptJson = await deptRes.json();
+            setDepartments(Array.isArray(deptJson?.departments) ? deptJson.departments : []);
+          }).catch(() => {
+            setDepartments([]);
+            setError('Unable to load all department names.');
           }),
         );
         requests.push(
@@ -144,12 +161,17 @@ export default function TekronStaffPage() {
             if (rosRes.ok) {
               const rosJson = await rosRes.json();
               setRoster(Array.isArray(rosJson?.members) ? rosJson.members : []);
+              setDepartmentIds(Array.isArray(rosJson?.departmentIds) ? rosJson.departmentIds : []);
               setRosterScope(rosJson?.scope === 'FEST' ? 'FEST' : 'DEPARTMENT');
               setRosterDepts(Array.isArray(rosJson?.departmentNames) ? rosJson.departmentNames : []);
               setRosterError(null);
-            } else if (rosRes.status === 403) {
-              setRosterError('Roster view is restricted to authorised staff.');
+            } else {
+              setRoster([]);
+              setRosterError(rosRes.status === 403 ? 'Roster view is restricted to authorised staff.' : 'Unable to load roster.');
             }
+          }).catch(() => {
+            setRoster([]);
+            setRosterError('Unable to load roster.');
           }),
         );
       } else {
@@ -159,15 +181,21 @@ export default function TekronStaffPage() {
       if (caps['support.manage']) {
         requests.push(
           tekronFetch(`/v1/staff/support/tickets?festId=${id}`).then(async (supRes) => {
-            if (supRes.ok) setTickets((await supRes.json()).tickets || []);
+            if (!supRes.ok) throw new Error('Unable to load support tickets.');
+            setTickets((await supRes.json()).tickets || []);
+            setTicketsFailed(false);
+          }).catch(() => {
+            setTickets([]);
+            setTicketsFailed(true);
           }),
         );
       } else {
         setTickets([]);
       }
       await Promise.all(requests);
+      setAuthState('ready');
     } catch {
-      setError('Unable to load staff workspace. Ensure you are signed in with a CC Google account.');
+      setError('Unable to load staff workspace. Please retry.');
       setAuthState('error');
     } finally {
       setRosterLoading(false);
@@ -193,32 +221,48 @@ export default function TekronStaffPage() {
       if (!map.has(id)) map.set(id, name);
       return map;
     }, new Map<string, string>()).entries()
-  ).map(([id, name]) => ({ id, name }));
+  ).filter(([id]) => rosterScope === 'FEST' || departmentIds.includes(id))
+    .map(([id, name]) => ({ id, name }));
+  const selectedDepartmentId = departmentOptions.some((d) => d.id === newDepartmentId)
+    ? newDepartmentId
+    : needsDepartment && departmentOptions.length === 1 ? departmentOptions[0].id : '';
 
   const handleAddMember = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!festId || !appointableRoles.includes(newRole)) return;
-    setError(null);
-    setNotice(null);
-    const res = await tekronFetch('/v1/staff/roster', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        festId,
-        email: newEmail.trim(),
-        festRole: newRole,
-        ...(newDepartmentId ? { departmentId: newDepartmentId } : {}),
-      }),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      setError(err.detail || 'Failed to add member');
+    if (!festId || !selectedRole || rosterBusyId || (needsDepartment && !selectedDepartmentId)) return;
+    if (roster.some((m) => m.active !== false && m.email.toLowerCase() === newEmail.trim().toLowerCase()
+      && (m.festRole || m.fest_role) === selectedRole && (m.departmentId || '') === selectedDepartmentId)) {
+      setError('This staff member already holds that role in the selected scope.');
       return;
     }
-    setNewEmail('');
-    setNewDepartmentId('');
-    setNotice('Staff member added to roster.');
-    await loadWorkspace();
+    setRosterBusyId('add');
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await tekronFetch('/v1/staff/roster', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          festId,
+          email: newEmail.trim(),
+          festRole: selectedRole,
+          ...(selectedDepartmentId ? { departmentId: selectedDepartmentId } : {}),
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        setError(err.detail || 'Failed to add member');
+        return;
+      }
+      setNewEmail('');
+      setNewDepartmentId('');
+      setNotice('Staff member added to roster.');
+      await loadWorkspace();
+    } catch {
+      setError('Unable to add staff member. Check your connection and retry.');
+    } finally {
+      setRosterBusyId(null);
+    }
   };
 
   const handleDeactivateMember = async (memberId: string) => {
@@ -227,7 +271,7 @@ export default function TekronStaffPage() {
     setError(null);
     setNotice(null);
     try {
-      const res = await tekronFetch(`/v1/staff/roster/${encodeURIComponent(memberId)}`, {
+      const res = await tekronFetch(`/v1/staff/roster/${encodeURIComponent(memberId)}?festId=${encodeURIComponent(festId)}`, {
         method: 'DELETE',
       });
       if (!res.ok) {
@@ -238,6 +282,8 @@ export default function TekronStaffPage() {
       setConfirmDeactivateId(null);
       setNotice('Staff member deactivated.');
       await loadWorkspace();
+    } catch {
+      setError('Unable to deactivate staff member. Check your connection and retry.');
     } finally {
       setRosterBusyId(null);
     }
@@ -261,6 +307,8 @@ export default function TekronStaffPage() {
       }
       setTickets((prev) => prev.map((t) => (t.id === ticketId ? { ...t, status } : t)));
       setNotice(`Ticket status updated to ${status}.`);
+    } catch {
+      setError('Unable to update ticket status. Check your connection and retry.');
     } finally {
       setTicketBusyId(null);
     }
@@ -273,13 +321,18 @@ export default function TekronStaffPage() {
     }
     setExpandedTicketId(ticketId);
     setError(null);
-    const res = await tekronFetch(`/v1/staff/support/tickets/${encodeURIComponent(ticketId)}/messages`);
-    if (!res.ok) {
+    setThreadLoading(true);
+    try {
+      const res = await tekronFetch(`/v1/staff/support/tickets/${encodeURIComponent(ticketId)}/messages`);
+      if (!res.ok) throw new Error('Conversation unavailable');
+      const json = await res.json();
+      setTicketMessages((prev) => ({ ...prev, [ticketId]: Array.isArray(json?.messages) ? json.messages : [] }));
+    } catch {
+      setExpandedTicketId(null);
       setError('Unable to load ticket conversation.');
-      return;
+    } finally {
+      setThreadLoading(false);
     }
-    const json = await res.json();
-    setTicketMessages((prev) => ({ ...prev, [ticketId]: Array.isArray(json?.messages) ? json.messages : [] }));
   };
 
   const handleStaffReply = async (ticketId: string) => {
@@ -298,7 +351,7 @@ export default function TekronStaffPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ body }),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json();
       if (!res.ok) {
         setError(data?.detail || 'Failed to send staff reply.');
         return;
@@ -306,6 +359,8 @@ export default function TekronStaffPage() {
       setTicketMessages((prev) => ({ ...prev, [ticketId]: [...(prev[ticketId] || []), data as TicketMessageRow] }));
       setStaffReplyDrafts((prev) => ({ ...prev, [ticketId]: '' }));
       setNotice('Reply sent.');
+    } catch {
+      setError('Unable to send reply. Check your connection and retry.');
     } finally {
       setTicketBusyId(null);
     }
@@ -317,6 +372,16 @@ export default function TekronStaffPage() {
         <div className="mx-auto max-w-6xl">
           <p className="text-sm text-zinc-400">Checking staff authorisation…</p>
         </div>
+      </main>
+    );
+  }
+
+  if (authState === 'error') {
+    return (
+      <main className="min-h-screen bg-zinc-950 px-6 py-10 text-center text-zinc-100">
+        <p role="alert">{error || 'Unable to verify staff access.'}</p>
+        <button type="button" onClick={() => { setAuthState('loading'); void loadWorkspace(); }}
+          className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold">Retry</button>
       </main>
     );
   }
@@ -366,7 +431,21 @@ export default function TekronStaffPage() {
           </div>
         )}
 
+        {(ticketsFailed || eventsFailed || rosterError) && (
+          <button type="button" disabled={rosterLoading} onClick={() => void loadWorkspace()}
+            className="rounded-lg border border-zinc-700 px-3 py-2 text-sm">Retry loading staff data</button>
+        )}
+
+        <StaffDay manager={hasCap('fest.ops') || hasCap('dept.ops')} />
         <nav aria-label="Staff navigation" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Link href="/tekron/staff/operations" className="rounded-xl border border-cyan-500/40 bg-cyan-600/15 p-4 hover:border-cyan-400">
+            <p className="text-sm font-bold text-white">Staff Operations →</p>
+            <p className="mt-1 text-xs text-zinc-300">Announcements, handovers, requests and supplies</p>
+          </Link>
+          {hasCap('cms.manage')&&<Link href="/tekron/staff/desk" className="rounded-xl border border-cyan-500/40 bg-cyan-600/15 p-4 hover:border-cyan-400">
+            <p className="text-sm font-bold text-white">Participant Desk →</p>
+            <p className="mt-1 text-xs text-zinc-300">Walk-ins, teams, attendance and meal coupons</p>
+          </Link>}
           {hasCap('fest.ops') && (
             <Link
               href="/tekron/staff/src"
@@ -453,7 +532,7 @@ export default function TekronStaffPage() {
           )}
           {hasCap('refund.view_history') && (
             <Link
-              href="/tekron/staff/payments"
+              href="/tekron/staff/refunds"
               className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-4 transition hover:border-zinc-600"
             >
               <p className="text-sm font-bold text-white">Refund History →</p>
@@ -483,7 +562,7 @@ export default function TekronStaffPage() {
               href="#support"
               className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-4 transition hover:border-zinc-600"
             >
-              <p className="text-sm font-bold text-white">Support Tickets ({tickets.length})</p>
+              <p className="text-sm font-bold text-white">Support Tickets {ticketsFailed ? '' : `(${tickets.length})`}</p>
               <p className="mt-1 text-xs text-zinc-400">Review incoming participant queries</p>
             </a>
           )}
@@ -502,10 +581,15 @@ export default function TekronStaffPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-800">
+                {events.length === 0 && (
+                  <tr><td colSpan={4} className="px-4 py-3 text-zinc-400">
+                    {eventsFailed ? 'Unable to load staff events.' : 'No events in your scope.'}
+                  </td></tr>
+                )}
                 {events.map((ev) => (
                   <tr key={ev.id}>
                     <td className="px-4 py-3 font-medium">{ev.title}</td>
-                    <td className="px-4 py-3 text-xs">{ev.fest_visibility || 'HIDDEN'}</td>
+                    <td className="px-4 py-3 text-xs">{staffVisibility(ev.fest_visibility)}</td>
                     <td className="px-4 py-3">{ev.registration_count}</td>
                     <td className="px-4 py-3 text-right text-xs text-zinc-400">
                       {hasCap('event.change_timings') ? 'Timing edits permitted' : 'Read-only'}
@@ -518,7 +602,7 @@ export default function TekronStaffPage() {
         </section>
 
         {(hasCap('staff.manage_dept') || hasCap('dept.ops') || hasCap('fest.ops')) && (
-          <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-4">
+          <section id="roster" className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-lg font-bold text-white">
@@ -538,9 +622,10 @@ export default function TekronStaffPage() {
                 {notice}
               </div>
             )}
-            {appointableRoles.length > 0 && (
+            {appointableRoles.length > 0 && !rosterError && (
               <form onSubmit={handleAddMember} className="flex flex-wrap gap-3">
                 <input
+                  disabled={Boolean(rosterBusyId)}
                   type="email"
                   required
                   value={newEmail}
@@ -549,8 +634,9 @@ export default function TekronStaffPage() {
                   className="flex-1 min-w-[240px] rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
                 />
                 <select
+                  disabled={Boolean(rosterBusyId)}
                   aria-label="Role"
-                  value={appointableRoles.includes(newRole) ? newRole : appointableRoles[0]}
+                  value={selectedRole}
                   onChange={(e) => setNewRole(e.target.value as FestRoleValue)}
                   className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
                 >
@@ -560,14 +646,19 @@ export default function TekronStaffPage() {
                     </option>
                   ))}
                 </select>
+                {needsDepartment && !departmentOptions.length && (
+                  <p className="text-xs text-amber-300">No eligible department available for this role.</p>
+                )}
                 {departmentOptions.length > 0 && (
                   <select
+                    disabled={Boolean(rosterBusyId)}
                     aria-label="Department"
-                    value={newDepartmentId}
+                    value={selectedDepartmentId}
+                    required={needsDepartment}
                     onChange={(e) => setNewDepartmentId(e.target.value)}
                     className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
                   >
-                    <option value="">Fest-wide / Default</option>
+                    <option value="">{needsDepartment ? 'Select department' : 'Fest-wide'}</option>
                     {departmentOptions.map((d) => (
                       <option key={d.id} value={d.id}>
                         {d.name}
@@ -577,6 +668,7 @@ export default function TekronStaffPage() {
                 )}
                 <button
                   type="submit"
+                  disabled={Boolean(rosterBusyId) || rosterLoading || (needsDepartment && !selectedDepartmentId)}
                   className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500"
                 >
                   Add to Roster
@@ -653,12 +745,12 @@ export default function TekronStaffPage() {
                             </td>
                             {appointableRoles.length > 0 && (
                               <td className="px-3 py-2.5 text-right">
-                                {m.active !== false && (
+                                {m.active !== false && canRemove(m.festRole || m.fest_role) && (
                                   confirmDeactivateId === m.id ? (
                                     <span className="inline-flex gap-1.5">
                                       <button
                                         type="button"
-                                        disabled={rosterBusyId === m.id}
+                                        disabled={Boolean(rosterBusyId)}
                                         onClick={() => void handleDeactivateMember(m.id)}
                                         className="rounded bg-red-600 px-2 py-1 text-[11px] font-semibold text-white disabled:opacity-50"
                                       >
@@ -675,6 +767,7 @@ export default function TekronStaffPage() {
                                   ) : (
                                     <button
                                       type="button"
+                                      disabled={Boolean(rosterBusyId)}
                                       onClick={() => setConfirmDeactivateId(m.id)}
                                       className="rounded border border-red-500/40 px-2 py-1 text-[11px] font-semibold text-red-300 hover:bg-red-950/60"
                                     >
@@ -695,15 +788,17 @@ export default function TekronStaffPage() {
           </section>
         )}
 
-        {(hasCap('staff.manage_dept') || hasCap('staff.appoint_volunteer')) && (
-          <EventStaffManager festId={festId} events={events} />
+        {!eventsFailed && (hasCap('staff.manage_dept') || hasCap('staff.appoint_volunteer')) && (
+          <EventStaffManager festId={festId} events={events} departments={departments} />
         )}
 
         {hasCap('support.manage') && (
           <section id="support">
-            <h2 className="text-lg font-bold">Support Inbox ({tickets.length})</h2>
+            <h2 className="text-lg font-bold">Support Inbox {ticketsFailed ? '' : `(${tickets.length})`}</h2>
             <div className="mt-3 space-y-2">
-              {tickets.length === 0 ? (
+              {ticketsFailed ? (
+                <p role="alert" className="text-sm text-red-300">Unable to load support tickets.</p>
+              ) : tickets.length === 0 ? (
                 <p className="text-xs text-zinc-500">No support tickets yet.</p>
               ) : (
                 tickets.map((t) => (
@@ -713,14 +808,14 @@ export default function TekronStaffPage() {
                       <select
                         aria-label={`Status for ${t.subject}`}
                         value={t.status}
-                        disabled={ticketBusyId === t.id}
+                        disabled={Boolean(ticketBusyId)}
                         onChange={(e) => void handleUpdateTicketStatus(t.id, e.target.value)}
                         className="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-100 disabled:opacity-50"
                       >
                         <option value="OPEN">OPEN</option>
                         <option value="IN_PROGRESS">IN_PROGRESS</option>
                         <option value="RESOLVED">RESOLVED</option>
-                        <option value="CLOSED">CLOSED</option>
+                        <option value="WAITING_USER">WAITING_USER</option>
                       </select>
                     </div>
                     <p className="text-xs text-zinc-400">
@@ -729,12 +824,14 @@ export default function TekronStaffPage() {
                     {t.body && <p className="text-xs text-zinc-300">{t.body}</p>}
                     <button
                       type="button"
+                      disabled={threadLoading || Boolean(ticketBusyId)}
                       onClick={() => void toggleTicketThread(t.id)}
                       className="text-xs font-medium text-blue-400 hover:underline"
                     >
                       {expandedTicketId === t.id ? 'Hide Conversation' : 'View / Reply Conversation'}
                     </button>
-                    {expandedTicketId === t.id && (
+                    {expandedTicketId === t.id && threadLoading && <p>Loading conversation…</p>}
+                    {expandedTicketId === t.id && !threadLoading && (
                       <div className="space-y-2 border-t border-zinc-800 pt-2 text-xs">
                         {(ticketMessages[t.id] || []).length === 0 ? (
                           <p className="text-zinc-500">No messages yet.</p>
@@ -760,6 +857,7 @@ export default function TekronStaffPage() {
                           <input
                             type="text"
                             maxLength={2000}
+                            disabled={ticketBusyId === t.id}
                             aria-label={`Reply to ${t.subject}`}
                             placeholder="Write staff reply…"
                             value={staffReplyDrafts[t.id] || ''}
@@ -768,7 +866,7 @@ export default function TekronStaffPage() {
                           />
                           <button
                             type="button"
-                            disabled={ticketBusyId === t.id}
+                            disabled={Boolean(ticketBusyId)}
                             onClick={() => void handleStaffReply(t.id)}
                             className="rounded bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
                           >

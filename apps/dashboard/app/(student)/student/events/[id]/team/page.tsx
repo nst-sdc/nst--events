@@ -11,8 +11,8 @@ import { Modal } from '../../../../../../components/ui/Modal';
 import { TransferLeadershipModal } from './components/TransferLeadershipModal';
 import { isAdministratorAccount } from '../../../../../../lib/auth-helpers';
 
-export default function TeamHubPage({ params }: { params: Promise<{ id: string }> | { id: string } }) {
-  const { id: eventId } = 'then' in params ? use(params as Promise<{ id: string }>) : params;
+export default function TeamHubPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id: eventId } = use(params);
   const router = useRouter();
 
   const { data: event, isLoading: isLoadingEvent } = useEventDetail(eventId);

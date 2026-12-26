@@ -98,7 +98,7 @@ describe('StaffTasksPage', () => {
       if (path === '/v1/fests/tekron') {
         return new Response(JSON.stringify({ fest: { id: 'fest-1' } }), { status: 200 });
       }
-      if (path === '/v1/staff/me/roles') {
+      if (path === '/v1/staff/me/roles?festId=fest-1') {
         return new Response(JSON.stringify(HEAD_ROLES), { status: 200 });
       }
       if (path.includes('/v1/staff/roster')) {
@@ -156,7 +156,7 @@ describe('StaffTasksPage', () => {
       if (path === '/v1/fests/tekron') {
         return new Response(JSON.stringify({ fest: { id: 'fest-1' } }), { status: 200 });
       }
-      if (path === '/v1/staff/me/roles') {
+      if (path === '/v1/staff/me/roles?festId=fest-1') {
         return new Response(JSON.stringify(HEAD_ROLES), { status: 200 });
       }
       if (path.includes('/v1/staff/roster')) {
@@ -200,7 +200,7 @@ describe('StaffTasksPage', () => {
       if (path === '/v1/fests/tekron') {
         return new Response(JSON.stringify({ fest: { id: 'fest-1' } }), { status: 200 });
       }
-      if (path === '/v1/staff/me/roles') {
+      if (path === '/v1/staff/me/roles?festId=fest-1') {
         return new Response(JSON.stringify(HEAD_ROLES), { status: 200 });
       }
       if (path.includes('/v1/staff/roster')) {

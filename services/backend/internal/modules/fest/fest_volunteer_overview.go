@@ -108,7 +108,7 @@ func (h *Handler) getVolunteerOverview(w http.ResponseWriter, r *http.Request) {
 			JOIN events e ON e.id = es.event_id
 			LEFT JOIN departments d ON d.id = e.department_id
 			WHERE es.user_id = $1
-			  AND es.active = true
+			  AND es.active = true AND (es.expires_at IS NULL OR es.expires_at > now())
 			  AND e.fest_id = $2
 			  AND e.deleted_at IS NULL
 			ORDER BY e.start_time ASC
