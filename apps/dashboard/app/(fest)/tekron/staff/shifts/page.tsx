@@ -171,6 +171,7 @@ export default function StaffShiftsPage() {
   const [state, setState] = useState<'loading' | 'unauthenticated' | 'forbidden' | 'ready' | 'error'>('loading');
   const [overview, setOverview] = useState<ShiftOverview | null>(null);
   const [shifts, setShifts] = useState<StaffShift[]>([]);
+  const [myAttendance, setMyAttendance] = useState<ShiftAttendance[]>([]);
   const [tab, setTab] = useState<'mine' | 'manage'>('mine');
   const [view, setView] = useState<'list' | 'calendar'>('list');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -245,6 +246,12 @@ export default function StaffShiftsPage() {
         const j = await listRes.json();
         nextShifts = Array.isArray(j?.shifts) ? j.shifts : [];
         setShifts(nextShifts);
+      }
+
+      const myAttRes = await tekronFetch('/v1/staff/shifts/attendance/my?festSlug=tekron').catch(() => null);
+      if (myAttRes && myAttRes.ok) {
+        const attJson = await myAttRes.json().catch(() => null);
+        setMyAttendance(Array.isArray(attJson?.attendance) ? attJson.attendance : []);
       }
 
       if (ov.canManageShifts && ov.festId) {
@@ -612,6 +619,45 @@ export default function StaffShiftsPage() {
             </div>
           ))}
         </section>
+
+        {myAttendance.length > 0 && (
+          <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-white">My Shift Attendance History</h2>
+              <span className="text-xs text-slate-400">{myAttendance.length} record{myAttendance.length === 1 ? '' : 's'}</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-800 text-slate-400">
+                  <tr>
+                    <th className="py-2 pr-3">Expected Window</th>
+                    <th className="py-2 pr-3">Check-In</th>
+                    <th className="py-2 pr-3">Status</th>
+                    <th className="py-2">Notes</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70">
+                  {myAttendance.slice(0, 10).map((att) => (
+                    <tr key={att.id}>
+                      <td className="py-2 pr-3 text-slate-200">
+                        {new Date(att.expectedStart).toLocaleString()} – {new Date(att.expectedEnd).toLocaleTimeString()}
+                      </td>
+                      <td className="py-2 pr-3 text-slate-400">
+                        {att.checkInAt ? new Date(att.checkInAt).toLocaleString() : '—'}
+                      </td>
+                      <td className="py-2 pr-3">
+                        <span className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold ${ATT_BADGE[att.status] || 'border-slate-700 text-slate-300'}`}>
+                          {att.status}
+                        </span>
+                      </td>
+                      <td className="py-2 text-slate-400">{att.notes || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
 
         {showCreate && overview?.canManageShifts && (
           <form onSubmit={handleCreate} className="grid gap-3 rounded-2xl border border-slate-700 bg-slate-900/90 p-5 sm:grid-cols-2">

@@ -68,3 +68,59 @@ export function useReplayDeadLetter() {
     },
   });
 }
+
+export interface QueueJob {
+  id: string;
+  status: string;
+  priority?: string;
+  attempts: number;
+  attempt_count?: number;
+  payload: unknown;
+  ticket_ids?: string[] | null;
+  idempotency_key?: string | null;
+  last_error: string | null;
+  next_run_at: string;
+  available_at?: string;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface QueueJobsResponse {
+  data: QueueJob[];
+  pagination: {
+    next_cursor: string | null;
+    has_more: boolean;
+  };
+}
+
+export function useQueueJobs(status?: string, limit = 50) {
+  return useQuery<QueueJobsResponse, Error>({
+    queryKey: ['admin-queues', 'jobs', status ?? 'ALL', limit],
+    queryFn: () => {
+      const params = new URLSearchParams();
+      params.set('limit', String(limit));
+      if (status) params.set('status', status);
+      return apiClient(`/v1/admin/queue/jobs?${params.toString()}`);
+    },
+  });
+}
+
+export function useQueueJobDetail(id: string | null) {
+  return useQuery<QueueJob, Error>({
+    queryKey: ['admin-queues', 'job', id],
+    queryFn: () => apiClient(`/v1/admin/queue/jobs/${id}`),
+    enabled: Boolean(id),
+  });
+}
+
+export function useRetryQueueJob() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (id: string) => apiClient(`/v1/admin/queue/jobs/${id}/retry`, { method: 'POST' }),
+    onSuccess: (_data, id) => {
+      queryClient.invalidateQueries({ queryKey: ['admin-queues'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-queues', 'job', id] });
+    },
+  });
+}

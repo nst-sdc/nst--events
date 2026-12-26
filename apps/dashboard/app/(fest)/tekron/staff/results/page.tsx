@@ -76,6 +76,10 @@ export default function TekronStaffResultsPage() {
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
   const [withdrawReason, setWithdrawReason] = useState('');
   const [handoverNotes, setHandoverNotes] = useState<Record<string, string>>({});
+  const [adjUserId, setAdjUserId] = useState('');
+  const [adjPoints, setAdjPoints] = useState('0');
+  const [adjReason, setAdjReason] = useState('');
+  const [adjBusy, setAdjBusy] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -112,6 +116,42 @@ export default function TekronStaffResultsPage() {
   const fetchEventResults = useCallback(() => {
     setReloadTick((t) => t + 1);
   }, []);
+
+  const handleAdjustPoints = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedEventId || !adjUserId || !adjReason.trim()) return;
+    const pts = Number(adjPoints);
+    if (!Number.isInteger(pts) || pts === 0) {
+      setError('Points adjustment must be a non-zero integer.');
+      return;
+    }
+    setAdjBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await tekronFetch('/v1/staff/points/adjust', {
+        method: 'POST',
+        body: JSON.stringify({
+          eventId: selectedEventId,
+          userId: adjUserId,
+          points: pts,
+          reason: adjReason.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data?.detail || data?.title || 'Failed to adjust points (SRC role required).');
+        return;
+      }
+      setNotice(`Adjusted points by ${pts > 0 ? `+${pts}` : pts} for participant.`);
+      setAdjPoints('0');
+      setAdjReason('');
+    } catch {
+      setError('Network error while adjusting points.');
+    } finally {
+      setAdjBusy(false);
+    }
+  };
 
   const changeEvent = (id: string) => {
     setSelectedEventId(id);
@@ -542,6 +582,62 @@ export default function TekronStaffResultsPage() {
                 )}
               </div>
             </div>
+
+            {people.length > 0 && (
+              <form
+                onSubmit={handleAdjustPoints}
+                className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-5 space-y-3"
+              >
+                <div>
+                  <h2 className="text-sm font-bold text-white">Manual Points Adjustment (SRC)</h2>
+                  <p className="text-xs text-zinc-400">
+                    Add or deduct leaderboard points for a participant in this event with an audited reason.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-3">
+                  <select
+                    required
+                    aria-label="Participant for points adjustment"
+                    value={adjUserId}
+                    onChange={(e) => setAdjUserId(e.target.value)}
+                    className="flex-1 min-w-[220px] rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                  >
+                    <option value="">Select participant…</option>
+                    {people.map((p) => (
+                      <option key={p.userId} value={p.userId}>
+                        {p.fullName} ({p.email})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    required
+                    step={1}
+                    aria-label="Points delta"
+                    value={adjPoints}
+                    onChange={(e) => setAdjPoints(e.target.value)}
+                    placeholder="e.g. 50 or -20"
+                    className="w-28 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                  />
+                  <input
+                    type="text"
+                    required
+                    aria-label="Adjustment reason"
+                    value={adjReason}
+                    onChange={(e) => setAdjReason(e.target.value)}
+                    placeholder="Reason for adjustment"
+                    className="flex-1 min-w-[200px] rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                  />
+                  <button
+                    type="submit"
+                    disabled={adjBusy || !adjUserId || !adjReason.trim()}
+                    className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                  >
+                    {adjBusy ? 'Adjusting…' : 'Adjust Points'}
+                  </button>
+                </div>
+              </form>
+            )}
 
             {activeGroup?.status === 'PUBLISHED' && activeGroup.entries.length > 0 && (
               <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-5">
