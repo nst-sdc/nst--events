@@ -14,5 +14,8 @@ CREATE POLICY "Allow members and admins to SELECT club_memberships"
       WHERE u.id = public.current_user_id()
         AND u.global_role = ANY (ARRAY['PLATFORM_ADMIN'::public."GlobalRole", 'FACULTY_ADMIN'::public."GlobalRole"])
     )
+    OR (
+      public.current_user_id() IS NOT NULL
+      AND public.has_club_role(club_id, public.current_user_id(), ARRAY['CLUB_ADMIN'::text])
+    )
   );
-
