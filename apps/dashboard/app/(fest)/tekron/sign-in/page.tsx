@@ -1,11 +1,12 @@
 'use client';
+import { tekronFetch } from '../../../../lib/tekron-fetch';
 import { tekronSignInUrl } from '../../../../lib/tekron-sign-in';
 import s from '../../../../components/tekron/participant.module.css';
 
 import { getAuthErrorHeading, getAuthErrorMessage } from './auth-error';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
-import React, { Suspense, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import React, { Suspense, useEffect, useState } from 'react';
 
 function safeReturnTo(raw: string | null): string {
   if (!raw) return '/tekron/me';
@@ -75,7 +76,7 @@ function SignInCard() {
         {errorMessage && (
           <div
             role="alert"
-            className="mt-5 flex items-start justify-between gap-3 rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-sm leading-relaxed text-red-200"
+            className="mt-5 rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-sm leading-relaxed text-red-200"
           >
             <div className="flex items-start justify-between gap-2">
               <p className="font-semibold text-red-100">{errorHeading}</p>
@@ -93,7 +94,7 @@ function SignInCard() {
         )}
 
         <a href={googleHref} onClick={handleDismiss} className={s.primary}>
-          Continue with Google
+          {errorMessage ? 'Try again with Google' : 'Continue with Google'}
         </a>
 
         <p className="mt-5 text-center text-sm text-[color:var(--muted)]">
