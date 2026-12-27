@@ -388,7 +388,7 @@ func (h *Handler) getMyRegistrations(w http.ResponseWriter, r *http.Request) {
             )
             SELECT er.id, er.event_id, er.user_id, er.team_id,
                 CASE WHEN t.status = 'FORMING' THEN 'FORMING' ELSE er.registration_status::text END, er.registered_at,
-				e.title, e.slug, e.start_time, e.end_time, e.state::text, e.location_name,
+				e.title, e.slug, e.start_time, e.end_time, e.state::text, e.location_name, e.event_type::text, COALESCE(e.metadata->>'banner_url', e.metadata->>'bannerUrl'),
                 CASE WHEN t.id IS NOT NULL THEN jsonb_build_object(
                    'id',t.id,'name',t.name,'leaderId',t.leader_id,'status',t.status,'memberCount',cnt.member_count
                 ) END
@@ -411,7 +411,9 @@ func (h *Handler) getMyRegistrations(w http.ResponseWriter, r *http.Request) {
 			var slug, loc pgtype.Text
 			var regAt, st, et time.Time
 			var team json.RawMessage
-			if sErr := rows.Scan(&id, &eid, &ruid, &teamID, &status, &regAt, &title, &slug, &st, &et, &state, &loc, &team); sErr != nil {
+			var eventType string
+			var banner *string
+			if sErr := rows.Scan(&id, &eid, &ruid, &teamID, &status, &regAt, &title, &slug, &st, &et, &state, &loc, &eventType, &banner, &team); sErr != nil {
 				return sErr
 			}
 			var tID, sVal, lVal any
@@ -440,6 +442,8 @@ func (h *Handler) getMyRegistrations(w http.ResponseWriter, r *http.Request) {
 					"endTime":      et.UTC().Format(time.RFC3339Nano),
 					"state":        state,
 					"locationName": lVal,
+					"eventType":    eventType,
+					"metadata":     map[string]*string{"banner_url": banner},
 				},
 			})
 		}

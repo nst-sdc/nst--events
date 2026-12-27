@@ -3,7 +3,7 @@ import type { MyRegistrationResponse } from '@nst/shared';
 
 export function refreshRegistration(client: QueryClient, eventId: string) {
   for (const queryKey of [
-    ['event-my-registration', eventId], ['event', eventId], ['events', 'list'],
+    ['event-my-registration', eventId], ['event', eventId], ['events', 'list'], ['events', 'discover'],
     ['my-registrations'], ['event-forms', eventId], ['my-attendance', eventId], ['attendance-disputes', eventId], ['dashboard', 'summary'], ['profileValues'],
   ]) {
     void client.invalidateQueries({ queryKey });
