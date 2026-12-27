@@ -57,6 +57,8 @@ export default function AddMemberModal({ clubId, isOpen, onClose }: AddMemberMod
       await addMemberMutation.mutateAsync({
         user_id: values.user_id,
         role: values.role,
+        title: values.title?.trim() || null,
+        branch: values.branch?.trim() || null,
       });
       message.success('Member added successfully');
       form.resetFields();
@@ -129,6 +131,18 @@ export default function AddMemberModal({ clubId, isOpen, onClose }: AddMemberMod
             <Select.Option value="CORE_MEMBER">Core Member</Select.Option>
             <Select.Option value="MEMBER">Member</Select.Option>
           </Select>
+        </Form.Item>
+        <Form.Item
+          name="branch"
+          label="Branch / Track (Optional)"
+        >
+          <Input maxLength={80} placeholder="e.g. Open Source, AI, Cybersecurity" />
+        </Form.Item>
+        <Form.Item
+          name="title"
+          label="Lead Title / Designation (Optional)"
+        >
+          <Input maxLength={80} placeholder="e.g. AI Lead, Open Source Lead" />
         </Form.Item>
       </Form>
     </Modal>

@@ -214,8 +214,8 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var resp map[string]any
-	err = database.WithUserContext(ctx, h.pool, uid, func(q *sqlc.Queries) error {
-		return h.buildClubDetail(ctx, q, clubID, &resp)
+	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, q *sqlc.Queries) error {
+		return h.buildClubDetail(ctx, tx, q, clubID, &resp)
 	})
 	if err != nil {
 		httputil.HandleError(w, err)
@@ -457,7 +457,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var resp map[string]any
-	err = database.WithUserContext(ctx, h.pool, uid, func(q *sqlc.Queries) error {
+	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, q *sqlc.Queries) error {
 		cur, cErr := q.GetClubByID(ctx, clubID)
 		if cErr != nil || cur.DeletedAt.Valid {
 			return httputil.NotFound("Club not found")
@@ -476,7 +476,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 		}); uErr != nil {
 			return uErr
 		}
-		return h.buildClubDetail(ctx, q, clubID, &resp)
+		return h.buildClubDetail(ctx, tx, q, clubID, &resp)
 	})
 	if err != nil {
 		httputil.HandleError(w, err)
@@ -585,8 +585,10 @@ func (h *Handler) addMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		UserID string `json:"user_id"`
-		Role   string `json:"role"`
+		UserID string  `json:"user_id"`
+		Role   string  `json:"role"`
+		Title  *string `json:"title"`
+		Branch *string `json:"branch"`
 	}
 	if err := httputil.DecodeJSON(r, &body); err != nil {
 		httputil.HandleError(w, err)
@@ -597,6 +599,8 @@ func (h *Handler) addMember(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, httputil.BadRequest("valid user_id and role are required"))
 		return
 	}
+	title := normalizeOptionalLabel(body.Title, 80)
+	branch := normalizeOptionalLabel(body.Branch, 80)
 	ctx := r.Context()
 	var added sqlc.AddClubMembershipRow
 	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, q *sqlc.Queries) error {
@@ -619,6 +623,11 @@ func (h *Handler) addMember(w http.ResponseWriter, r *http.Request) {
 		if mErr != nil {
 			return fmt.Errorf("add club membership: %w", mErr)
 		}
+		if title.Valid || branch.Valid {
+			if _, tErr := tx.Exec(ctx, `UPDATE club_memberships SET title = $1, branch = $2, updated_at = now() WHERE id = $3`, title, branch, m.ID); tErr != nil {
+				return fmt.Errorf("set club membership title/branch: %w", tErr)
+			}
+		}
 		added = m
 		return nil
 	})
@@ -630,7 +639,24 @@ func (h *Handler) addMember(w http.ResponseWriter, r *http.Request) {
 		"id":      added.ID.String(),
 		"user_id": added.UserID.String(),
 		"role":    added.Role,
+		"title":   nullableText(title),
+		"branch":  nullableText(branch),
 	})
+}
+
+func normalizeOptionalLabel(raw *string, maxLen int) pgtype.Text {
+	if raw == nil {
+		return pgtype.Text{}
+	}
+	trimmed := strings.TrimSpace(*raw)
+	if trimmed == "" {
+		return pgtype.Text{}
+	}
+	runes := []rune(trimmed)
+	if len(runes) > maxLen {
+		trimmed = string(runes[:maxLen])
+	}
+	return pgtype.Text{String: trimmed, Valid: true}
 }
 
 func (h *Handler) updateMemberRole(w http.ResponseWriter, r *http.Request) {
@@ -650,7 +676,9 @@ func (h *Handler) updateMemberRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Role string `json:"role"`
+		Role   string  `json:"role"`
+		Title  *string `json:"title"`
+		Branch *string `json:"branch"`
 	}
 	if err := httputil.DecodeJSON(r, &body); err != nil {
 		httputil.HandleError(w, err)
@@ -661,7 +689,11 @@ func (h *Handler) updateMemberRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	var updated sqlc.UpdateClubMembershipRoleRow
+	var updatedID uuid.UUID
+	var updatedUID uuid.UUID
+	var updatedRole string
+	var updatedTitle pgtype.Text
+	var updatedBranch pgtype.Text
 	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, q *sqlc.Queries) error {
 		mem, mErr := q.GetActiveClubMembership(ctx, sqlc.GetActiveClubMembershipParams{ClubID: clubID, UserID: targetUID})
 		if mErr != nil {
@@ -673,20 +705,44 @@ func (h *Handler) updateMemberRole(w http.ResponseWriter, r *http.Request) {
 		if authErr := ensureClubMembershipMutationAllowed(ctx, tx, uid, targetUID, mem.Role, body.Role); authErr != nil {
 			return authErr
 		}
-		if guardErr := q.RequireClubSessionGuard(ctx); guardErr != nil {
-			return fmt.Errorf("verify club session guard: %w", guardErr)
+		updatedID = mem.ID
+		updatedUID = targetUID
+		updatedRole = mem.Role
+		if body.Role != mem.Role {
+			if guardErr := q.RequireClubSessionGuard(ctx); guardErr != nil {
+				return fmt.Errorf("verify club session guard: %w", guardErr)
+			}
+			row, uErr := q.UpdateClubMembershipRole(ctx, sqlc.UpdateClubMembershipRoleParams{
+				ID: mem.ID, ClubID: clubID, UserID: targetUID,
+				ExpectedRole: sqlc.ClubRole(mem.Role), NewRole: sqlc.ClubRole(body.Role),
+			})
+			if errors.Is(uErr, pgx.ErrNoRows) {
+				return httputil.Conflict("MEMBERSHIP_CHANGED", "Membership changed during update")
+			}
+			if uErr != nil {
+				return fmt.Errorf("update club role: %w", uErr)
+			}
+			updatedRole = row.Role
 		}
-		row, uErr := q.UpdateClubMembershipRole(ctx, sqlc.UpdateClubMembershipRoleParams{
-			ID: mem.ID, ClubID: clubID, UserID: targetUID,
-			ExpectedRole: sqlc.ClubRole(mem.Role), NewRole: sqlc.ClubRole(body.Role),
-		})
-		if errors.Is(uErr, pgx.ErrNoRows) {
-			return httputil.Conflict("MEMBERSHIP_CHANGED", "Membership changed during update")
+		if body.Title != nil || body.Branch != nil {
+			// Load existing values so updating only one field preserves the other.
+			if sErr := tx.QueryRow(ctx, `SELECT title, branch FROM club_memberships WHERE id = $1`, mem.ID).Scan(&updatedTitle, &updatedBranch); sErr != nil {
+				return fmt.Errorf("load club membership metadata: %w", sErr)
+			}
+			if body.Title != nil {
+				updatedTitle = normalizeOptionalLabel(body.Title, 80)
+			}
+			if body.Branch != nil {
+				updatedBranch = normalizeOptionalLabel(body.Branch, 80)
+			}
+			if _, tErr := tx.Exec(ctx, `UPDATE club_memberships SET title = $1, branch = $2, updated_at = now() WHERE id = $3`, updatedTitle, updatedBranch, mem.ID); tErr != nil {
+				return fmt.Errorf("update club membership title/branch: %w", tErr)
+			}
+		} else {
+			if sErr := tx.QueryRow(ctx, `SELECT title, branch FROM club_memberships WHERE id = $1`, mem.ID).Scan(&updatedTitle, &updatedBranch); sErr != nil {
+				return fmt.Errorf("load club membership metadata: %w", sErr)
+			}
 		}
-		if uErr != nil {
-			return fmt.Errorf("update club role: %w", uErr)
-		}
-		updated = row
 		return nil
 	})
 	if err != nil {
@@ -694,9 +750,11 @@ func (h *Handler) updateMemberRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
-		"id":      updated.ID.String(),
-		"user_id": updated.UserID.String(),
-		"role":    updated.Role,
+		"id":      updatedID.String(),
+		"user_id": updatedUID.String(),
+		"role":    updatedRole,
+		"title":   nullableText(updatedTitle),
+		"branch":  nullableText(updatedBranch),
 	})
 }
 
@@ -749,27 +807,39 @@ func (h *Handler) removeMember(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *Handler) buildClubDetail(ctx context.Context, q *sqlc.Queries, clubID uuid.UUID, out *map[string]any) error {
+func (h *Handler) buildClubDetail(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, clubID uuid.UUID, out *map[string]any) error {
 	club, err := q.GetClubByID(ctx, clubID)
 	if err != nil || club.DeletedAt.Valid {
 		return httputil.NotFound("Club not found")
-	}
-	members, err := q.ListClubMembersWithProfile(ctx, clubID)
-	if err != nil {
-		return err
 	}
 	evCount, err := q.CountClubEvents(ctx, clubID)
 	if err != nil {
 		return err
 	}
-	memDTOs := make([]map[string]any, 0, len(members))
-	for _, m := range members {
+	memRows, err := tx.Query(ctx, `SELECT cm.user_id, cm.role::text, COALESCE(pp.full_name, 'Unknown'), pp.avatar_url, cm.title, cm.branch FROM club_memberships cm LEFT JOIN public_profiles pp ON pp.id = cm.user_id WHERE cm.club_id = $1 AND cm.deleted_at IS NULL`, clubID)
+	if err != nil {
+		return err
+	}
+	defer memRows.Close()
+	memDTOs := make([]map[string]any, 0, 16)
+	for memRows.Next() {
+		var mUserID uuid.UUID
+		var mRole, mFullName string
+		var mAvatar, mTitle, mBranch pgtype.Text
+		if sErr := memRows.Scan(&mUserID, &mRole, &mFullName, &mAvatar, &mTitle, &mBranch); sErr != nil {
+			return sErr
+		}
 		memDTOs = append(memDTOs, map[string]any{
-			"user_id":    m.UserID.String(),
-			"role":       m.Role,
-			"full_name":  m.FullName,
-			"avatar_url": nullableText(m.AvatarUrl),
+			"user_id":    mUserID.String(),
+			"role":       mRole,
+			"full_name":  mFullName,
+			"avatar_url": nullableText(mAvatar),
+			"title":      nullableText(mTitle),
+			"branch":     nullableText(mBranch),
 		})
+	}
+	if rErr := memRows.Err(); rErr != nil {
+		return rErr
 	}
 	*out = map[string]any{
 		"id":          club.ID.String(),

@@ -6943,7 +6943,9 @@ CREATE TABLE public.club_memberships (
     joined_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone,
-    deleted_at timestamp with time zone
+    deleted_at timestamp with time zone,
+    title text,
+    branch text
 );
 
 ALTER TABLE ONLY public.club_memberships FORCE ROW LEVEL SECURITY;

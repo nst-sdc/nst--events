@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { Modal, Form, Select, Typography, message } from 'antd';
+import { Modal, Form, Select, Input, Typography, message } from 'antd';
 import { useUpdateClubMemberRole, ClubMember } from '../../../../hooks/useClubDetail';
 
 const { Text } = Typography;
@@ -20,7 +20,11 @@ export default function ChangeRoleModal({ clubId, member, isOpen, onClose }: Cha
 
   useEffect(() => {
     if (isOpen && member) {
-      form.setFieldsValue({ role: member.role });
+      form.setFieldsValue({
+        role: member.role,
+        branch: member.branch ?? '',
+        title: member.title ?? '',
+      });
     } else {
       form.resetFields();
     }
@@ -30,15 +34,21 @@ export default function ChangeRoleModal({ clubId, member, isOpen, onClose }: Cha
     if (!member) return;
     try {
       const values = await form.validateFields();
-      if (values.role === member.role) {
+      const nextTitle = values.title?.trim() || null;
+      const nextBranch = values.branch?.trim() || null;
+      const prevTitle = member.title?.trim() || null;
+      const prevBranch = member.branch?.trim() || null;
+      if (values.role === member.role && nextTitle === prevTitle && nextBranch === prevBranch) {
         onClose();
         return;
       }
       setLoading(true);
       await updateRoleMutation.mutateAsync({
         role: values.role,
+        title: nextTitle,
+        branch: nextBranch,
       });
-      message.success('Member role updated successfully');
+      message.success('Member updated successfully');
       onClose();
     } catch (err: unknown) {
       if (err instanceof Error) {
@@ -54,7 +64,7 @@ export default function ChangeRoleModal({ clubId, member, isOpen, onClose }: Cha
 
   return (
     <Modal
-      title="Change Club Role"
+      title="Edit Member Role & Branch"
       open={isOpen}
       onOk={handleSubmit}
       onCancel={onClose}
@@ -77,6 +87,18 @@ export default function ChangeRoleModal({ clubId, member, isOpen, onClose }: Cha
             <Select.Option value="CORE_MEMBER">Core Member</Select.Option>
             <Select.Option value="MEMBER">Member</Select.Option>
           </Select>
+        </Form.Item>
+        <Form.Item
+          name="branch"
+          label="Branch / Track (Optional)"
+        >
+          <Input maxLength={80} placeholder="e.g. Open Source, AI, Cybersecurity" />
+        </Form.Item>
+        <Form.Item
+          name="title"
+          label="Lead Title / Designation (Optional)"
+        >
+          <Input maxLength={80} placeholder="e.g. AI Lead, Open Source Lead" />
         </Form.Item>
       </Form>
     </Modal>

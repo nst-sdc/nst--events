@@ -384,8 +384,19 @@ export default function ClubDetailPage({ params }: { params: Promise<{ clubId: s
           title={<Text type="secondary" style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Club Role</Text>}
           key="role"
           dataIndex="role"
-          render={(role: string) => (
-            <Tag color={getRoleColor(role)} style={{ margin: 0, fontSize: 12, fontWeight: 500 }}>{formatRole(role)}</Tag>
+          render={(role: string, record: ClubMember) => (
+            <Space size={6} wrap>
+              <Tag color={getRoleColor(role)} style={{ margin: 0, fontSize: 12, fontWeight: 500 }}>{formatRole(role)}</Tag>
+              {record.title && (
+                <Tag color="cyan" style={{ margin: 0, fontSize: 12, fontWeight: 500 }}>{record.title}</Tag>
+              )}
+              {!record.title && record.branch && (
+                <Tag style={{ margin: 0, fontSize: 12 }}>{record.branch}</Tag>
+              )}
+              {record.title && record.branch && !record.title.toLowerCase().includes(record.branch.toLowerCase()) && (
+                <Text type="secondary" style={{ fontSize: 12 }}>{record.branch}</Text>
+              )}
+            </Space>
           )}
         />
         <Table.Column
@@ -405,7 +416,7 @@ export default function ClubDetailPage({ params }: { params: Promise<{ clubId: s
             if (auth.canChangeMemberRole) {
               items.push({
                 key: 'change-role',
-                label: 'Change Role',
+                label: 'Edit Role & Branch',
                 onClick: () => openChangeRole(record),
               });
             }

@@ -519,9 +519,19 @@ export default function ClubDetailPage() {
                 <div>
                   {rosterMembers.map((member: ClubMember) => (
                     <div key={`${member.user_id}-${member.role}`} className="cd-member-item">
-                      <span style={{ fontFamily: 'var(--font-body)', fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                        {member.full_name}
-                      </span>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                        <span style={{ fontFamily: 'var(--font-body)', fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                          {member.full_name}
+                        </span>
+                        {(member.title || member.branch) && (
+                          <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--text-secondary)' }}>
+                            {member.title || member.branch}
+                            {member.title && member.branch && !member.title.toLowerCase().includes(member.branch.toLowerCase())
+                              ? ` · ${member.branch}`
+                              : ''}
+                          </span>
+                        )}
+                      </div>
                       <span 
                         className="cd-micro"
                         style={{ 

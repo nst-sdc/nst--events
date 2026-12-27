@@ -18,6 +18,8 @@ export const useClubDetail = (clubId: string) => {
 export interface AddClubMemberRequest {
   user_id: string;
   role: ClubRole;
+  title?: string | null;
+  branch?: string | null;
 }
 
 export const useAddClubMember = (clubId: string) => {
@@ -38,6 +40,8 @@ export const useAddClubMember = (clubId: string) => {
 
 export interface UpdateClubMemberRoleRequest {
   role: ClubRole;
+  title?: string | null;
+  branch?: string | null;
 }
 
 export const useUpdateClubMemberRole = (clubId: string, userId: string) => {

@@ -161,6 +161,8 @@ model ClubMembership {
   userId    String    @map("user_id") @db.Uuid
   clubId    String    @map("club_id") @db.Uuid
   role      ClubRole
+  title     String?
+  branch    String?
   joinedAt  DateTime  @default(now()) @map("joined_at") @db.Timestamptz(6)
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime? @updatedAt @map("updated_at") @db.Timestamptz(6)

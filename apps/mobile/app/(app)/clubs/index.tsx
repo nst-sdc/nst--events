@@ -161,7 +161,9 @@ export default function CampusClubsScreen() {
     return sortedMembers.filter(
       (m) =>
         m.full_name?.toLowerCase().includes(q) ||
-        m.role?.toLowerCase().includes(q)
+        m.role?.toLowerCase().includes(q) ||
+        m.title?.toLowerCase().includes(q) ||
+        m.branch?.toLowerCase().includes(q)
     );
   }, [sortedMembers, rosterSearch]);
 
@@ -829,9 +831,19 @@ export default function CampusClubsScreen() {
                               </Text>
                             )}
                           </View>
-                          <Title style={styles.memberName} numberOfLines={1} ellipsizeMode="tail">
-                            {member.full_name}
-                          </Title>
+                          <View style={{ flex: 1 }}>
+                            <Title style={styles.memberName} numberOfLines={1} ellipsizeMode="tail">
+                              {member.full_name}
+                            </Title>
+                            {(member.title || member.branch) && (
+                              <Mono style={{ fontSize: 10, color: theme.colors.onSurfaceVariant }} numberOfLines={1}>
+                                {member.title || member.branch}
+                                {member.title && member.branch && !member.title.toLowerCase().includes(member.branch.toLowerCase())
+                                  ? ` · ${member.branch}`
+                                  : ''}
+                              </Mono>
+                            )}
+                          </View>
                         </View>
                         <View style={styles.memberRoleBadge}>
                           <Mono style={styles.memberRoleText}>[{member.role}]</Mono>

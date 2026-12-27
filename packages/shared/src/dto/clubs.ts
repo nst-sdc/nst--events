@@ -31,6 +31,8 @@ export interface ClubDetailMember {
   role: ClubRole | string;
   full_name: string;
   avatar_url: string | null;
+  title?: string | null;
+  branch?: string | null;
 }
 
 export interface ClubDetail {
