@@ -470,7 +470,7 @@ export default function StaffTasksPage() {
 
   if (state === 'loading') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-12 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-12 text-slate-100">
         <div className="mx-auto max-w-5xl space-y-4">
           <div className="h-9 w-56 animate-pulse rounded bg-slate-800/80" />
           <div className="h-28 animate-pulse rounded-xl border border-slate-800 bg-slate-900/70" />
@@ -481,7 +481,7 @@ export default function StaffTasksPage() {
 
   if (state === 'unauthenticated') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-md space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-8 text-center">
           <h1 className="text-2xl font-bold">Staff Tasks</h1>
           <p className="text-sm text-slate-400">Sign in with your Google account to view your assigned tasks.</p>
@@ -493,7 +493,7 @@ export default function StaffTasksPage() {
 
   if (state === 'forbidden') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-md space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-8 text-center">
           <h1 className="text-xl font-bold text-amber-200">Staff Access Required</h1>
           <p className="text-sm text-slate-300">Active Tekron staff role required to access tasks.</p>
@@ -507,7 +507,7 @@ export default function StaffTasksPage() {
 
   if (state === 'error' || !overview) {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-md space-y-3 rounded-2xl border border-red-500/40 bg-red-500/10 p-8 text-center">
           <h1 className="text-xl font-bold text-red-200">Unable to Load Tasks</h1>
           <p className="text-sm text-slate-300">{error || 'Unexpected error.'}</p>
@@ -520,7 +520,7 @@ export default function StaffTasksPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#060b16] px-4 py-8 text-slate-100 sm:px-6">
+    <main className="bg-[var(--tekron-canvas)] px-4 py-8 text-slate-100 sm:px-6">
       <div className="mx-auto max-w-6xl space-y-6">
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-5">
           <div>
@@ -757,7 +757,7 @@ export default function StaffTasksPage() {
 
       {/* Detail & Status Drawer */}
       {selectedTask && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+        <div role="dialog" aria-modal="true" aria-label={selectedTask.title} className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-6">
             <div className="flex items-start justify-between gap-2">
               <div>

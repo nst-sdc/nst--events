@@ -141,7 +141,7 @@ export default function Operations() {
   );
   const checks = board?.entries.filter((e) => e.kind === 'CHECKLIST') ?? [];
   return (
-    <main className="min-h-screen bg-slate-950 px-4 py-8 text-slate-100">
+    <main className="bg-slate-950 px-4 py-8 text-slate-100">
       <div className="mx-auto max-w-5xl space-y-5">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div>

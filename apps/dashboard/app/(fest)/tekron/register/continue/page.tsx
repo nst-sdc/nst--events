@@ -225,7 +225,7 @@ function ContinueRegistrationContent() {
   if (state === 'MISSING_INTENT' || state === 'EXPIRED') {
     return (
       <main className="mx-auto max-w-xl px-6 py-16 text-center">
-        <div className="rounded-2xl border border-zinc-800 bg-[#0b0f19] p-8">
+        <div className="rounded-2xl border border-zinc-800 bg-[var(--tekron-surface)] p-8">
           <h1 className="text-xl font-bold text-white">
             {state === 'EXPIRED' ? 'Registration session expired' : 'No active registration intent'}
           </h1>
@@ -264,7 +264,7 @@ function ContinueRegistrationContent() {
   if (state === 'ONBOARDING_REQUIRED' && data) {
     return (
       <main className="mx-auto max-w-xl px-6 py-16">
-        <div className="rounded-2xl border border-zinc-800 bg-[#0b0f19] p-6 text-center">
+        <div className="rounded-2xl border border-zinc-800 bg-[var(--tekron-surface)] p-6 text-center">
           <p className="text-xs font-semibold uppercase tracking-widest text-blue-400">
             Step 2 of 3 · {data.event.title}
           </p>
@@ -351,7 +351,7 @@ function ContinueRegistrationContent() {
     <main className="mx-auto max-w-xl px-6 py-12">
       <form
         onSubmit={(e) => void handleConfirmRegistration(e)}
-        className="rounded-2xl border border-zinc-800 bg-[#0b0f19] p-8 shadow-2xl"
+        className="rounded-2xl border border-zinc-800 bg-[var(--tekron-surface)] p-8 shadow-2xl"
       >
         <p className="text-xs font-semibold uppercase tracking-widest text-blue-400">
           Step 3 of 3 · Review &amp; Confirm

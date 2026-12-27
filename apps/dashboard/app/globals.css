@@ -198,4 +198,22 @@ html.light .ant-picker {
   border-color: #CBD5E1 !important;
 }
 
+/* Tekron 3.0 Unified Dark-Pro Design Tokens */
+:root,
+.dark {
+  --tekron-canvas: #070B14;
+  --tekron-surface: #0E1422;
+  --tekron-surface-raised: #141C2E;
+  --tekron-surface-glass: rgba(7, 11, 20, 0.82);
+  --tekron-border: rgba(255, 255, 255, 0.08);
+  --tekron-border-strong: rgba(255, 255, 255, 0.16);
+  --tekron-text-primary: #F8FAFC;
+  --tekron-text-secondary: #CBD5E1;
+  --tekron-text-muted: #94A3B8;
+  --tekron-accent: #3B82F6;
+  --tekron-accent-hover: #60A5FA;
+  --tekron-accent-soft: rgba(59, 130, 246, 0.14);
+  --tekron-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.45), 0 12px 32px -16px rgba(0, 0, 0, 0.65);
+}
+
 

@@ -31,6 +31,15 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
 
   useEffect(() => {
     if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
+  useEffect(() => {
+    if (!open) return;
     let active = true;
     setLoading(true);
     setError(null);
@@ -167,14 +176,19 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-lg rounded-2xl border border-zinc-800 bg-zinc-900 p-6 text-zinc-100 shadow-2xl">
-        <div className="flex items-start justify-between gap-4 border-b border-zinc-800 pb-4">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={mode === 'terms' ? 'Updated Terms and Conditions' : 'Complete Participant Profile'}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+    >
+      <div className="w-full max-w-lg rounded-2xl border border-[var(--tekron-border-strong)] bg-[var(--tekron-surface)] p-6 text-[var(--tekron-text-primary)] shadow-[var(--tekron-shadow-card)]">
+        <div className="flex items-start justify-between gap-4 border-b border-[var(--tekron-border)] pb-4">
           <div>
-            <h2 className="text-xl font-bold text-white">
+            <h2 className="text-xl font-bold tracking-tight text-white">
               {mode === 'terms' ? 'Updated Terms & Conditions' : 'Complete Participant Profile'}
             </h2>
-            <p className="mt-1 text-xs text-zinc-400">
+            <p className="mt-1 text-xs text-[var(--tekron-text-muted)]">
               {mode === 'terms'
                 ? `Please review and accept Terms v${termsVersion} before registering.`
                 : 'Required once before registering for any Tekron 3.0 event.'}
@@ -183,14 +197,18 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-zinc-700 px-2.5 py-1 text-xs text-zinc-300 hover:bg-zinc-800"
+            className="rounded-xl border border-[var(--tekron-border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--tekron-text-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tekron-accent)] motion-reduce:transition-none"
           >
             Close
           </button>
         </div>
 
         {loading ? (
-          <div className="py-10 text-center text-sm text-zinc-400">Loading your details…</div>
+          <div className="mt-5 space-y-4 py-2" aria-label="Loading profile details">
+            <div className="h-10 w-full animate-pulse rounded-xl bg-white/[0.06] motion-reduce:animate-none" />
+            <div className="h-10 w-full animate-pulse rounded-xl bg-white/[0.06] motion-reduce:animate-none" />
+            <div className="h-10 w-2/3 animate-pulse rounded-xl bg-white/[0.06] motion-reduce:animate-none" />
+          </div>
         ) : (
           <form onSubmit={handleSubmit} className="mt-5 space-y-4">
             {error && (

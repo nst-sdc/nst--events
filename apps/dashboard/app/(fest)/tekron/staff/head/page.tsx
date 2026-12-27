@@ -249,7 +249,7 @@ export default function HeadDepartmentConsolePage() {
 
   if (state === 'loading') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-12 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-12 text-slate-100">
         <div className="mx-auto max-w-7xl space-y-4">
           <div className="h-10 w-72 animate-pulse rounded bg-slate-800/80" />
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
@@ -264,7 +264,7 @@ export default function HeadDepartmentConsolePage() {
 
   if (state === 'unauthenticated') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-lg space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-8 text-center">
           <h1 className="text-2xl font-bold">HEAD Department Console</h1>
           <p className="text-sm text-slate-400">Sign in with your Google account to manage your department.</p>
@@ -276,7 +276,7 @@ export default function HeadDepartmentConsolePage() {
 
   if (state === 'forbidden') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-lg space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-8 text-center">
           <h1 className="text-xl font-bold text-amber-200">HEAD Access Required</h1>
           <p className="text-sm text-slate-300">
@@ -292,7 +292,7 @@ export default function HeadDepartmentConsolePage() {
 
   if (state === 'error' || !data) {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-lg space-y-3 rounded-2xl border border-red-500/40 bg-red-500/10 p-8 text-center">
           <h1 className="text-xl font-bold text-red-200">Unable to Load Console</h1>
           <p className="text-sm text-slate-300">{error || 'Unexpected error occurred.'}</p>
@@ -319,7 +319,7 @@ export default function HeadDepartmentConsolePage() {
   ];
 
   return (
-    <main className="min-h-screen bg-[#060b16] px-4 py-8 text-slate-100 sm:px-6 lg:px-8">
+    <main className="bg-[var(--tekron-canvas)] px-4 py-8 text-slate-100 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-7xl space-y-8">
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-6">
           <div>
@@ -633,7 +633,7 @@ export default function HeadDepartmentConsolePage() {
 
       {/* Timing Change Modal */}
       {editingEvent && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+        <div role="dialog" aria-modal="true" aria-label="Change Event Timings" className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <form onSubmit={handleSaveTimings} className="w-full max-w-md space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-6">
             <h3 className="text-lg font-bold text-white">Change Event Timings</h3>
             <p className="text-xs text-slate-400">

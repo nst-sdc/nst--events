@@ -83,7 +83,7 @@ export default async function TekronPublicProfilePage({
 
   return (
     <main className="mx-auto max-w-2xl px-4 py-12 sm:px-6">
-      <article className="rounded-2xl border border-zinc-800 bg-[#0b0f19] p-6 text-zinc-100 shadow-xl sm:p-8">
+      <article className="rounded-2xl border border-zinc-800 bg-[var(--tekron-surface)] p-6 text-zinc-100 shadow-xl sm:p-8">
         <div className="flex flex-col items-center gap-4 border-b border-zinc-800 pb-6 text-center sm:flex-row sm:items-start sm:text-left">
           <ProfileAvatar
             src={photo}

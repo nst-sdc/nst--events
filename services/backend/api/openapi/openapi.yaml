@@ -7020,14 +7020,14 @@ components:
         userId: { type: string, format: uuid }
         canCheckin: { type: boolean }
         canSwag: { type: boolean }
-        expiresAt: { type: string, format: date-time, nullable: true }
+        expiresAt: { type: [string, 'null'], format: date-time }
     StaffOpsPost:
       type: object
       required: [title, detail, departmentId, quantity, kind]
       properties:
         title: { type: string }
         detail: { type: string }
-        departmentId: { type: string, format: uuid, nullable: true }
+        departmentId: { type: [string, 'null'], format: uuid }
         quantity: { type: integer }
         kind: { type: string, enum: [NOTICE, URGENT, CHECKLIST, INVENTORY, HANDOVER, HELP, BREAK, APPROVAL, REPLACEMENT] }
     StaffOpsRow:
@@ -7036,7 +7036,7 @@ components:
       properties:
         title: { type: string }
         detail: { type: string }
-        departmentId: { type: string, format: uuid, nullable: true }
+        departmentId: { type: [string, 'null'], format: uuid }
         quantity: { type: integer }
         kind: { type: string, enum: [NOTICE, URGENT, CHECKLIST, INVENTORY, HANDOVER, HELP, BREAK, APPROVAL, REPLACEMENT] }
         id: { type: string, format: uuid }
@@ -7052,7 +7052,7 @@ components:
       type: object
       required: [id, name, manager]
       properties:
-        id: { type: string, format: uuid, nullable: true }
+        id: { type: [string, 'null'], format: uuid }
         name: { type: string }
         manager: { type: boolean }
     StaffOpsBoard:
@@ -7089,12 +7089,12 @@ components:
         ticket: { type: string }
         status: { type: string }
         team: { type: string }
-        checked: { type: string, format: date-time, nullable: true }
+        checked: { type: [string, 'null'], format: date-time }
         gate: { type: string }
         meal: { type: boolean }
         exited: { type: boolean }
-        position: { type: integer, nullable: true }
-        capacity: { type: integer, nullable: true }
+        position: { type: [integer, 'null'] }
+        capacity: { type: [integer, 'null'] }
         canPromote: { type: boolean }
         review: { type: string }
         reason: { type: string }

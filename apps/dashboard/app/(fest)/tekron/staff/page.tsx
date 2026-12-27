@@ -368,7 +368,7 @@ export default function TekronStaffPage() {
 
   if (authState === 'loading') {
     return (
-      <main className="min-h-screen bg-zinc-950 px-6 py-10 text-zinc-100">
+      <main className="bg-zinc-950 px-6 py-10 text-zinc-100">
         <div className="mx-auto max-w-6xl">
           <p className="text-sm text-zinc-400">Checking staff authorisation…</p>
         </div>
@@ -378,7 +378,7 @@ export default function TekronStaffPage() {
 
   if (authState === 'error') {
     return (
-      <main className="min-h-screen bg-zinc-950 px-6 py-10 text-center text-zinc-100">
+      <main className="bg-zinc-950 px-6 py-10 text-center text-zinc-100">
         <p role="alert">{error || 'Unable to verify staff access.'}</p>
         <button type="button" onClick={() => { setAuthState('loading'); void loadWorkspace(); }}
           className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold">Retry</button>
@@ -388,7 +388,7 @@ export default function TekronStaffPage() {
 
   if (authState === 'unauthenticated') {
     return (
-      <main className="min-h-screen bg-zinc-950 px-6 py-10 text-zinc-100">
+      <main className="bg-zinc-950 px-6 py-10 text-zinc-100">
         <div className="mx-auto max-w-xl space-y-4 rounded-xl border border-zinc-800 bg-zinc-900/60 p-8 text-center">
           <h1 className="text-2xl font-bold">Tekron Staff Portal</h1>
           <p className="text-sm text-zinc-400">Sign in with your Google account to access your authorised tools.</p>
@@ -400,7 +400,7 @@ export default function TekronStaffPage() {
 
   if (authState === 'forbidden') {
     return (
-      <main className="min-h-screen bg-zinc-950 px-6 py-10 text-zinc-100">
+      <main className="bg-zinc-950 px-6 py-10 text-zinc-100">
         <div className="mx-auto max-w-xl space-y-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-8 text-center">
           <h1 className="text-xl font-bold text-amber-200">No Staff Access</h1>
           <p className="text-sm text-zinc-300">Your account does not hold an active Tekron organiser role.</p>
@@ -413,7 +413,7 @@ export default function TekronStaffPage() {
   }
 
   return (
-    <main className="min-h-screen bg-zinc-950 px-6 py-10 text-zinc-100">
+    <main className="bg-zinc-950 px-6 py-10 text-zinc-100">
       <div className="mx-auto max-w-6xl space-y-10">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800 pb-6">
           <div>

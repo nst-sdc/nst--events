@@ -1,139 +1,61 @@
-## UI Audit Report — 2026-12-13
+## Tekron UI/UX Audit Report — 2026-12-27
 
-### Score: 6.5 / 10
+Scope: **48 TSX files** across `apps/dashboard/app/(fest)/tekron/**`, `apps/dashboard/app/(fest)/verify/[id]/page.tsx`, and `apps/dashboard/components/tekron/**` on branch `tekron` (`b97ed56`).
+
+### Score: 5.4 / 10
 
 | Category           | Score | Notes |
-|--------------------|-------|-------|
-| Visual Hierarchy   | 7.5/10 | Redesigned hubs (`/student/home`, `/students`, `/projects`, `/my/profile`, `/student/manage/*`) have crisp midnight-navy heroes and clear card hierarchy, but unmigrated detail pages and modals still clash with Neo-Brutalist boxes. |
-| Typography         | 7.0/10 | Redesigned pages use clean `Plus Jakarta Sans` / `Inter` + `JetBrains Mono` accents; legacy pages still inline `Syne`, all-caps monospace headers, and `[BRACKETED]` labels. |
-| Depth & Layering   | 6.0/10 | Shared `Modal.tsx`, `ConfirmDialog.tsx`, and detail pages still use `border-3 border-black` + `shadow-[10px_10px_0px_#0057FF]` hard offset shadows on top of rounded modern pages. |
-| Interactive States | 7.0/10 | Global `:focus-visible` outline is present in `globals.css`; most redesigned buttons have hover/disabled states, though legacy `<style>` blocks omit `:focus-visible` and `:active` feedback. |
-| Responsiveness     | 7.5/10 | Verified pages pass `390x844` with 0 horizontal overflow; remaining wide tables/calendars (`StudentCalendarView`, `manage/*/registrations`) still need mobile card/scroll polish. |
-| Accessibility      | 7.0/10 | Form label associations (`htmlFor`/`id`) fixed on `/students`, `/my/profile`, and `/student/manage/events/create`; `Modal.tsx` still lacks focus trapping and `aria-labelledby`. |
-| Motion             | 5.5/10 | Only `student/home/page.tsx` includes a `@media (prefers-reduced-motion: reduce)` guard; `Modal.tsx` and other animated surfaces do not guard reduced motion. |
+|--------------------|------:|-------|
+| Visual Hierarchy   | 6 / 10 | Hero and staff overview cards exist, but **17/17** staff pages nest their own `min-h-screen` wrapper and repeat `← Back to Staff Portal` headers inside `staff/layout.tsx`. Nine competing `max-w-*` widths fragment rhythm. |
+| Typography         | 6 / 10 | **80** arbitrary `text-[Npx]` micro-sizes instead of scale tokens; headings lack consistent `tracking-tight` / `leading-tight` hierarchy across participant vs staff pages. |
+| Depth & Layering   | 4 / 10 | Severe palette split: **34** `zinc-*` files vs **13** `slate-*` files (**1** mixes both), **77** hardcoded hex classes (`#05070c`, `#07090f`, `#0b0f19`, `#060b16`, `#0b1222`), and split accents (`blue` 349× vs `cyan` 76×, `red` 173× vs `rose` 67×). Cards are mostly flat `border-zinc-800` boxes without layered elevation or ambient surface separation. |
+| Interactive States | 4 / 10 | Only **10** `focus-visible:` utilities across 48 files (**0** `focus:ring`). **26** `<button>` elements omit explicit `type`. Navigation drawer uses raw Unicode glyphs (`✕` / `☰`) instead of icons. |
+| Responsiveness     | 6 / 10 | Generally solid grids, but `app/(fest)/tekron/page.tsx` renders a `<table>` without an `overflow-x-auto` container, risking horizontal overflow on small viewports. Staff sidebar (`w-48`) feels cramped with un-iconified text links. |
+| Accessibility      | 5 / 10 | Good `aria-label` adoption (**98**), but **7 of 12** `fixed inset-0` modals (`head`, `incidents`, `shifts`, `src`, `tasks`, `OnboardingModal`, `TicketQRModal`) lack `role="dialog"`. Staff layout Search/Inbox/Close buttons lack `type="button"` and `focus-visible` outlines. |
+| Motion             | 5 / 10 | Only **7** files use `animate-pulse` skeletons while **10+** views render raw `"Loading…"` text causing layout shift. **12** files use `transition*` without `motion-reduce:` guards. |
 
----
+### Top 5 Highest-ROI Improvements (Before / After)
 
-### What's Remaining in the Redesign
-
-1. **Shared Primitives & Modals (Highest ROI — affects every redesigned page):**
-   - `apps/dashboard/components/ui/Modal.tsx` (sharp `border-3`, `shadow-[10px_10px_0px_#0057FF]`, `Syne` uppercase header)
-   - `apps/dashboard/components/ui/ConfirmDialog.tsx`
-   - `apps/dashboard/components/notifications/StudentNotificationPopover.tsx`
-   - `apps/dashboard/components/public/EventRegistrationHandoff.tsx`
-   - `apps/dashboard/components/results/ResultReportModal.tsx`
-   - `apps/dashboard/components/projects/ProjectCaseStudySections.tsx`, `ProjectCoverBanner.tsx`, `ProjectMediaGallery.tsx`
-   - `apps/dashboard/components/student/StudentEventFormModal.tsx`, `StudentEventFormFieldsConfigModal.tsx`, `StudentFormResponsesModal.tsx`, `StudentFormStudio.tsx`, `StudentRegistrationResponsesModal.tsx`
-   - `apps/dashboard/components/attendance/AttendanceManagementWorkspace.tsx`
-   - `apps/dashboard/components/forms/DynamicFieldInput.tsx`
-   - `apps/dashboard/components/layout/ClubAdminToggle.tsx`
-
-2. **Public & Root Pages:**
-   - `apps/dashboard/app/page.tsx` (root landing page)
-   - `apps/dashboard/app/(public)/event/[slug]/page.tsx` (public event detail)
-   - `apps/dashboard/app/(public)/event/[slug]/results/page.tsx` (public event results)
-   - `apps/dashboard/app/(public)/projects/[slug]/page.tsx`, `edit/page.tsx`, `submit/page.tsx`
-   - `apps/dashboard/app/(public)/my/projects/page.tsx`
-   - `apps/dashboard/app/not-found.tsx`, `app/redirect/page.tsx`
-
-3. **Student Detail, Team, Club & Notifications Pages:**
-   - `apps/dashboard/app/(student)/student/events/[id]/page.tsx` + `components/AttendanceDisputeModal.tsx` + `components/TeamGatewayModal.tsx`
-   - `apps/dashboard/app/(student)/student/events/[id]/team/page.tsx` + `components/TransferLeadershipModal.tsx`
-   - `apps/dashboard/app/(student)/student/events/components/StudentCalendarView.tsx`
-   - `apps/dashboard/app/(student)/student/campus/clubs/[id]/page.tsx`
-   - `apps/dashboard/app/(student)/student/notifications/page.tsx`
-
-4. **Club Admin Event Management Sub-Pages (`/student/events/[id]/manage/*`):**
-   - `layout.tsx`, `page.tsx`, `edit/page.tsx`, `registrations/page.tsx`, `teams/page.tsx`, `results/page.tsx`, `attendance/page.tsx`
-
----
-
-### Top 3 Improvements (Highest ROI First)
-
-1. **[Depth & Layering / Consistency] Modernize shared `Modal.tsx` (`apps/dashboard/components/ui/Modal.tsx:L43-L63`)**
-
-   Every redesigned page that opens a modal still renders a Neo-Brutalist sharp box with a `#C8FF00` gradient bar and hard blue offset shadow.
-
-   **Before (`Modal.tsx:L43-L55`):**
-   ```tsx
-   <div
-     className={`bg-white dark:bg-[#090a0f] w-full ${maxWidth} border-2 sm:border-3 border-black dark:border-[#F5F5F2] flex flex-col max-h-[90vh] shadow-[10px_10px_0px_#0057FF] animate-in slide-in-from-bottom-4 md:slide-in-from-bottom-0 md:zoom-in-95 duration-200 relative overflow-hidden text-zinc-950 dark:text-[#F5F5F2]`}
-   >
-     <div className="h-1.5 w-full bg-gradient-to-r from-[#0057FF] via-[#C8FF00] to-[#0057FF] shrink-0" />
-     <div className="flex items-center justify-between p-6 border-b-2 border-black/10 dark:border-white/15 bg-zinc-50 dark:bg-[#0e1017] shrink-0">
-       <h2 className="text-2xl font-black text-zinc-950 dark:text-[#F5F5F2] tracking-tight uppercase" style={{ fontFamily: "'Syne', 'Outfit', sans-serif" }}>
-         {title}
-       </h2>
-   ```
-
-   **After:**
-   ```tsx
-   <div
-     aria-labelledby="modal-title"
-     className={`bg-white dark:bg-[#111625] w-full ${maxWidth} rounded-2xl border border-slate-200 dark:border-white/10 flex flex-col max-h-[90vh] shadow-2xl relative overflow-hidden text-slate-900 dark:text-slate-50`}
-   >
-     <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-white/10 bg-slate-50/70 dark:bg-[#0B101D] shrink-0">
-       <h2 id="modal-title" className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
-         {title}
-       </h2>
-   ```
-
-2. **[Visual Hierarchy / Student Journey] Redesign Student & Public Event Detail Pages (`student/events/[id]/page.tsx` & `(public)/event/[slug]/page.tsx`)**
-
-   Clicking any event card from the redesigned `/student/home`, `/student/campus/discover`, or `/student/events` drops the user back into a 1,488-line Neo-Brutalist `#050505` / `Syne` page.
-
-   **Before (`apps/dashboard/app/(student)/student/events/[id]/page.tsx:L29-L53`):**
-   ```tsx
-   const eventDetailStyles = `
-     :root {
-       --bg-black: #050505;
-       --acid-green: #C8FF00;
-       --font-display: 'Syne', 'Outfit', sans-serif;
-     }
-     .ed-page {
-       background-color: var(--bg-black);
-       color: var(--bg-paper-white);
-     }
-   `;
-   ```
-
-   **After:**
-   ```tsx
-   <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#070B14] text-slate-900 dark:text-slate-50">
-     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
-       <section className="rounded-3xl border border-white/10 bg-gradient-to-br from-[#080D1A] via-[#0E162B] to-[#132042] p-6 sm:p-10 text-white shadow-xl">
-         {/* Event banner, status pill, schedule & primary registration CTA */}
-       </section>
-     </div>
-   </div>
-   ```
-
-3. **[Clean Tokens & Motion] Remove dead M3/Stitch tokens from `globals.css` and add global `prefers-reduced-motion` (`apps/dashboard/app/globals.css:L39-L80, L337-L361`)**
-
-   `globals.css` currently mixes 3 competing token systems (Neo-Brutalist `--shadow-brutal-*`, unused `--m3-*`, and `--stitch-*`), and only `student/home/page.tsx` guards `prefers-reduced-motion`.
-
-   **Before (`apps/dashboard/app/globals.css:L337-L344`):**
+1. **[Depth & Layering] Unify Tekron surfaces & accent tokens in `globals.css`**
+   - *Before:* Hardcoded hex backgrounds split across participant (`bg-[#05070c]`, `bg-[#0b0f19]`, `zinc-*`, `blue-*`) and staff (`bg-[#060b16]`, `bg-[#0b1222]`, `slate-*`, `cyan-*`).
+   - *After:*
    ```css
-   html {
-     scroll-behavior: smooth;
+   :root, .dark {
+     --tekron-canvas: #070B14;
+     --tekron-surface: #0E1422;
+     --tekron-surface-raised: #141C2E;
+     --tekron-border: rgba(255, 255, 255, 0.08);
+     --tekron-accent: #3B82F6;
    }
    ```
-
-   **After:**
-   ```css
-   html {
-     scroll-behavior: smooth;
-   }
-
-   @media (prefers-reduced-motion: reduce) {
-     html {
-       scroll-behavior: auto;
-     }
-     *, *::before, *::after {
-       animation-duration: 0.01ms !important;
-       animation-iteration-count: 1 !important;
-       transition-duration: 0.01ms !important;
-     }
-   }
+   ```tsx
+   <div className="bg-[var(--tekron-surface)] border border-[var(--tekron-border)] rounded-2xl shadow-[0_1px_2px_rgba(0,0,0,0.4),0_12px_32px_-12px_rgba(0,0,0,0.5)]">
    ```
 
+2. **[Interactive States & Accessibility] Redesign `TekronNavbar` & `staff/layout.tsx` shell**
+   - *Before:* Raw Unicode `✕`/`☰` buttons, un-iconified `w-48` staff sidebar, `<button>` missing `type="button"`, no `focus-visible` rings, plain `<b>{count}</b>` badge, raw `bg-amber-200` offline bar.
+   - *After:*
+   ```tsx
+   <button
+     type="button"
+     onClick={() => setPanel("Search")}
+     className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-sm text-[var(--tekron-text-secondary)] transition-colors hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tekron-accent)] motion-reduce:transition-none"
+   >
+     <span className="flex items-center gap-2.5"><Search className="h-4 w-4" /> Search</span>
+     <kbd className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] font-medium text-slate-400">⌘K</kbd>
+   </button>
+   ```
+
+3. **[Visual Hierarchy & Responsiveness] Elevate Tekron Hub Hero & wrap leaderboard `<table>` in `overflow-x-auto`**
+   - *Before:* Flat text hero on `#05070c` with a raw `border-b` and an unwrapped `<table>` for the top-5 leaderboard.
+   - *After:* Midnight-navy hero card (`from-[#080D1A] via-[#0E162B] to-[#132042]`) with subtle electric-blue ambient glow, crisp KPI pills, `focus-visible` CTA states, `motion-reduce` transitions, and `<div className="overflow-x-auto rounded-2xl border border-white/8">`.
+
+4. **[Accessibility] Add `role="dialog"` + `aria-modal="true"` + Escape close to all 7 custom modals**
+   - Files: `staff/head/page.tsx`, `staff/incidents/page.tsx`, `staff/shifts/page.tsx`, `staff/src/page.tsx`, `staff/tasks/page.tsx`, `components/tekron/OnboardingModal.tsx`, `components/tekron/TicketQRModal.tsx`.
+   - *Before:* `<div className="fixed inset-0 z-50 ...">`
+   - *After:* `<div role="dialog" aria-modal="true" className="fixed inset-0 z-50 ... backdrop-blur-sm">`
+
+5. **[Motion & Perceived Performance] Replace raw `"Loading…"` strings with geometry-matched skeletons**
+   - Files: `leaderboards/page.tsx`, `staff/audit/page.tsx`, `staff/page.tsx`, `staff/refunds/page.tsx`, `staff/results/page.tsx`, `EventStaffManager.tsx`, `FestCMSManager.tsx`, `OnboardingModal.tsx`, `PublishedEventResults.tsx`, `TicketQRModal.tsx`.
+   - *Before:* `<p className="text-sm text-zinc-400">Loading leaderboards…</p>`
+   - *After:* `<div className="h-16 animate-pulse rounded-xl bg-white/5 motion-reduce:animate-none" />`

@@ -95,7 +95,7 @@ export default function TekronStaffPaymentsPage() {
   const pendingRefundCount = payments.filter((p) => p.status === 'REFUND_PENDING').length;
 
   return (
-    <main className="min-h-screen bg-zinc-950 px-6 py-10 text-zinc-100">
+    <main className="bg-[var(--tekron-canvas)] px-6 py-10 text-zinc-100">
       <div className="mx-auto max-w-6xl space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800 pb-5">
           <div>

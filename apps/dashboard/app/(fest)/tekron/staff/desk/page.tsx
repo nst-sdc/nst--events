@@ -80,7 +80,7 @@ export default function Desk() {
   }, []);
   const event = events.find((e) => e.id === id);
   return (
-    <main className="min-h-screen bg-slate-950 px-4 py-8 text-slate-100">
+    <main className="bg-slate-950 px-4 py-8 text-slate-100">
       <div className="mx-auto max-w-6xl space-y-5">
         <h1 className="text-2xl font-bold">Participant desk</h1>
         {message ? (

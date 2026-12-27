@@ -402,7 +402,7 @@ export default function StaffIncidentsPage() {
 
   if (state === 'loading') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-12 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-12 text-slate-100">
         <div className="mx-auto max-w-6xl space-y-4">
           <div className="h-9 w-64 animate-pulse rounded bg-slate-800/80" />
           <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -415,7 +415,7 @@ export default function StaffIncidentsPage() {
 
   if (state === 'unauthenticated') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-md space-y-4 rounded-2xl border border-slate-800 bg-slate-900/80 p-8 text-center">
           <h1 className="text-xl font-bold text-white">Sign in required</h1>
           <Link href="/tekron/sign-in?returnTo=/tekron/staff/incidents" className="inline-block rounded-lg bg-rose-500 px-5 py-2.5 text-sm font-bold text-white">
@@ -428,7 +428,7 @@ export default function StaffIncidentsPage() {
 
   if (state === 'forbidden') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-md space-y-4 rounded-2xl border border-rose-500/30 bg-slate-900/80 p-8 text-center">
           <h1 className="text-xl font-bold text-white">Staff Access Required</h1>
           <p className="text-sm text-slate-400">You are not an active Tekron staff member for this fest.</p>
@@ -439,7 +439,7 @@ export default function StaffIncidentsPage() {
 
   if (state === 'error') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-16 text-center text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-center text-slate-100">
         <p role="alert">{error}</p>
         <button type="button" onClick={() => void loadData(tab)} className="mt-4 rounded-lg bg-blue-600 px-4 py-2">Retry</button>
       </main>
@@ -447,7 +447,7 @@ export default function StaffIncidentsPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#060b16] px-4 py-8 text-slate-100 sm:px-6">
+    <main className="bg-[var(--tekron-canvas)] px-4 py-8 text-slate-100 sm:px-6">
       <div className="mx-auto max-w-6xl space-y-5">
         <header className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -770,8 +770,8 @@ export default function StaffIncidentsPage() {
         </div>
 
         {selected && (
-          <div className="fixed inset-0 z-50 flex justify-end bg-black/60">
-            <div className="h-full w-full max-w-md overflow-y-auto border-l border-slate-800 bg-[#0b1222] p-6 space-y-4">
+          <div role="dialog" aria-modal="true" aria-label={selected.title} className="fixed inset-0 z-50 flex justify-end bg-black/60">
+            <div className="h-full w-full max-w-md overflow-y-auto border-l border-slate-800 bg-[var(--tekron-surface)] p-6 space-y-4">
               <div className="flex items-start justify-between">
                 <div>
                   <h2 className="text-lg font-bold text-white">{selected.title}</h2>

@@ -113,38 +113,58 @@ export default async function TekronHubPage() {
   const upNext = schedule.filter((s) => Date.parse(s.starts_at) > nowMs).slice(0, 3);
 
   return (
-    <main className="bg-[#05070c] text-zinc-100">
-      <section className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">
-        <div className="border-b border-zinc-800/80 pb-12">
-          <p className="text-xs font-semibold uppercase tracking-widest text-blue-400">
-            {festData?.fest?.venue || 'Newton School of Technology, Pune'}
-            {dateRange ? ` • ${dateRange}` : ''}
-          </p>
-          <h1 className="mt-3 max-w-3xl text-4xl font-extrabold tracking-tight text-white sm:text-5xl">
-            {festData?.fest?.name || 'Tekron 3.0'}
-          </h1>
-          <p className="mt-4 max-w-2xl text-base leading-relaxed text-zinc-400">
-            Competitions, hackathons, and hands-on workshops open to students from ADYPU and colleges across India. Explore freely and sign in only when you are ready to register.
-          </p>
-          <div className="mt-7 flex flex-wrap items-center gap-3">
-            <a
-              href="#events"
-              className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-500"
-            >
-              Explore Events
-            </a>
-            <Link
-              href="/tekron/sign-in"
-              className="rounded-lg border border-zinc-700 px-5 py-2.5 text-sm font-semibold text-zinc-200 transition-colors hover:bg-zinc-900"
-            >
-              Join Tekron
-            </Link>
-            <Link
-              href="/tekron/schedule"
-              className="px-3 py-2 text-sm font-medium text-zinc-400 transition-colors hover:text-white"
-            >
-              View Schedule →
-            </Link>
+    <main className="bg-[var(--tekron-canvas)] text-[var(--tekron-text-primary)]">
+      <section className="mx-auto max-w-7xl px-4 py-10 sm:px-6 sm:py-14 lg:px-8">
+        <div className="relative overflow-hidden rounded-3xl border border-[var(--tekron-border)] bg-gradient-to-br from-[#080D1A] via-[#0E162B] to-[#132042] p-7 shadow-[var(--tekron-shadow-card)] sm:p-10 lg:p-12">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-blue-500/20 blur-3xl"
+          />
+          <div className="relative z-10">
+            <p className="inline-flex items-center gap-2 rounded-full border border-blue-400/25 bg-blue-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.14em] text-blue-300">
+              {festData?.fest?.venue || 'Newton School of Technology, Pune'}
+              {dateRange ? ` • ${dateRange}` : ''}
+            </p>
+            <h1 className="mt-4 max-w-3xl text-4xl font-extrabold leading-tight tracking-tight text-white sm:text-5xl">
+              {festData?.fest?.name || 'Tekron 3.0'}
+            </h1>
+            <p className="mt-4 max-w-2xl text-base leading-relaxed text-[var(--tekron-text-secondary)]">
+              Competitions, hackathons, and hands-on workshops open to students from ADYPU and colleges across India. Explore freely and sign in only when you are ready to register.
+            </p>
+            <div className="mt-7 flex flex-wrap items-center gap-3">
+              <a
+                href="#events"
+                className="rounded-xl bg-[var(--tekron-accent)] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-[var(--tekron-accent-hover)] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 motion-reduce:transition-none"
+              >
+                Explore Events
+              </a>
+              <Link
+                href="/tekron/sign-in"
+                className="rounded-xl border border-[var(--tekron-border-strong)] bg-white/[0.04] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-white/[0.09] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 motion-reduce:transition-none"
+              >
+                Join Tekron
+              </Link>
+              <Link
+                href="/tekron/schedule"
+                className="rounded-xl px-3 py-2 text-sm font-medium text-[var(--tekron-text-muted)] transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 motion-reduce:transition-none"
+              >
+                View Schedule →
+              </Link>
+            </div>
+            <div className="mt-8 grid max-w-xl grid-cols-3 gap-3 border-t border-white/[0.08] pt-6">
+              <div>
+                <p className="text-xl font-extrabold tabular-nums text-white sm:text-2xl">{events.length}</p>
+                <p className="text-xs font-medium text-[var(--tekron-text-muted)]">Events</p>
+              </div>
+              <div>
+                <p className="text-xl font-extrabold tabular-nums text-white sm:text-2xl">{schedule.length}</p>
+                <p className="text-xs font-medium text-[var(--tekron-text-muted)]">Sessions</p>
+              </div>
+              <div>
+                <p className="text-xl font-extrabold tabular-nums text-white sm:text-2xl">{people.length}</p>
+                <p className="text-xs font-medium text-[var(--tekron-text-muted)]">Ranked</p>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -187,33 +207,88 @@ export default async function TekronHubPage() {
 
         <TekronEventCatalog events={events} />
 
-        <section id="about" className="mt-14 scroll-mt-20 rounded-xl border border-zinc-800 bg-[#0b0f19] p-6">
-          <h2 className="text-xl font-bold text-white">About Tekron 3.0</h2>
-          <p className="mt-2 max-w-3xl text-sm leading-relaxed text-zinc-400">
-            Tekron 3.0 is the flagship annual technology festival hosted by the NST Student Developer Club at Newton School of Technology, ADYPU Pune. Compete solo or build a team with a 6-character join code, track points on the live leaderboard, and earn verified digital certificates.
-          </p>
+        <section id="about" className="mt-16 scroll-mt-24">
+          <div className="grid gap-4 md:grid-cols-3">
+            <div className="rounded-2xl border border-[var(--tekron-border)] bg-[var(--tekron-surface)] p-6 shadow-[var(--tekron-shadow-card)] md:col-span-3">
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--tekron-accent-hover)]">
+                About the Fest
+              </p>
+              <h2 className="mt-1 text-xl font-bold tracking-tight text-white sm:text-2xl">About Tekron 3.0</h2>
+              <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--tekron-text-secondary)]">
+                Tekron 3.0 is the flagship annual technology festival hosted by the NST Student Developer Club at Newton School of Technology, ADYPU Pune. Compete solo or build a team with a 6-character join code, track points on the live leaderboard, and earn verified digital certificates.
+              </p>
+            </div>
+            <div className="rounded-2xl border border-[var(--tekron-border)] bg-[var(--tekron-surface)] p-5">
+              <p className="text-xs font-semibold uppercase tracking-wider text-blue-300">01 · Squads</p>
+              <p className="mt-2 text-sm font-bold text-white">Solo or 6-char Team Codes</p>
+              <p className="mt-1 text-xs leading-relaxed text-[var(--tekron-text-muted)]">
+                Create a team in one click and share your invite code with teammates across any college.
+              </p>
+            </div>
+            <div className="rounded-2xl border border-[var(--tekron-border)] bg-[var(--tekron-surface)] p-5">
+              <p className="text-xs font-semibold uppercase tracking-wider text-emerald-300">02 · Live Points</p>
+              <p className="mt-2 text-sm font-bold text-white">Real-Time Leaderboards</p>
+              <p className="mt-1 text-xs leading-relaxed text-[var(--tekron-text-muted)]">
+                Every published result updates participant and college standings instantaneously.
+              </p>
+            </div>
+            <div className="rounded-2xl border border-[var(--tekron-border)] bg-[var(--tekron-surface)] p-5">
+              <p className="text-xs font-semibold uppercase tracking-wider text-amber-300">03 · Credentials</p>
+              <p className="mt-2 text-sm font-bold text-white">Verified Digital Certificates</p>
+              <p className="mt-1 text-xs leading-relaxed text-[var(--tekron-text-muted)]">
+                Every issued certificate includes a permanent public verification link.
+              </p>
+            </div>
+          </div>
         </section>
 
         {people.length > 0 && (
-          <section className="mt-12">
-            <h2 className="text-xl font-bold">Leaderboard</h2>
-            <div className="mt-4 overflow-hidden rounded-xl border border-zinc-800">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-zinc-900 text-xs uppercase text-zinc-400">
+          <section className="mt-14">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--tekron-accent-hover)]">
+                  Standings
+                </p>
+                <h2 className="mt-1 text-xl font-bold tracking-tight text-white sm:text-2xl">Leaderboard</h2>
+              </div>
+              <Link
+                href="/tekron/leaderboards"
+                className="rounded-lg border border-[var(--tekron-border)] bg-white/[0.03] px-3 py-1.5 text-xs font-semibold text-[var(--tekron-accent-hover)] transition-colors hover:bg-white/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tekron-accent)] motion-reduce:transition-none"
+              >
+                Full standings →
+              </Link>
+            </div>
+            <div className="mt-4 overflow-x-auto rounded-2xl border border-[var(--tekron-border)] bg-[var(--tekron-surface)] shadow-[var(--tekron-shadow-card)]">
+              <table className="w-full min-w-[520px] text-left text-sm">
+                <thead className="border-b border-[var(--tekron-border)] bg-white/[0.03] text-xs uppercase tracking-wider text-[var(--tekron-text-muted)]">
                   <tr>
-                    <th className="px-4 py-3">Rank</th>
-                    <th className="px-4 py-3">Participant</th>
-                    <th className="px-4 py-3">Organisation</th>
-                    <th className="px-4 py-3 text-right">Points</th>
+                    <th className="px-4 py-3 font-semibold">Rank</th>
+                    <th className="px-4 py-3 font-semibold">Participant</th>
+                    <th className="px-4 py-3 font-semibold">Organisation</th>
+                    <th className="px-4 py-3 text-right font-semibold">Points</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-zinc-800 bg-zinc-950">
+                <tbody className="divide-y divide-[var(--tekron-border)]">
                   {people.slice(0, 20).map((row, idx) => (
-                    <tr key={row.user_id}>
-                      <td className="px-4 py-2.5 font-semibold">#{idx + 1}</td>
-                      <td className="px-4 py-2.5">{row.full_name}</td>
-                      <td className="px-4 py-2.5 text-zinc-400">{row.organisation_name}</td>
-                      <td className="px-4 py-2.5 text-right font-bold text-blue-400">{row.total_points}</td>
+                    <tr key={row.user_id} className="transition-colors hover:bg-white/[0.03] motion-reduce:transition-none">
+                      <td className="px-4 py-3">
+                        <span
+                          className={`inline-flex min-w-8 items-center justify-center rounded-full px-2 py-0.5 text-xs font-bold tabular-nums ${
+                            idx === 0
+                              ? 'border border-amber-400/40 bg-amber-500/15 text-amber-300'
+                              : idx === 1
+                                ? 'border border-slate-300/40 bg-slate-300/15 text-slate-200'
+                                : idx === 2
+                                  ? 'border border-orange-400/40 bg-orange-500/15 text-orange-300'
+                                  : 'text-[var(--tekron-text-secondary)]'
+                          }`}
+                        >
+                          #{idx + 1}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 font-medium text-white">{row.full_name}</td>
+                      <td className="px-4 py-3 text-[var(--tekron-text-muted)]">{row.organisation_name}</td>
+                      <td className="px-4 py-3 text-right font-bold tabular-nums text-[var(--tekron-accent-hover)]">{row.total_points}</td>
                     </tr>
                   ))}
                 </tbody>

@@ -19,7 +19,7 @@ export function TekronParticipantShell({ children }: { children: React.ReactNode
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#05070c] text-zinc-100">
+    <div className="flex min-h-screen flex-col bg-[var(--tekron-canvas)] text-[var(--tekron-text-primary)] antialiased">
       <TekronNavbar />
       <div className="flex-1">{children}</div>
       <TekronFooter />

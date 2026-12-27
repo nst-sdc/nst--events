@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TicketQRModal } from '../components/tekron/TicketQRModal';
@@ -73,5 +73,13 @@ describe('TicketQRModal (Static Event Ticket QR)', () => {
       expect(screen.getByText('Ticket pass is unavailable.')).toBeTruthy();
     });
     expect(qrPropsSpy).not.toHaveBeenCalled();
+  });
+
+  it('closes when pressing Escape', () => {
+    const onClose = vi.fn();
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+    render(<TicketQRModal registrationId="reg-esc" eventTitle="Hackathon" onClose={onClose} />);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

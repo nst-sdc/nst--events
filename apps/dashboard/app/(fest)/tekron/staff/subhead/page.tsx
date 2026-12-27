@@ -161,7 +161,7 @@ export default function SubheadWorkbenchPage() {
 
   if (state === 'loading') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-12 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-12 text-slate-100">
         <div className="mx-auto max-w-6xl space-y-4">
           <div className="h-10 w-72 animate-pulse rounded bg-slate-800/80" />
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -176,7 +176,7 @@ export default function SubheadWorkbenchPage() {
 
   if (state === 'unauthenticated') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-lg space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-8 text-center">
           <h1 className="text-2xl font-bold">SUBHEAD Operations Workbench</h1>
           <p className="text-sm text-slate-400">Sign in with your Google account to view your assigned operations.</p>
@@ -188,7 +188,7 @@ export default function SubheadWorkbenchPage() {
 
   if (state === 'forbidden') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-lg space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-8 text-center">
           <h1 className="text-xl font-bold text-amber-200">SUBHEAD Access Required</h1>
           <p className="text-sm text-slate-300">
@@ -204,7 +204,7 @@ export default function SubheadWorkbenchPage() {
 
   if (state === 'error' || !data) {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-lg space-y-3 rounded-2xl border border-red-500/40 bg-red-500/10 p-8 text-center">
           <h1 className="text-xl font-bold text-red-200">Unable to Load Workbench</h1>
           <p className="text-sm text-slate-300">{error || 'Unexpected error occurred.'}</p>
@@ -227,7 +227,7 @@ export default function SubheadWorkbenchPage() {
   const deptLabel = data.departments.map((dep) => dep.name).join(', ') || 'Assigned Events';
 
   return (
-    <main className="min-h-screen bg-[#060b16] px-4 py-8 text-slate-100 sm:px-6 lg:px-8">
+    <main className="bg-[var(--tekron-canvas)] px-4 py-8 text-slate-100 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-6xl space-y-8">
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-6">
           <div>

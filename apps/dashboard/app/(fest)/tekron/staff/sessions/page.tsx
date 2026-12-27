@@ -51,7 +51,7 @@ export default function Sessions() {
     }
   }
   return (
-    <main className="min-h-screen bg-slate-950 p-6 text-white">
+    <main className="bg-slate-950 p-6 text-white">
       <div className="mx-auto max-w-3xl space-y-4">
         <h1 className="text-2xl font-bold">My active sessions</h1>
         <p role="status">{message}</p>

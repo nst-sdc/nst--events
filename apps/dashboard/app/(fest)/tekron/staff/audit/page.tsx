@@ -70,7 +70,7 @@ export default function TekronStaffAuditPage() {
   }, [logs, filter]);
 
   return (
-    <main className="min-h-screen bg-zinc-950 px-6 py-10 text-zinc-100">
+    <main className="bg-zinc-950 px-6 py-10 text-zinc-100">
       <div className="mx-auto max-w-6xl space-y-6">
         <header className="border-b border-zinc-800 pb-4">
           <Link href="/tekron/staff" className="text-xs font-medium text-blue-400 hover:underline">

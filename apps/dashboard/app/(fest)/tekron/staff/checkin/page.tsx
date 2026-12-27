@@ -192,7 +192,7 @@ export default function TekronStaffCheckInPage() {
   }, []);
 
   return (
-    <main className="min-h-screen bg-zinc-950 px-4 py-6 text-zinc-100 sm:px-6">
+    <main className="bg-zinc-950 px-4 py-6 text-zinc-100 sm:px-6">
       <div className="mx-auto max-w-6xl space-y-6">
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800 pb-4">
           <div>

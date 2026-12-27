@@ -156,7 +156,7 @@ export default function TekronSupportPage() {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4 rounded-xl border border-zinc-800 bg-[#0b0f19] p-6">
+        <form onSubmit={handleSubmit} className="space-y-4 rounded-xl border border-zinc-800 bg-[var(--tekron-surface)] p-6">
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="text-xs text-zinc-400">
               Email
@@ -216,7 +216,7 @@ export default function TekronSupportPage() {
           </button>
         </form>
 
-        <section className="space-y-3 rounded-xl border border-zinc-800 bg-[#0b0f19] p-6">
+        <section className="space-y-3 rounded-xl border border-zinc-800 bg-[var(--tekron-surface)] p-6">
           <h2 className="text-base font-bold text-white">Check Ticket Status</h2>
           <form onSubmit={handleLookup} className="flex flex-wrap gap-2">
             <input

@@ -22,6 +22,7 @@
 ## Decisions
 - **2026-12-11 — Redesign override:** Approved override of legacy `nst-events-student-design-system.md` (Neo-Brutalist `#050505` + `Syne` + `0px` radius + hard offset shadows) in favor of the modern editorial NST identity across student-facing and public routes.
 - **2026-12-13 — `init`:** Detected Next.js 16 + Tailwind CSS v4 + Ant Design 6 (`(app)` admin) + Lucide icons. Documented active tokens and component inventory.
+- **2026-12-27 — Tekron 3.0 Redesign (`UI_AUDIT.md`):** Unified participant (`zinc`/`blue`) and staff (`slate`/`cyan`) surfaces onto shared `--tekron-*` dark-pro tokens in `apps/dashboard/app/globals.css`. Upgraded `TekronParticipantShell`, `TekronNavbar`, `TekronFooter`, `staff/layout.tsx`, and `app/(fest)/tekron/page.tsx` with glassmorphic chrome, Lucide iconography, `focus-visible` states, `motion-reduce` guards, and responsive table overflow.
 
 ## Components & Pages Inventory
 ### Redesigned (Modern Editorial)

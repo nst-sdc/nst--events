@@ -45,7 +45,7 @@ function SignInCard() {
 
   return (
     <main className="mx-auto flex min-h-[70vh] max-w-md flex-col justify-center px-6 py-16">
-      <div className="rounded-2xl border border-zinc-800 bg-[#0b0f19] p-8 shadow-2xl">
+      <div className="rounded-2xl border border-zinc-800 bg-[var(--tekron-surface)] p-8 shadow-2xl">
         <p className="text-xs font-semibold uppercase tracking-widest text-blue-400">
           Tekron 3.0
         </p>

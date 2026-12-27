@@ -51,7 +51,7 @@ export default function StaffRefundsPage() {
   );
 
   return (
-    <main className="min-h-screen bg-zinc-950 px-6 py-10 text-zinc-100">
+    <main className="bg-zinc-950 px-6 py-10 text-zinc-100">
       <div className="mx-auto max-w-6xl space-y-5">
         <Link href="/tekron/staff" className="text-xs text-blue-400 hover:underline">← Back to Staff Portal</Link>
         <header className="flex flex-wrap items-center justify-between gap-3">

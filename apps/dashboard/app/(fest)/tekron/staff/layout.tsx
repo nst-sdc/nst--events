@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import React, { useEffect, useRef, useState } from "react";
+import { Bell, Search, WifiOff, X } from "lucide-react";
 import { tekronFestId } from "@/lib/tekron-staff";
 import { tekronFetch } from "@/lib/tekron-fetch";
 
@@ -341,34 +342,60 @@ export default function StaffLayout({
 
   const links = access ? destinations(access) : [];
   const style =
-    "block shrink-0 rounded-lg px-3 py-3 text-sm hover:bg-slate-800";
+    "flex shrink-0 items-center justify-between gap-2 rounded-xl px-3 py-2 text-sm font-medium text-[var(--tekron-text-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tekron-accent)] motion-reduce:transition-none";
   return (
     <div
       className={
-        access ? "bg-slate-950 pb-20 text-slate-100 lg:pb-0 lg:pl-48" : ""
+        access
+          ? "min-h-screen bg-[var(--tekron-canvas)] pb-20 text-[var(--tekron-text-primary)] lg:pb-0 lg:pl-56"
+          : "min-h-screen bg-[var(--tekron-canvas)] text-[var(--tekron-text-primary)]"
       }
     >
       {access && (
         <nav
           aria-label="Staff tools"
-          className="fixed inset-x-0 bottom-0 z-30 flex overflow-auto border-t border-slate-800 bg-slate-950 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:inset-y-0 lg:right-auto lg:w-48 lg:flex-col lg:border-r lg:border-t-0"
+          className="fixed inset-x-0 bottom-0 z-30 flex gap-1 overflow-auto border-t border-[var(--tekron-border)] bg-[var(--tekron-surface)]/95 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-xl lg:inset-y-0 lg:right-auto lg:w-56 lg:flex-col lg:border-r lg:border-t-0 lg:p-3"
         >
-          <span className="hidden px-3 py-5 text-xs font-bold tracking-widest text-cyan-300 lg:block">
-            TEKRON / STAFF
-          </span>
+          <Link
+            href="/tekron/staff"
+            className="mb-2 hidden flex-col rounded-xl px-3 py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tekron-accent)] lg:flex"
+          >
+            <span className="text-sm font-extrabold tracking-tight text-white">
+              TEKRON <span className="text-[var(--tekron-accent)]">STAFF</span>
+            </span>
+            <span className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--tekron-text-muted)]">
+              Operations Console
+            </span>
+          </Link>
           <button
-            className={style + " text-left"}
+            type="button"
+            className={style + " w-auto text-left lg:w-full"}
             onClick={() => setPanel("Search")}
           >
-            Search{" "}
-            <kbd className="hidden text-slate-400 lg:inline">⌘/Ctrl K</kbd>
+            <span className="flex items-center gap-2">
+              <Search className="h-4 w-4 shrink-0 opacity-80" aria-hidden="true" />
+              <span>Search</span>
+            </span>
+            <kbd className="hidden rounded-md border border-[var(--tekron-border)] bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-[var(--tekron-text-muted)] lg:inline">
+              ⌘K
+            </kbd>
           </button>
           <button
-            className={style + " text-left"}
+            type="button"
+            className={style + " w-auto text-left lg:w-full"}
             onClick={() => setPanel("Account notifications")}
           >
-            Inbox {count > 0 && <b className="text-cyan-300">{count}</b>}
+            <span className="flex items-center gap-2">
+              <Bell className="h-4 w-4 shrink-0 opacity-80" aria-hidden="true" />
+              <span>Inbox</span>
+            </span>
+            {count > 0 && (
+              <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-[var(--tekron-accent)] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                {count}
+              </span>
+            )}
           </button>
+          <div className="my-1.5 hidden border-t border-[var(--tekron-border)] lg:block" />
           {links.map((l) => (
             <Link
               key={l.href}
@@ -376,7 +403,7 @@ export default function StaffLayout({
               aria-current={path === l.href ? "page" : undefined}
               className={
                 style +
-                " aria-[current=page]:bg-cyan-950 aria-[current=page]:text-cyan-200"
+                " aria-[current=page]:bg-[var(--tekron-accent-soft)] aria-[current=page]:text-[var(--tekron-accent-hover)]"
               }
             >
               {l.title}
@@ -387,9 +414,10 @@ export default function StaffLayout({
       {!online && (
         <p
           role="alert"
-          className="sticky top-0 z-20 bg-amber-200 p-2 text-center text-sm text-black"
+          className="sticky top-0 z-20 flex items-center justify-center gap-2 border-b border-amber-500/30 bg-amber-950/90 p-2 text-center text-xs font-medium text-amber-200 backdrop-blur-md"
         >
-          Offline · Live updates unavailable
+          <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Offline · Live updates unavailable</span>
         </p>
       )}
       {children}
@@ -399,12 +427,17 @@ export default function StaffLayout({
         onClick={(e) => {
           if ((e.target as Element).closest("a")) dialog.current?.close();
         }}
-        className="m-auto max-h-[80dvh] w-[min(92vw,36rem)] rounded-xl border border-slate-700 bg-slate-900 p-5 text-white backdrop:bg-black/70"
+        className="m-auto max-h-[80dvh] w-[min(92vw,36rem)] rounded-2xl border border-[var(--tekron-border-strong)] bg-[var(--tekron-surface)] p-5 text-[var(--tekron-text-primary)] shadow-[var(--tekron-shadow-card)] backdrop:bg-black/70 backdrop:backdrop-blur-sm"
       >
-        <div className="flex items-center justify-between">
-          <h2 className="font-bold">{panel}</h2>
-          <button className="p-2" onClick={() => dialog.current?.close()}>
-            Close
+        <div className="mb-3 flex items-center justify-between border-b border-[var(--tekron-border)] pb-3">
+          <h2 className="text-base font-bold tracking-tight text-white">{panel}</h2>
+          <button
+            type="button"
+            aria-label="Close panel"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--tekron-border)] text-[var(--tekron-text-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tekron-accent)] motion-reduce:transition-none"
+            onClick={() => dialog.current?.close()}
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
         {access && panel === "Search" && <Finder access={access} />}
