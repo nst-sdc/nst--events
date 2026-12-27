@@ -101,7 +101,7 @@ it.each(['request', 'refresh'])('never replays a registration across account cha
     return new Response(null, { status: 401 });
   });
   try {
-    await expect(apiClient('/v1/tekron/events/e/register', { method: 'POST' })).rejects.toThrow('Session changed');
+    await expect(apiClient('/v1/events/e/register', { method: 'POST' })).rejects.toThrow('Session changed');
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
   } finally {
     globalThis.fetch = previous;
