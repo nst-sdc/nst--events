@@ -1,11 +1,13 @@
 'use client';
 /* eslint-disable @typescript-eslint/no-explicit-any, @next/next/no-img-element */
 
-import { use, useState } from 'react';
+import { use, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEventDetail, useMyRegistration, type EventDetail } from '../../../../../hooks/useEventDetail';
+import { useEventDetail, useMyRegistration } from '../../../../../hooks/useEventDetail';
 import { useRegisterForEvent, useCancelRegistration } from '../../../../../hooks/useRegisterForEvent';
+import { useEventLiveUpdates } from '../../../../../hooks/useEventLiveUpdates';
+import { isAdministratorAccount } from '../../../../../lib/auth-helpers';
 import { useTeamLookup } from '../../../../../hooks/useTeams';
 import { ArrowLeft, Clock, MapPin, Users, Info, Calendar, Lock, AlertCircle } from 'lucide-react';
 import { Modal } from '../../../../../components/ui/Modal';
@@ -22,13 +24,13 @@ import { useClubAdmin } from '../../../../../components/layout/ClubAdminProvider
 import { useEventFormFields } from '../../../../../hooks/useEventFormFields';
 import { useProfileValues } from '../../../../../hooks/useProfileValues';
 
-const dateFormatter = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
-const timeFormatter = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
-const dateTimeFormatter = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+const dateFormatter = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+const timeFormatter = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true });
+const dateTimeFormatter = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
 
 const eventDetailStyles = `
 
-  :root {
+  .ed-page {
     --bg-black: #070B14;
     --bg-paper-white: #F8FAFC;
     --bg-dark-card: #111625;
@@ -37,9 +39,7 @@ const eventDetailStyles = `
     --acid-green: #10B981;
     --warm-red: #EF4444;
     --warm-amber: #F59E0B;
-    --font-display: var(--font-display, 'Plus Jakarta Sans', 'Inter', sans-serif);
     --font-body: var(--font-sans, 'Inter', sans-serif);
-    --font-mono: var(--font-mono, 'JetBrains Mono', monospace);
   }
 
   .ed-page {
@@ -49,7 +49,7 @@ const eventDetailStyles = `
     color: #F8FAFC;
     font-family: var(--font-body);
     position: relative;
-    overflow-x: hidden;
+    overflow-wrap: anywhere;
   }
 
   .ed-inner {
@@ -158,7 +158,7 @@ const eventDetailStyles = `
   /* ── Main Two Column Layout ── */
   .ed-grid-layout {
     display: grid;
-    grid-template-columns: 1fr 380px;
+    grid-template-columns: minmax(0, 1fr) 380px;
     gap: 32px;
     align-items: start;
   }
@@ -264,9 +264,11 @@ const eventDetailStyles = `
 
   @media (max-width: 992px) {
     .ed-grid-layout {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
       gap: 24px;
     }
+    .ed-box { padding: 20px; margin-bottom: 18px; }
+    .ed-box-header { flex-wrap: wrap; gap: 8px; }
     .ed-inner {
       padding: 24px 16px 80px 16px;
     }
@@ -363,66 +365,65 @@ const eventDetailStyles = `
   }
 `;
 
-function getEffectiveRegistrationStatus(event: EventDetail): 'UPCOMING' | 'OPEN' | 'CLOSING_SOON' | 'CLOSED' {
-  const nowMs = Date.now();
-  const regStartMs = event.registrationStartTime ? new Date(event.registrationStartTime).getTime() : NaN;
-  const regEndMs = event.registrationEndTime ? new Date(event.registrationEndTime).getTime() : NaN;
-  if (event.registrationStatus === 'CLOSED' || (Number.isFinite(regEndMs) && nowMs >= regEndMs)) {
-    return 'CLOSED';
-  }
-  if (event.registrationStatus === 'UPCOMING' || (Number.isFinite(regStartMs) && nowMs < regStartMs)) {
-    return 'UPCOMING';
-  }
-  return event.registrationStatus ?? 'OPEN';
-}
-
 export default function StudentEventDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: eventId } = use(params);
   const router = useRouter();
   const { setClubAdminMode, setActiveClubId } = useClubAdmin();
 
-  const { data: event, isLoading: isLoadingEvent, isError: isErrorEvent } = useEventDetail(eventId);
-  const { data: registration, isLoading: isLoadingReg } = useMyRegistration(eventId);
+  useEventLiveUpdates(eventId);
+  const { data: event, isLoading: isLoadingEvent, isError: isErrorEvent, refetch: retryEvent } = useEventDetail(eventId);
+  const { data: registration, isLoading: isLoadingReg, isError: registrationFailed, refetch: retryRegistration } = useMyRegistration(eventId);
 
   const { mutate: register, isPending: isRegistering } = useRegisterForEvent(eventId);
-  const { mutate: cancel, isPending: isCanceling } = useCancelRegistration(eventId);
+  const { mutate: cancel, isPending: isCanceling, error: cancelError, reset: resetCancel } = useCancelRegistration(eventId);
 
-  const { data: team, isLoading: isLoadingTeam, isError: isErrorTeam } = useTeamLookup(registration?.team_id);
+  const { data: team, isLoading: isLoadingTeam, isError: isErrorTeam, refetch: retryTeam } = useTeamLookup(registration?.team_id, eventId);
 
   const [isRegisterModalOpen, setIsRegisterModalOpen] = useState(false);
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
   const [isTeamGatewayOpen, setIsTeamGatewayOpen] = useState(false);
   const [disputeSessionId, setDisputeSessionId] = useState<string | null>(null);
 
-  const { data: eventFormFields } = useEventFormFields(eventId);
+  const { data: eventFormFields, isLoading: fieldsLoading, isError: fieldsFailed, refetch: retryFields } = useEventFormFields(eventId);
   const { data: profileValues } = useProfileValues();
   const [formResponses, setFormResponses] = useState<Record<string, string>>({});
   const [preFilledFields, setPreFilledFields] = useState<Record<string, string>>({});
   const [registrationError, setRegistrationError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  const { data: eventForms, refetch: refetchEventForms } = useEventForms(eventId);
+  const { data: forms, refetch: refetchEventForms } = useEventForms(eventId);
+  const eventForms = forms?.filter(form => form.publishedAt !== null);
   const [activeFormForModal, setActiveFormForModal] = useState<EventForm | null>(null);
   const [failedBannerUrl, setFailedBannerUrl] = useState<string | null>(null);
 
-  const { data: disputesData, isLoading: isLoadingDisputes } = useAttendanceDisputes(eventId);
-  const { data: myAttendanceData, isLoading: isLoadingAttendance } = useMyAttendance(eventId);
+  const disputes = useAttendanceDisputes(eventId);
+  const { data: disputesData, isLoading: isLoadingDisputes } = disputes;
+  const attendance = useMyAttendance(eventId);
+  const { data: myAttendanceData, isLoading: isLoadingAttendance } = attendance;
   const myAttendanceRecords = myAttendanceData?.pages.flatMap(p => p.data) || [];
 
   const { data: currentUser } = useCurrentUser();
   const { submitMutation } = useEventLifecycle();
 
-  const isGlobalAdmin =
-    currentUser?.global_role === 'PLATFORM_ADMIN' || currentUser?.global_role === 'FACULTY_ADMIN';
-  const hasClubAdminMembership = currentUser?.club_memberships?.some((membership) => membership.role === 'CLUB_ADMIN');
-  const isAdminRegistrationRestricted = isGlobalAdmin || hasClubAdminMembership;
+  const isAdminRegistrationRestricted = isAdministratorAccount(currentUser);
+
+  // Refresh the server's window status as a deadline passes, even on a tab left open.
+  useEffect(() => {
+    if (!event) return;
+    const now = Date.now();
+    const next = Math.min(...[event.registrationStartTime, event.registrationEndTime, event.endTime]
+      .map(time => time ? Date.parse(time) : NaN).filter(time => time > now));
+    if (!Number.isFinite(next)) return;
+    const timer = setTimeout(() => void retryEvent(), Math.min(next - now + 100, 2_147_483_647));
+    return () => clearTimeout(timer);
+  }, [event, retryEvent]);
 
   const isClubAdminForEvent = event?.eventClubs?.some((ec: any) => 
     ec.isPrimary && currentUser?.club_memberships?.some(m => m.club_id === ec.club.id && m.role === 'CLUB_ADMIN')
   );
 
   // Grouped Loading state
-  if (isLoadingEvent || isLoadingReg) {
+  if (isLoadingEvent && !event) {
     return (
       <>
         <style href="student-event-detail-styles" precedence="high">
@@ -431,7 +432,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
         <div className="ed-page">
           <div className="ed-inner" style={{ paddingTop: '80px', textAlign: 'center' }}>
             <div className="ed-micro ed-micro-blue" style={{ marginBottom: '16px' }}>
-              QUERYING ARCHIVE // EVENT DOSSIER
+              Loading event details…
             </div>
             <div style={{ height: '48px', background: 'rgba(255,255,255,0.1)', width: '60%', margin: '0 auto 20px auto' }} />
             <div style={{ height: '24px', background: 'rgba(255,255,255,0.06)', width: '40%', margin: '0 auto' }} />
@@ -441,7 +442,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
     );
   }
 
-  if (isErrorEvent || !event) {
+  if (!event) {
     return (
       <>
         <style href="student-event-detail-styles" precedence="high">
@@ -450,7 +451,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
         <div className="ed-page">
           <div className="ed-inner" style={{ paddingTop: '100px', textAlign: 'center', maxWidth: '640px' }}>
             <div className="ed-micro" style={{ color: 'var(--warm-red)', marginBottom: '16px' }}>
-              FAULT // RECORD NOT FOUND
+              EVENT DETAILS UNAVAILABLE
             </div>
             <h1 style={{ fontFamily: 'var(--font-display)', fontSize: '48px', fontWeight: 900, textTransform: 'uppercase', marginBottom: '16px' }}>
               EVENT COULD NOT BE LOADED
@@ -458,6 +459,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
             <p style={{ fontFamily: 'var(--font-body)', fontSize: '16px', color: 'var(--text-secondary)', marginBottom: '32px', lineHeight: 1.6 }}>
               This campus event may have been removed or is temporarily unavailable.
             </p>
+            <button className="ed-cta-btn mb-4" onClick={() => void retryEvent()}>Retry</button>
             <button onClick={() => router.back()} className="ed-cta-btn" style={{ display: 'inline-flex', width: 'auto' }}>
               ← RETURN TO PREVIOUS VIEW
             </button>
@@ -473,15 +475,25 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
   const isLocked = lockState !== 'UNLOCKED';
   const isEnded = new Date(event.endTime) <= dbNow;
 
-  const registrationCount = (event as any).registrationCount ?? (event as any).registration_count;
+  const registrationCount = event.registrationCount;
+  const participantFull = event.maxParticipants != null && event.participantCount >= event.maxParticipants;
+  const noRegistration = event.registrationMode === 'NOT_REQUIRED';
+  const registrationClosed = isLocked || isEnded || noRegistration || event.state !== 'PUBLISHED' ||
+    event.registrationStatus === 'CLOSED' || (!!event.registrationEndTime && new Date(event.registrationEndTime) <= dbNow);
+  const upcoming = event.registrationStatus === 'UPCOMING' || (!!event.registrationStartTime && new Date(event.registrationStartTime) > dbNow);
+  const hasRegistration = !!registration && registration.status !== 'NOT_REGISTERED' && registration.status !== 'CANCELLED';
+  const start = new Date(event.startTime);
+  const end = new Date(event.endTime);
+  const sessionWindow = dateFormatter.format(start) === dateFormatter.format(end)
+    ? `${timeFormatter.format(start)} — ${timeFormatter.format(end)} IST`
+    : `${dateTimeFormatter.format(start)} — ${dateTimeFormatter.format(end)} IST`;
   const isCapacityFull = event.maxCapacity !== null && typeof registrationCount === 'number' && registrationCount >= event.maxCapacity;
 
   const studentBatchId = currentUser?.academic_profile?.batch?.id ?? null;
   const isBatchRestricted = event.audience === 'SPECIFIC_BATCHES';
   const isBatchIneligible =
     isBatchRestricted &&
-    !!studentBatchId &&
-    !(event.audienceBatchIds ?? []).includes(studentBatchId);
+    (!studentBatchId || !(event.audienceBatchIds ?? []).includes(studentBatchId));
 
   const handleOpenRegisterModal = () => {
     const initial: Record<string, string> = {};
@@ -503,6 +515,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
   };
 
   const handleRegisterConfirm = () => {
+    if (fieldsLoading || fieldsFailed || isRegistering || registrationClosed || upcoming || registrationFailed) return;
     // Validate registration required fields
     if (eventFormFields && eventFormFields.length > 0) {
       const validation = validateFormResponses(eventFormFields, formResponses);
@@ -553,6 +566,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
   };
 
   const renderRegistrationAction = () => {
+    if (event.state === 'CANCELLED') return <div className="ed-status-badge">Event cancelled</div>;
     if (isEnded) {
       return (
         <div className="ed-status-badge">
@@ -569,6 +583,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
       );
     }
 
+    if (noRegistration) return <div className="ed-status-badge">No registration required</div>;
     if (isBatchIneligible) {
       return (
         <div>
@@ -595,36 +610,23 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
       );
     }
 
-    const isUnregistered = !registration || registration.status === 'NOT_REGISTERED' || registration.status === 'CANCELLED';
-    
-    const regStatus = getEffectiveRegistrationStatus(event);
-    if (isUnregistered) {
-      if (regStatus === 'UPCOMING') {
-        const openTime = event.registrationStartTime 
-          ? new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(event.registrationStartTime)) 
-          : 'SOON';
-        return (
-          <div className="ed-status-badge">
-            SYSTEM NOTICE // REGISTRATION OPENS {openTime.toUpperCase()}
-          </div>
-        );
-      }
-
-      if (regStatus === 'CLOSED') {
-        return (
-          <div className="ed-status-badge">
-            SYSTEM NOTICE // REGISTRATION CLOSED
-          </div>
-        );
-      }
+    if (registrationClosed) return <div className="ed-status-badge">Registration closed</div>;
+    if (upcoming) {
+      return <div className="ed-status-badge">Registration opens {event.registrationStartTime
+        ? dateTimeFormatter.format(new Date(event.registrationStartTime)) + ' IST' : 'soon'}</div>;
+    }
+    if (!event.registrationStatus && (!event.registrationStartTime || !event.registrationEndTime)) {
+      return <button className="ed-cta-btn" onClick={() => void retryEvent()}>Retry registration availability</button>;
     }
 
     // Unregistered State for Team Event
-    if (event.registrationType === 'TEAM' && (!registration || (!registration.team_id && registration.status !== 'REGISTERED' && registration.status !== 'WAITLISTED'))) {
+    if (event.registrationType === 'TEAM') {
       return (
         <div>
           <p style={{ fontFamily: 'var(--font-body)', fontSize: '13px', color: 'var(--text-secondary)', marginBottom: '14px', lineHeight: 1.5 }}>
-            This is a collective team competition. Assemble or join an official squad to secure access.
+            Create a squad or join one with an ID.
+            {event.metadata?.minimum_team_size && ` Minimum size is ${event.metadata.minimum_team_size}, including the leader.`}
+            {(participantFull || isCapacityFull) && ' New qualifying squads may be waitlisted.'}
           </p>
           <button 
             onClick={() => setIsTeamGatewayOpen(true)}
@@ -637,7 +639,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
     }
 
     // Unregistered State for Individual Event
-    if (!registration || registration.status === 'NOT_REGISTERED') {
+    if (!hasRegistration) {
       return (
         <button
           onClick={handleOpenRegisterModal}
@@ -659,7 +661,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
     return (
       <div style={{ marginTop: '16px', textAlign: 'center' }}>
         <button 
-          onClick={() => setIsCancelModalOpen(true)}
+          onClick={() => { resetCancel(); setIsCancelModalOpen(true); }}
           style={{
             background: 'transparent',
             border: 'none',
@@ -680,16 +682,28 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
   };
 
   const formatModalDate = (dateString: string) => {
-    return new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date(dateString));
+    return new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', weekday: 'long', month: 'long', day: 'numeric' }).format(new Date(dateString));
   };
 
   const formatModalTime = (dateString: string) => {
-    return new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date(dateString));
+    return new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date(dateString));
   };
 
   const renderDisputeSection = () => {
     if (registration?.status !== 'REGISTERED' || !event.attendanceSessions?.length) return null;
 
+    if (attendance.isError || disputes.isError) {
+      return <div role="alert" className="mt-4 text-sm">Could not verify attendance. <button className="underline" onClick={() => {
+        void attendance.refetch();
+        void disputes.refetch();
+      }}>Retry</button></div>;
+    }
+    if (attendance.hasNextPage || disputes.hasNextPage) {
+      return <button className="ed-cta-btn mt-4" disabled={attendance.isFetchingNextPage || disputes.isFetchingNextPage} onClick={() => {
+        if (attendance.hasNextPage) void attendance.fetchNextPage();
+        if (disputes.hasNextPage) void disputes.fetchNextPage();
+      }}>Load remaining attendance records</button>;
+    }
     if (isLoadingDisputes || isLoadingAttendance) {
       return (
         <div style={{ marginTop: '20px', padding: '16px', border: '1px solid var(--border-subtle)', textAlign: 'center' }}>
@@ -708,7 +722,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
             const attendanceRecord = myAttendanceRecords.find(r => r.sessionId === session.id);
             const sessionDispute = disputesData?.pages?.flatMap(p => p.data)?.find(d => d.sessionId === session.id);
             const disputeWindowEnd = new Date(event.endTime).getTime() + 24 * 60 * 60 * 1000;
-            const isWindowOpen = new Date().getTime() <= disputeWindowEnd;
+            const isWindowOpen = isEnded && !isLocked && dbNow.getTime() < disputeWindowEnd;
 
             return (
               <div key={session.id} style={{ padding: '12px 14px', border: '1px solid var(--border-subtle)', background: 'var(--surface-sunken)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -722,7 +736,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                 </div>
 
                 <div>
-                  {attendanceRecord ? (
+                  {attendanceRecord && attendanceRecord.status !== 'ABSENT' ? (
                     <span 
                       className="ed-micro" 
                       style={{ 
@@ -737,7 +751,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                     </span>
                   ) : (
                     <div>
-                      {!isEnded ? (
+                      {!isEnded && !attendanceRecord ? (
                         <span className="ed-micro" style={{ color: 'var(--text-muted)' }}>PENDING</span>
                       ) : (
                         <>
@@ -776,7 +790,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
 
       {/* REGISTRATION MODAL */}
       <Modal 
-        isOpen={isRegisterModalOpen} 
+        isOpen={isRegisterModalOpen && !hasRegistration}
         onClose={() => {
           if (!isRegistering) {
             setRegistrationError(null);
@@ -801,7 +815,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
             <div>
               <div className="ed-micro">SESSION WINDOW</div>
               <div style={{ fontFamily: 'var(--font-mono)', fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px' }}>
-                {formatModalTime(event.startTime)} — {formatModalTime(event.endTime)}
+                {sessionWindow}
               </div>
             </div>
             <div>
@@ -829,6 +843,8 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
             </div>
           )}
 
+          {fieldsLoading && <p role="status">Loading registration questions…</p>}
+          {fieldsFailed && <p role="alert">Could not load registration questions. <button className="underline" onClick={() => void retryFields()}>Retry</button></p>}
           {/* DYNAMIC FORM FIELDS */}
           {eventFormFields && eventFormFields.length > 0 && (
             <div style={{ marginBottom: '24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
@@ -891,7 +907,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
             </button>
             <button 
               onClick={handleRegisterConfirm}
-              disabled={isRegistering}
+              disabled={isRegistering || fieldsLoading || fieldsFailed || registrationClosed || upcoming || registrationFailed}
               className="ed-cta-btn"
               style={{ flex: 2 }}
             >
@@ -909,9 +925,9 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
       >
         <div style={{ padding: '24px', paddingTop: 0, fontFamily: 'var(--font-body)' }}>
           <p style={{ fontFamily: 'var(--font-body)', fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '24px', lineHeight: 1.6 }}>
-            Are you sure you want to release your confirmed pass for <strong style={{ color: 'var(--text-primary)' }}>{event.title}</strong>? 
-            {event.maxCapacity !== null && " Your allocated seat will immediately be passed to the next waitlisted student."}
+            Cancel your registration for <strong style={{ color: 'var(--text-primary)' }}>{event.title}</strong>?
           </p>
+          {cancelError && <p role="alert" className="text-red-500 mb-4">{cancelError.message}</p>}
 
           <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
             <button 
@@ -960,6 +976,13 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
       <TeamGatewayModal 
         eventId={eventId}
         isOpen={isTeamGatewayOpen}
+        alreadyRegistered={hasRegistration}
+        minimumTeamSize={event.metadata?.minimum_team_size}
+        maximumTeamSize={event.metadata?.maximum_team_size}
+        isTeamCapacityFull={isCapacityFull}
+        isParticipantCapacityFull={participantFull}
+        registrationClosed={registrationClosed || upcoming}
+        statusUnavailable={registrationFailed || isErrorEvent}
         onClose={() => setIsTeamGatewayOpen(false)}
       />
 
@@ -1044,7 +1067,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
               <div className="ed-box">
                 <div className="ed-box-header">
                   <span className="ed-box-title">ABOUT THE EVENT</span>
-                  <span className="ed-micro ed-micro-blue">MANIFESTO</span>
+
                 </div>
 
                 <div style={{ fontFamily: 'var(--font-body)', fontSize: '15px', color: 'var(--text-primary)', lineHeight: 1.7 }}>
@@ -1053,7 +1076,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                       <p key={i} style={{ marginBottom: '16px' }}>{para}</p>
                     ))
                   ) : (
-                    <p style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>No detailed manifesto provided for this campus session.</p>
+                    <p style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>No description provided.</p>
                   )}
                 </div>
               </div>
@@ -1299,57 +1322,40 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                   </div>
                 ) : (
                   <>
-                    {registration && (registration.status !== 'NOT_REGISTERED' || registration.team_id) ? (
-                      <div>
-                        {registration.status === 'CANCELLED' && (
-                          <div className="ed-status-badge" style={{ color: 'var(--warm-red)', borderColor: 'var(--warm-red)' }}>
-                            REGISTRATION CANCELLED
-                          </div>
+                    {isLoadingReg ? (
+                      <p role="status">Checking your registration…</p>
+                    ) : (registrationFailed || isErrorEvent) && !hasRegistration ? (
+                      <div role="alert">
+                        <p className="mb-3">Could not verify your registration.</p>
+                        <button className="ed-cta-btn" onClick={() => { void retryEvent(); void retryRegistration(); }}>Retry</button>
+                      </div>
+                    ) : !hasRegistration ? (
+                      renderRegistrationAction()
+                    ) : event.registrationType === 'TEAM' ? (
+                      <div aria-live="polite">
+                        <h3 className="font-bold text-lg mb-2">{team?.name ?? 'Your squad'}</h3>
+                        <p className="ed-micro mb-3">
+                          {team?.status ?? registration.status}
+                          {team && ` · ${team.member_count} members`}
+                          {registration.status === 'WAITLISTED' && registration.waitlist_position && ` · Position #${registration.waitlist_position}`}
+                        </p>
+                        {isLoadingTeam && <p role="status">Loading squad details…</p>}
+                        {(isErrorTeam || !registration.team_id || registrationFailed) && (
+                          <p role="alert" className="mb-3 text-sm">Could not refresh squad details. <button className="underline" onClick={() => {
+                            void retryRegistration();
+                            if (registration.team_id) void retryTeam();
+                          }}>Retry</button></p>
                         )}
-
-                        {event.registrationType === 'TEAM' && registration.team_id ? (
-                          <div style={{ padding: '16px', border: '2px solid var(--border-default)', background: 'var(--surface-sunken)' }}>
-                            <div className="ed-micro ed-micro-blue" style={{ marginBottom: '4px' }}>
-                              SQUAD IDENTITY
-                            </div>
-                            {isLoadingTeam ? (
-                              <div className="ed-micro">SYNCHRONIZING TEAM...</div>
-                            ) : isErrorTeam || !team ? (
-                              <div className="ed-micro" style={{ color: 'var(--warm-red)' }}>TEAM LEDGER ERROR</div>
-                            ) : (
-                              <>
-                                <h4 style={{ fontFamily: 'var(--font-display)', fontSize: '18px', fontWeight: 900, textTransform: 'uppercase', color: 'var(--text-primary)', marginBottom: '6px' }}>
-                                  {team.name}
-                                </h4>
-                                <div className="ed-micro" style={{ marginBottom: '14px' }}>
-                                  STATUS: {team.status || 'ACTIVE'} &bull; {team.member_count} {event.metadata?.maximum_team_size ? `/ ${event.metadata.maximum_team_size}` : ''} MEMBERS
-                                </div>
-                                <Link href={`/student/events/${eventId}/team`} className="ed-cta-btn">
-                                  ACCESS TEAM HUB ↗
-                                </Link>
-                              </>
-                            )}
-                          </div>
-                        ) : (
-                          <>
-                            {registration.status === 'REGISTERED' && (
-                              <div className="ed-status-badge confirmed">
-                                ✓ ADMISSION PASS VERIFIED
-                              </div>
-                            )}
-
-                            {registration.status === 'WAITLISTED' && (
-                              <div className="ed-status-badge waitlisted">
-                                ⏳ WAITLISTED // POSITION #{registration.waitlist_position || 1}
-                              </div>
-                            )}
-                          </>
-                        )}
-
-                        {renderCancellation()}
+                        <Link href={`/student/events/${eventId}/team`} className="ed-cta-btn">Open team hub ↗</Link>
                       </div>
                     ) : (
-                      renderRegistrationAction()
+                      <>
+                        {registration.status === 'REGISTERED' && <div className="ed-status-badge confirmed">✓ ADMISSION PASS VERIFIED</div>}
+                        {registration.status === 'WAITLISTED' && <div className="ed-status-badge waitlisted">
+                          WAITLISTED {registration.waitlist_position && `· POSITION #${registration.waitlist_position}`}
+                        </div>}
+                        {renderCancellation()}
+                      </>
                     )}
                   </>
                 )}
@@ -1382,7 +1388,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                     <div>
                       <div className="ed-micro">TIME WINDOW</div>
                       <div style={{ fontFamily: 'var(--font-mono)', fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px' }}>
-                        {timeFormatter.format(new Date(event.startTime))} — {timeFormatter.format(new Date(event.endTime))}
+                        {sessionWindow}
                       </div>
                     </div>
                   </div>
@@ -1391,23 +1397,18 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                   <div className="ed-spec-item">
                     <Clock size={18} style={{ color: 'var(--electric-blue)', flexShrink: 0, marginTop: '2px' }} />
                     <div>
-                      <div className="ed-micro">REGISTRATION WINDOW</div>
+                      <div className="ed-micro">REGISTRATION WINDOW · IST</div>
                       <div style={{ fontFamily: 'var(--font-mono)', fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px' }}>
-                        {event.registrationStartTime ? dateTimeFormatter.format(new Date(event.registrationStartTime)) : 'OPEN NOW'}
+                        {event.registrationStartTime ? dateTimeFormatter.format(new Date(event.registrationStartTime)) : 'Not set'}
                         {' '}&rarr;{' '}
-                        {event.registrationEndTime ? dateTimeFormatter.format(new Date(event.registrationEndTime)) : 'NO DEADLINE'}
+                        {event.registrationEndTime ? dateTimeFormatter.format(new Date(event.registrationEndTime)) : 'Not set'}
                       </div>
-                      {(() => {
-                        const regStatus = getEffectiveRegistrationStatus(event);
-                        return (
-                          <div
-                            className="ed-micro"
-                            style={{ marginTop: '4px', color: regStatus === 'CLOSED' ? 'var(--warm-red)' : regStatus === 'OPEN' ? '#16a34a' : 'var(--warm-amber)' }}
-                          >
-                            {regStatus === 'CLOSED' ? 'REGISTRATION CLOSED' : regStatus === 'UPCOMING' ? 'OPENS SOON' : regStatus === 'CLOSING_SOON' ? 'CLOSING SOON' : 'OPEN'}
-                          </div>
-                        );
-                      })()}
+                      <div
+                        className="ed-micro"
+                        style={{ marginTop: '4px', color: event.registrationStatus === 'CLOSED' ? 'var(--warm-red)' : event.registrationStatus === 'OPEN' ? '#16a34a' : 'var(--warm-amber)' }}
+                      >
+                        {noRegistration ? 'NOT REQUIRED' : registrationClosed ? 'REGISTRATION CLOSED' : upcoming ? 'OPENS SOON' : event.registrationStatus ?? 'UNAVAILABLE'}
+                      </div>
                     </div>
                   </div>
 
@@ -1448,6 +1449,12 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                     </div>
                   )}
 
+                  {event.registrationType === 'TEAM' && event.maxParticipants != null && typeof event.participantCount === 'number' && (
+                    <div className="ed-spec-item">
+                      <Users size={18} className="text-blue-500" />
+                      <div><div className="ed-micro">Registered participants</div>{event.participantCount} / {event.maxParticipants}</div>
+                    </div>
+                  )}
                   {/* Capacity */}
                   {event.maxCapacity !== null && typeof registrationCount === 'number' && (
                     <div className="ed-spec-item">

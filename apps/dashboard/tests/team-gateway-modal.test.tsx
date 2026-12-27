@@ -142,6 +142,8 @@ describe('TeamGatewayModal: Registration Questionnaire in Team Registration Flow
   let mockJoinTeamMutate: any;
 
   beforeEach(() => {
+    vi.mocked(useEventFormFieldsHook.useEventFormFields).mockReturnValue({ data: [] } as any);
+    vi.mocked(useProfileValuesHook.useProfileValues).mockReturnValue({ data: [] } as any);
     mockCreateTeamMutate = vi.fn();
     mockJoinTeamMutate = vi.fn();
 
@@ -223,7 +225,7 @@ describe('TeamGatewayModal: Registration Questionnaire in Team Registration Flow
     fireEvent.click(screen.getByText('Create a Squad'));
 
     expect(screen.getByText('CREATE SQUAD')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Enter squad identifier...')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Enter a squad name')).toBeInTheDocument();
 
     // Verify questionnaire section
     expect(screen.getByText('REQUIRED REGISTRATION DETAILS')).toBeInTheDocument();
@@ -260,7 +262,7 @@ describe('TeamGatewayModal: Registration Questionnaire in Team Registration Flow
     fireEvent.click(screen.getByText('Create a Squad'));
 
     expect(screen.getByText('CREATE SQUAD')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Enter squad identifier...')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Enter a squad name')).toBeInTheDocument();
     // Questionnaire section should NOT be rendered
     expect(screen.queryByText('REQUIRED REGISTRATION DETAILS')).not.toBeInTheDocument();
   });
@@ -281,7 +283,7 @@ describe('TeamGatewayModal: Registration Questionnaire in Team Registration Flow
     fireEvent.click(screen.getByText('Create a Squad'));
 
     // Type squad name
-    const nameInput = screen.getByPlaceholderText('Enter squad identifier...');
+    const nameInput = screen.getByPlaceholderText('Enter a squad name');
     fireEvent.change(nameInput, { target: { value: 'Code Phantoms' } });
 
     // Click Confirm without filling required questions
@@ -314,7 +316,7 @@ describe('TeamGatewayModal: Registration Questionnaire in Team Registration Flow
     fireEvent.click(screen.getByText('Create a Squad'));
 
     // Fill Squad Name
-    fireEvent.change(screen.getByPlaceholderText('Enter squad identifier...'), {
+    fireEvent.change(screen.getByPlaceholderText('Enter a squad name'), {
       target: { value: 'Quantum Hackers' },
     });
 
@@ -456,7 +458,7 @@ describe('TeamGatewayModal: Registration Questionnaire in Team Registration Flow
     });
   });
 
-  it('7. When isParticipantCapacityFull is true, renders notice and disables actions', async () => {
+  it('7. When isParticipantCapacityFull is true, allows forming squads but blocks joining registered squads', async () => {
     render(
       <QueryClientProvider client={new QueryClient()}>
         <TeamGatewayModal
@@ -469,13 +471,20 @@ describe('TeamGatewayModal: Registration Questionnaire in Team Registration Flow
     );
 
     expect(screen.getByText('PARTICIPANT CAPACITY REACHED')).toBeInTheDocument();
-    expect(screen.getByText(/squad creation and joining are currently disabled/i)).toBeInTheDocument();
+    expect(screen.getByText(/registered squads cannot add more members/i)).toBeInTheDocument();
 
     const createBtn = screen.getByText('Create a Squad').closest('button');
     const joinBtn = screen.getByText('Join Existing Squad').closest('button');
 
-    expect(createBtn).toBeDisabled();
-    expect(joinBtn).toBeDisabled();
+    expect(createBtn).toBeEnabled();
+    expect(joinBtn).toBeEnabled();
+    const id = '11111111-2222-3333-4444-555555555555';
+    vi.mocked(apiClient).mockResolvedValueOnce({ id, name: 'At cap', event_id: eventId, status: 'REGISTERED', member_count: 2 });
+    fireEvent.click(joinBtn!);
+    fireEvent.change(screen.getByPlaceholderText('Paste your Team ID here'), { target: { value: id } });
+    fireEvent.click(screen.getByText('VERIFY SQUAD ID ↗'));
+    expect(await screen.findByText('Confirm Squad Enlistment ↗')).toBeDisabled();
+    expect(mockJoinTeamMutate).not.toHaveBeenCalled();
   });
 
   it('8. When isTeamCapacityFull is true but participant capacity remains, notes waitlist and permits joining', async () => {
@@ -492,7 +501,7 @@ describe('TeamGatewayModal: Registration Questionnaire in Team Registration Flow
     );
 
     expect(screen.getByText('TEAM CAPACITY REACHED')).toBeInTheDocument();
-    expect(screen.getByText(/Waitlist only \(Team capacity reached\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/they join the waitlist/i)).toBeInTheDocument();
     expect(screen.getByText(/Enter the Squad Identifier shared by your team leader/i)).toBeInTheDocument();
 
     const createBtn = screen.getByText('Create a Squad').closest('button');

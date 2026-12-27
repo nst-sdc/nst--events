@@ -62,7 +62,7 @@ func TestCreateTeamValidationRejectsShortOrLongNames(t *testing.T) {
 	}
 	h.MountEventRoutes(r, authn)
 
-	for _, name := range []string{"ab", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"} {
+	for _, name := range []string{"ab", "  ab  ", "   ", "éé", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"} {
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/"+uuid.New().String()+"/teams", bytes.NewBufferString(`{"team_name":"`+name+`"}`))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()

@@ -32,7 +32,7 @@ export interface UnifiedCalendarEvent {
   eventType: string;
   bannerUrl?: string;
   primaryClubName?: string;
-  registrationStatus: 'REGISTERED' | 'WAITLISTED' | 'CANCELLED' | 'NOT_REGISTERED';
+  registrationStatus: 'REGISTERED' | 'WAITLISTED' | 'CANCELLED' | 'FORMING' | 'NOT_REGISTERED';
   isRegistered: boolean;
   isWaitlisted: boolean;
   isPast: boolean;
@@ -150,7 +150,7 @@ export function StudentCalendarView() {
       if (ev.isRegistered) registeredCount++;
 
       // Apply Scope filter
-      if (scopeFilter === 'MY_REGISTRATIONS' && !ev.isRegistered && !ev.isWaitlisted) {
+      if (scopeFilter === 'MY_REGISTRATIONS' && !ev.isRegistered && !ev.isWaitlisted && ev.registrationStatus !== 'FORMING') {
         return;
       }
 
@@ -749,6 +749,8 @@ export function StudentCalendarView() {
                             <span className="border-2 border-[#FF9500] bg-[#FF9500]/20 text-[#FF9500] font-mono font-bold uppercase text-[10px] tracking-wider px-2.5 py-1 flex items-center gap-1.5">
                               <Clock3 className="w-3.5 h-3.5" /> WAITLISTED
                             </span>
+                          ) : ev.registrationStatus === 'FORMING' ? (
+                            <span className="text-xs font-semibold text-blue-400">FORMING TEAM</span>
                           ) : ev.isPast ? (
                             <span className="bg-white/10 text-white/40 font-mono font-bold uppercase text-[10px] tracking-wider px-2.5 py-1">
                               PAST EVENT

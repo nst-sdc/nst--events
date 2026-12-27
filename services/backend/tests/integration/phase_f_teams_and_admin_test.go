@@ -130,6 +130,39 @@ func TestPhaseFTeamsLifecycleConcurrencyAndNotifications(t *testing.T) {
 		t.Fatalf("decode create team: %v", err)
 	}
 	team1ID := created.TeamID
+	if created.Status != "FORMING" || team1ID == "" {
+		t.Fatalf("unexpected team response: %+v", created)
+	}
+	eventPath := "/v1/events/" + eventID.String()
+	detail := doJSONReq(t, router, http.MethodGet, eventPath, tokLeader, "")
+	fields := doJSONReq(t, router, http.MethodGet, eventPath+"/form-fields", tokLeader, "")
+	for _, key := range []string{`"registrationType":"TEAM"`, `"registrationStatus":"OPEN"`, `"maximum_team_size"`, `"eventClubs"`, `"registration_count"`} {
+		if detail.Code != http.StatusOK || !strings.Contains(detail.Body.String(), key) {
+			t.Fatalf("event missing %s: %s", key, detail.Body.String())
+		}
+	}
+	if !strings.Contains(fields.Body.String(), `"fieldDefinitionId":"`+fdID.String()+`"`) || !strings.Contains(fields.Body.String(), `"isRequired":true`) {
+		t.Fatalf("registration fields: %s", fields.Body.String())
+	}
+	checkStatus := func(token, team, expected string) {
+		t.Helper()
+		res := doJSONReq(t, router, http.MethodGet, eventPath+"/my-registration", token, "")
+		var state struct {
+			TeamID string `json:"team_id"`
+			Status string `json:"status"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &state); err != nil {
+			t.Fatalf("decode status: %v", err)
+		}
+		if res.Code != http.StatusOK || state.TeamID != team || state.Status != expected {
+			t.Fatalf("expected %s in %s: %s", expected, team, res.Body.String())
+		}
+	}
+	checkStatus(tokLeader, team1ID, "FORMING")
+	mine := doJSONReq(t, router, http.MethodGet, "/v1/users/me/registrations", tokLeader, "")
+	if !strings.Contains(mine.Body.String(), `"registrationStatus":"FORMING"`) || !strings.Contains(mine.Body.String(), `"name":"Alpha Squad"`) {
+		t.Fatalf("My Events: %s", mine.Body.String())
+	}
 
 	// 2. Concurrent joins at team capacity (max_team_size=2): stu2 & stu3 race for the 1 remaining slot.
 	joinBody := `{"eventId":"` + eventID.String() + `","responses":[{"fieldDefinitionId":"` + fdID.String() + `","value":"Frontend"}]}`
@@ -169,6 +202,9 @@ func TestPhaseFTeamsLifecycleConcurrencyAndNotifications(t *testing.T) {
 	if stu2Count == 0 {
 		winnerID, winnerTok, loserID = stu3, tokStu3, stu2
 	}
+
+	checkStatus(tokLeader, team1ID, "REGISTERED")
+	checkStatus(winnerTok, team1ID, "REGISTERED")
 
 	// Failed join must emit 0 notifications for loserID.
 	var loserNotifs int
@@ -223,6 +259,9 @@ func TestPhaseFTeamsLifecycleConcurrencyAndNotifications(t *testing.T) {
 		t.Fatalf("expected stu5 join to put Beta Squad into WAITLISTED, got %q", join2Res.Status)
 	}
 
+	checkStatus(tokStu4, team2ID, "WAITLISTED")
+	checkStatus(tokStu5, team2ID, "WAITLISTED")
+
 	// 4. Leadership transfer authorization: non-leader rejected (400), leader succeeds (200) + notification.
 	badTransfer := doJSONReq(t, router, http.MethodPost, "/v1/teams/"+team1ID+"/transfer-leadership", winnerTok, `{"new_leader_id":"`+leaderID.String()+`"}`)
 	if badTransfer.Code != http.StatusBadRequest {
@@ -266,6 +305,8 @@ func TestPhaseFTeamsLifecycleConcurrencyAndNotifications(t *testing.T) {
 	if team2Status != "REGISTERED" {
 		t.Fatalf("expected Beta Squad promoted to REGISTERED, got %q", team2Status)
 	}
+	checkStatus(winnerTok, "", "NOT_REGISTERED")
+	checkStatus(tokStu4, team2ID, "REGISTERED")
 	var promoNotifs int
 	if err := adminPool.QueryRow(ctx, `SELECT COUNT(*)::int FROM notifications WHERE user_id IN ($1, $2) AND type = 'WAITLIST_PROMOTED'`, stu4, stu5).Scan(&promoNotifs); err != nil {
 		t.Fatalf("count promoted notifs: %v", err)

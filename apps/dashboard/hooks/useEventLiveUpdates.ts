@@ -16,6 +16,13 @@ export function useEventLiveUpdates(eventId: string) {
     let cancelled = false;
     let eventSource: EventSource | null = null;
 
+    const refreshMembership = () => {
+      void queryClient.invalidateQueries({ queryKey: ['event-my-registration', eventId] });
+      void queryClient.invalidateQueries({ queryKey: ['my-registrations'] });
+      const membership = queryClient.getQueryData<{ team_id?: string }>(['event-my-registration', eventId]);
+      if (membership?.team_id) void queryClient.invalidateQueries({ queryKey: ['team', membership.team_id] });
+    };
+
     let timer: ReturnType<typeof setTimeout> | undefined;
     let retries = 0;
     const reconnect = () => {
@@ -65,10 +72,11 @@ export function useEventLiveUpdates(eventId: string) {
                 registrationCount: data.payload.count,
               };
             });
-          } else if (data.type === 'RESYNC_REQUIRED') {
+          }
+          if (data.type === 'waitlist_update' || data.type === 'RESYNC_REQUIRED' || data.resync) {
+            refreshMembership();
             queryClient.invalidateQueries({ queryKey: ['event', eventId] });
           }
-          // waitlist_update and heartbeat are acknowledged per contract but require no UX change here.
         } catch {
           // Silent catch for JSON parse errors
         }

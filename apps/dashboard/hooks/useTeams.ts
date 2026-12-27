@@ -1,6 +1,6 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../lib/api';
+import { saveRegistration, refreshRegistration } from './registrationCache';
 
 import type {
   TeamMemberItem as TeamMember,
@@ -12,19 +12,6 @@ import type {
 } from '@nst/shared';
 
 export type { TeamMember, Team, TeamsResponse, JoinTeamPayload, CreateTeamResponse, CreateTeamPayload };
-
-function isAlreadyInTeamError(error: unknown): boolean {
-  const err = error as { message?: string; code?: string } | null;
-  const msg = (err?.message || '').toLowerCase();
-  const code = (err?.code || '').toUpperCase();
-  return (
-    code === 'ALREADY_IN_TEAM' ||
-    code === 'U0020' ||
-    msg.includes('already_in_team') ||
-    msg.includes('already in a team') ||
-    msg.includes('already part of a team')
-  );
-}
 
 export function useTeamsList(eventId: string) {
   return useInfiniteQuery<TeamsResponse, Error>({
@@ -40,11 +27,22 @@ export function useTeamsList(eventId: string) {
   });
 }
 
-export function useTeamLookup(teamId?: string | null) {
+export function useTeamLookup(teamId?: string | null, eventId?: string) {
+  const client = useQueryClient();
   return useQuery<Team, Error>({
     queryKey: ['team', teamId],
-    queryFn: () => apiClient<Team>(`/v1/teams/${teamId}`),
+    queryFn: async () => {
+      const team = await apiClient<Team>(`/v1/teams/${teamId}`);
+      const owner = team.event_id ?? team.eventId;
+      if (team.id !== teamId || (eventId && owner && eventId !== owner)) throw new Error('Invalid squad details');
+      const previous = client.getQueryData<Team>(['team', teamId]);
+      if (eventId && previous && previous.status !== team.status) refreshRegistration(client, eventId);
+      return team;
+    },
     enabled: !!teamId,
+    retry: false,
+    refetchOnWindowFocus: 'always',
+    refetchInterval: (query) => query.state.data && ['FORMING', 'WAITLISTED'].includes(query.state.data.status ?? '') ? 30_000 : false,
   });
 }
 
@@ -56,29 +54,18 @@ export function useJoinTeam(eventId: string) {
       const teamId = typeof param === 'string' ? param : param.teamId;
       const responses = typeof param === 'string' ? undefined : param.responses;
       const payloadEventId = typeof param === 'string' ? eventId : (param.eventId || eventId);
-      return apiClient(`/v1/teams/${teamId}/join`, {
+      return apiClient<{ status: string }>(`/v1/teams/${teamId}/join`, {
         method: 'POST',
         body: JSON.stringify({ eventId: payloadEventId, responses }),
       });
     },
     onSuccess: (data, param) => {
       const teamId = typeof param === 'string' ? param : param.teamId;
-      queryClient.setQueryData(['event-my-registration', eventId], (old: any) => old ? { ...old, team_id: teamId } : old);
-      queryClient.invalidateQueries({ queryKey: ['event-my-registration', eventId] });
-      queryClient.invalidateQueries({ queryKey: ['event-teams', eventId] });
-      queryClient.invalidateQueries({ queryKey: ['event', eventId] });
-      queryClient.invalidateQueries({ queryKey: ['my-registrations'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
-      queryClient.invalidateQueries({ queryKey: ['team', teamId] });
-      queryClient.invalidateQueries({ queryKey: ['profileValues'] });
+      void queryClient.invalidateQueries({ queryKey: ['event-teams', eventId] });
+      void queryClient.invalidateQueries({ queryKey: ['team', teamId] });
+      return saveRegistration(queryClient, eventId, data.status, teamId);
     },
-    onError: (error) => {
-      if (isAlreadyInTeamError(error)) {
-        queryClient.invalidateQueries({ queryKey: ['event-my-registration', eventId] });
-        queryClient.invalidateQueries({ queryKey: ['event', eventId] });
-        queryClient.invalidateQueries({ queryKey: ['event-teams', eventId] });
-      }
-    },
+    onError: () => refreshRegistration(queryClient, eventId),
   });
 }
 
@@ -88,14 +75,11 @@ export function useLeaveTeam(eventId: string) {
   return useMutation({
     mutationFn: (teamId: string) => apiClient(`/v1/teams/${teamId}/leave`, { method: 'DELETE' }),
     onSuccess: (_, teamId) => {
-      queryClient.setQueryData(['event-my-registration', eventId], (old: any) => old ? { ...old, team_id: null } : old);
-      queryClient.invalidateQueries({ queryKey: ['event-my-registration', eventId] });
-      queryClient.invalidateQueries({ queryKey: ['event-teams', eventId] });
-      queryClient.invalidateQueries({ queryKey: ['event', eventId] });
-      queryClient.invalidateQueries({ queryKey: ['my-registrations'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
-      queryClient.invalidateQueries({ queryKey: ['team', teamId] });
+      void queryClient.invalidateQueries({ queryKey: ['event-teams', eventId] });
+      queryClient.removeQueries({ queryKey: ['team', teamId] });
+      return saveRegistration(queryClient, eventId, 'NOT_REGISTERED');
     },
+    onError: () => refreshRegistration(queryClient, eventId),
   });
 }
 
@@ -109,22 +93,11 @@ export function useCreateTeam(eventId: string) {
         body: JSON.stringify({ team_name: data.name, responses: data.responses }),
       }),
     onSuccess: (data) => {
-      queryClient.setQueryData(['event-my-registration', eventId], (old: any) => old ? { ...old, team_id: data.team_id } : old);
-      queryClient.invalidateQueries({ queryKey: ['event-my-registration', eventId] });
-      queryClient.invalidateQueries({ queryKey: ['event-teams', eventId] });
-      queryClient.invalidateQueries({ queryKey: ['event', eventId] });
-      queryClient.invalidateQueries({ queryKey: ['my-registrations'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
-      queryClient.invalidateQueries({ queryKey: ['team', data.team_id] });
-      queryClient.invalidateQueries({ queryKey: ['profileValues'] });
+      void queryClient.invalidateQueries({ queryKey: ['event-teams', eventId] });
+      void queryClient.invalidateQueries({ queryKey: ['team', data.team_id] });
+      return saveRegistration(queryClient, eventId, data.status, data.team_id);
     },
-    onError: (error) => {
-      if (isAlreadyInTeamError(error)) {
-        queryClient.invalidateQueries({ queryKey: ['event-my-registration', eventId] });
-        queryClient.invalidateQueries({ queryKey: ['event', eventId] });
-        queryClient.invalidateQueries({ queryKey: ['event-teams', eventId] });
-      }
-    },
+    onError: () => refreshRegistration(queryClient, eventId),
   });
 }
 
@@ -137,6 +110,7 @@ export function useTransferLeadership(eventId: string) {
     onSuccess: (_, { teamId }) => {
       queryClient.invalidateQueries({ queryKey: ['team', teamId] });
       queryClient.invalidateQueries({ queryKey: ['event-teams', eventId] });
+      queryClient.invalidateQueries({ queryKey: ['my-registrations'] });
     },
   });
 }

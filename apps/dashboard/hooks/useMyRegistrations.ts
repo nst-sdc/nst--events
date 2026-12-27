@@ -1,12 +1,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '../lib/api';
-import { Event } from './useEvents'; // Reusing Event type if available
 
 export interface MyRegistration {
   id: string;
   eventId: string;
-  registrationStatus: 'REGISTERED' | 'WAITLISTED' | 'CANCELLED';
+  registrationStatus: 'REGISTERED' | 'FORMING' | 'WAITLISTED' | 'CANCELLED';
   participationRole: string;
   registeredAt: string;
   cancelledAt: string | null;

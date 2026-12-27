@@ -30,6 +30,8 @@ const CARD_GRADIENTS = [
 
 function getStatusPill(status: string): { label: string; className: string } {
   switch (status) {
+    case 'FORMING':
+      return { label: 'Forming team', className: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/25' };
     case 'WAITLISTED':
       return {
         label: 'Waitlisted',
@@ -44,12 +46,13 @@ function getStatusPill(status: string): { label: string; className: string } {
       };
     case 'CONFIRMED':
     case 'REGISTERED':
-    default:
       return {
         label: 'Pass confirmed',
         className:
           'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/25',
       };
+    default:
+      return { label: 'Check status', className: 'text-slate-500 border-slate-300' };
   }
 }
 
@@ -76,7 +79,7 @@ function RegistrationCard({
   const imgFailed = Boolean(bannerUrl && failedBannerUrl === bannerUrl);
   const showImage = Boolean(bannerUrl && !imgFailed);
   const gradientClass = CARD_GRADIENTS[index % CARD_GRADIENTS.length];
-  const statusPill = getStatusPill(reg.registrationStatus);
+  const statusPill = getStatusPill(reg.team?.status ?? reg.registrationStatus);
 
   const dateObj = reg.event?.startTime ? dayjs(reg.event.startTime) : null;
   const dateLabel = dateObj ? dateObj.format('MMM D, YYYY') : 'TBA';

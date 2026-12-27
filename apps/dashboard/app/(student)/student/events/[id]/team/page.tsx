@@ -15,34 +15,38 @@ export default function TeamHubPage({ params }: { params: Promise<{ id: string }
   const { id: eventId } = use(params);
   const router = useRouter();
 
-  const { data: event, isLoading: isLoadingEvent } = useEventDetail(eventId);
-  const { data: registration, isLoading: isLoadingReg } = useMyRegistration(eventId);
+  const { data: event, isLoading: isLoadingEvent, isError: eventFailed, refetch: retryEvent } = useEventDetail(eventId);
+  const { data: registration, isLoading: isLoadingReg, isError: registrationFailed, refetch: retryRegistration } = useMyRegistration(eventId);
   const { data: currentUser } = useCurrentUser();
 
-  const effectiveTeamId = registration?.team_id || (registration as { teamId?: string | null })?.teamId;
+  const effectiveTeamId = registration?.team_id;
 
-  const { data: team, isLoading: isLoadingTeam } = useTeamLookup(effectiveTeamId);
-  const { mutate: leaveTeam, isPending: isLeaving } = useLeaveTeam(eventId);
+  const { data: team, isLoading: isLoadingTeam, isError: teamFailed, refetch: retryTeam } = useTeamLookup(effectiveTeamId, eventId);
+  const { mutate: leaveTeam, isPending: isLeaving, error: leaveError, reset: resetLeave } = useLeaveTeam(eventId);
 
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copyResult, setCopyResult] = useState<'copied' | 'failed' | null>(null);
+  useEffect(() => {
+    if (!copyResult) return;
+    const timer = setTimeout(() => setCopyResult(null), 3000);
+    return () => clearTimeout(timer);
+  }, [copyResult]);
 
   const handleCopySquadId = async () => {
     if (team?.id) {
       try {
         await navigator.clipboard.writeText(team.id);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
+        setCopyResult('copied');
       } catch {
-        // Fallback if clipboard API is restricted
+        setCopyResult('failed');
       }
     }
   };
 
   // Redirect to event detail if not a team event
   useEffect(() => {
-    if (event && event.registrationType !== 'TEAM') {
+    if (event && event.registrationType === 'INDIVIDUAL') {
       router.push(`/student/events/${eventId}`);
     }
   }, [event, eventId, router]);
@@ -70,7 +74,7 @@ export default function TeamHubPage({ params }: { params: Promise<{ id: string }
   }
 
   // If not a team event, render nothing while redirecting
-  if (event && event.registrationType !== 'TEAM') {
+  if (event && event.registrationType === 'INDIVIDUAL') {
     return null;
   }
 
@@ -80,24 +84,40 @@ export default function TeamHubPage({ params }: { params: Promise<{ id: string }
       <div className="w-full flex-grow flex justify-center items-center h-64 bg-[#F8F9FA] dark:bg-[#050505]">
         <div className="flex flex-col items-center">
           <div className="h-8 w-8 border-3 border-[#0057FF] border-t-transparent rounded-full animate-spin"></div>
-          <p className="mt-4 text-xs font-mono text-[#475467] dark:text-[#a0a4b8] uppercase tracking-widest">Loading Squad Command...</p>
+          <p className="mt-4 text-xs font-mono text-[#475467] dark:text-[#a0a4b8] uppercase tracking-widest">Loading your squad…</p>
         </div>
       </div>
     );
   }
 
-  if (!event) return null;
+  const wrongEvent = (team?.event_id ?? team?.eventId) && (team?.event_id ?? team?.eventId) !== eventId;
+  if (!event || eventFailed || registrationFailed || teamFailed || wrongEvent ||
+      (effectiveTeamId && !team) || (!effectiveTeamId && registration && !['NOT_REGISTERED', 'CANCELLED'].includes(registration.status))) {
+    return (
+      <div role="alert" className="max-w-md mx-auto text-center py-16 px-5 space-y-4">
+        <h1 className="font-bold text-xl">Could not load your squad</h1>
+        <p>We couldn’t verify your latest roster. Retry before submitting another registration.</p>
+        <button className="bg-blue-600 rounded-xl text-white font-semibold px-6 py-3 cursor-pointer" onClick={() => {
+          void retryEvent();
+          void retryRegistration();
+          if (effectiveTeamId) void retryTeam();
+        }}>Retry</button>
+        <Link className="block underline" href={`/student/events/${eventId}`}>Return to event</Link>
+      </div>
+    );
+  }
 
   // Locks and Status
   const lockState = event.lock_state ?? (event.isLocked ? 'MANUALLY_LOCKED' : 'UNLOCKED');
-  const isLocked = lockState !== 'UNLOCKED';
+  const isLocked = lockState !== 'UNLOCKED' || ['CANCELLED', 'ARCHIVED', 'COMPLETED'].includes(event.state);
 
   const isLeader = team?.leader_id === currentUser?.id;
-  const minTeamSize = typeof event.metadata?.minimum_team_size === 'number' ? event.metadata.minimum_team_size : 1;
-  const teamStatus = team?.status || 'UNKNOWN';
-  const isBelowMinimum = team
-    ? (teamStatus === 'REGISTERED' && (team?.member_count || 0) < minTeamSize) || team.below_minimum === true
-    : false;
+  const minTeamSize = team?.minimum_team_size ?? event.metadata?.minimum_team_size ?? 1;
+  const maxTeamSize = team?.maximum_team_size ?? event.metadata?.maximum_team_size;
+  const teamStatus = team?.status ?? registration?.status ?? 'UNKNOWN';
+  const needed = Math.max(0, minTeamSize - (team?.member_count ?? 0));
+  const isBelowMinimum = needed > 0 || team?.below_minimum === true;
+  const leaderMustTransfer = isLeader && (team?.member_count ?? 0) > 1;
 
   const handleLeaveConfirm = () => {
     if (!team) return;
@@ -136,14 +156,15 @@ export default function TeamHubPage({ params }: { params: Promise<{ id: string }
       )}
 
       {/* LEAVE TEAM MODAL */}
-      <Modal isOpen={isLeaveModalOpen} onClose={() => !isLeaving && setIsLeaveModalOpen(false)} title="Leave Squad">
+      <Modal isOpen={isLeaveModalOpen} onClose={() => !isLeaving && setIsLeaveModalOpen(false)} title={isLeader && !leaderMustTransfer ? "Disband squad" : "Leave Squad"}>
         <div className="p-6 pt-3 font-sans">
           <p className="text-sm text-slate-600 dark:text-slate-300 mb-6 leading-relaxed">
             {isLeader 
-              ? "You are the squad leader. You must transfer leadership before you can leave, or disband the squad if you are the sole member."
+              ? leaderMustTransfer ? 'Transfer leadership to another member before leaving.' : 'You are the only member. Leaving will disband this squad and cancel your entry.'
               : `Are you sure you want to leave squad "${team?.name}"? Your slot will be vacated immediately.`}
           </p>
 
+          {leaveError && <p role="alert" className="mb-4 text-red-500">{leaveError.message}</p>}
           <div className="flex flex-col sm:flex-row gap-3 justify-end">
             <button 
               onClick={() => setIsLeaveModalOpen(false)}
@@ -154,10 +175,10 @@ export default function TeamHubPage({ params }: { params: Promise<{ id: string }
             </button>
             <button 
               onClick={handleLeaveConfirm}
-              disabled={isLeaving || (isLeader && team!.member_count > 1)}
+              disabled={isLeaving || leaderMustTransfer}
               className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-red-600 text-white font-semibold text-xs hover:bg-red-700 shadow-sm disabled:opacity-50 transition-colors cursor-pointer"
             >
-              {isLeaving ? 'Processing...' : 'Confirm Leave'}
+              {isLeaving ? 'Processing...' : isLeader ? 'Disband squad' : 'Confirm Leave'}
             </button>
           </div>
         </div>
@@ -195,7 +216,7 @@ export default function TeamHubPage({ params }: { params: Promise<{ id: string }
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
             
             {/* Left Column (Primary Squad Content) */}
-            <div className="lg:col-span-8 space-y-6">
+            <div className="lg:col-span-8 space-y-6 min-w-0 [overflow-wrap:anywhere]">
               
               {/* Squad Header Card */}
               <div className="p-6 md:p-8 rounded-3xl bg-gradient-to-br from-[#080D1A] via-[#0E162B] to-[#132042] border border-white/10 shadow-xl relative overflow-hidden text-white">
@@ -210,7 +231,7 @@ export default function TeamHubPage({ params }: { params: Promise<{ id: string }
                       {team.name}
                     </h1>
                     <div className="text-xs text-slate-300 mt-2">
-                      Registered for <span className="text-white font-semibold">{event.title}</span>
+                      Event · <span className="text-white font-semibold">{event.title}</span>
                     </div>
                   </div>
                   <div className={`px-3 py-1 rounded-full text-xs font-mono uppercase tracking-wider flex-shrink-0 self-start sm:self-auto ${getStatusBadge()}`}>
@@ -219,13 +240,18 @@ export default function TeamHubPage({ params }: { params: Promise<{ id: string }
                 </div>
               </div>
 
+              {teamStatus === 'WAITLISTED' && (
+                <div className="rounded-2xl bg-amber-100 dark:bg-amber-500/15 p-4 text-sm">
+                  Your squad is on the waitlist{registration?.waitlist_position ? ` at position #${registration.waitlist_position}` : ''}. Your pass is not confirmed yet.
+                </div>
+              )}
               {/* Below Minimum Warning */}
               {isBelowMinimum && (
                 <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 flex items-start gap-3 text-xs">
                   <Info className="w-5 h-5 flex-shrink-0 mt-0.5" />
                   <div>
                     <h4 className="font-bold mb-0.5">Below Minimum Required Size</h4>
-                    <p className="leading-relaxed opacity-90">Additional members must join to validate your squad entry before check-in begins.</p>
+                    <p className="leading-relaxed opacity-90">{needed > 0 ? `You need ${needed} more ${needed === 1 ? 'member' : 'members'} to reach the minimum of ${minTeamSize}.` : 'Your squad is below the minimum size.'} Share your squad ID with teammates before registration closes.</p>
                   </div>
                 </div>
               )}
@@ -234,7 +260,7 @@ export default function TeamHubPage({ params }: { params: Promise<{ id: string }
               <section className="rounded-2xl bg-white dark:bg-[#111625] border border-slate-200 dark:border-white/10 p-6 shadow-sm">
                 <div className="flex items-center justify-between border-b border-slate-100 dark:border-white/10 pb-3 mb-4">
                   <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                    <Users className="w-4 h-4 text-[#0057FF]" /> Squad Roster ({team.member_count}{event.metadata?.maximum_team_size ? `/${event.metadata.maximum_team_size}` : ''})
+                    <Users className="w-4 h-4 text-[#0057FF]" /> Squad Roster ({team.member_count}{maxTeamSize ? `/${maxTeamSize}` : ''})
                   </h2>
                 </div>
                 <div className="space-y-2.5">
@@ -289,7 +315,7 @@ export default function TeamHubPage({ params }: { params: Promise<{ id: string }
                   )}
 
                   <button 
-                    onClick={() => setIsLeaveModalOpen(true)}
+                    onClick={() => { resetLeave(); setIsLeaveModalOpen(true); }}
                     disabled={isLocked}
                     className="w-full flex items-center justify-between p-4 rounded-xl bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 hover:bg-red-100 dark:hover:bg-red-500/20 transition-colors text-left disabled:opacity-40 cursor-pointer"
                   >
@@ -304,7 +330,7 @@ export default function TeamHubPage({ params }: { params: Promise<{ id: string }
             </div>
 
             {/* Right Column (Squad Specs Rail) */}
-            <div className="lg:col-span-4 space-y-6">
+            <div className="lg:col-span-4 space-y-6 min-w-0">
               <div className="rounded-2xl bg-white dark:bg-[#111625] border border-slate-200 dark:border-white/10 p-6 shadow-sm">
                 <h3 className="text-xs font-bold tracking-wider text-slate-500 dark:text-slate-400 uppercase border-b border-slate-100 dark:border-white/10 pb-3 mb-5">
                   Squad Specifications
@@ -323,12 +349,12 @@ export default function TeamHubPage({ params }: { params: Promise<{ id: string }
                         title="Copy Squad Identifier"
                         aria-label="Copy Squad Identifier"
                       >
-                        {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                        {copyResult === 'copied' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
                       </button>
                     </div>
-                    {copied && (
+                    {copyResult && (
                       <span className="text-[11px] text-[#0057FF] dark:text-blue-400 font-semibold mt-1.5 block">
-                        ✓ Copied squad ID to clipboard
+                        {copyResult === 'copied' ? 'Copied squad ID' : 'Select the squad ID and copy it manually.'}
                       </span>
                     )}
                   </div>
@@ -341,21 +367,21 @@ export default function TeamHubPage({ params }: { params: Promise<{ id: string }
                   <div>
                     <div className="text-[10px] text-[#475467] dark:text-[#a0a4b8] uppercase tracking-wider mb-1">Total Capacity</div>
                     <div className="text-sm font-bold text-[#0A0D14] dark:text-white">
-                      {team.member_count} {event.metadata?.maximum_team_size ? `/ ${event.metadata.maximum_team_size}` : ''} <span className="text-[#475467] dark:text-[#a0a4b8] font-normal text-xs">Members</span>
+                      {team.member_count} {maxTeamSize ? `/ ${maxTeamSize}` : ''} <span className="text-[#475467] dark:text-[#a0a4b8] font-normal text-xs">Members</span>
                     </div>
                   </div>
 
-                  {event.metadata?.minimum_team_size && (
+                  {minTeamSize > 1 && (
                     <div>
                       <div className="text-[10px] text-[#475467] dark:text-[#a0a4b8] uppercase tracking-wider mb-1">Required Threshold</div>
-                      <div className="text-sm font-bold text-[#0057FF] dark:text-[#C8FF00]">{event.metadata.minimum_team_size} members minimum</div>
+                      <div className="text-sm font-bold text-[#0057FF] dark:text-[#C8FF00]">{minTeamSize} members minimum</div>
                     </div>
                   )}
 
-                  {event.metadata?.maximum_team_size && (
+                  {maxTeamSize && (
                     <div>
                       <div className="text-[10px] text-[#475467] dark:text-[#a0a4b8] uppercase tracking-wider mb-1">Maximum Ceiling</div>
-                      <div className="text-sm font-bold text-[#0A0D14] dark:text-white">{event.metadata.maximum_team_size} members maximum</div>
+                      <div className="text-sm font-bold text-[#0A0D14] dark:text-white">{maxTeamSize} members maximum</div>
                     </div>
                   )}
 

@@ -370,63 +370,9 @@ func (h *Handler) getByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	var resp map[string]any
-	err = database.WithSystemTx(ctx, h.pool, func(tx pgx.Tx, _ *sqlc.Queries) error {
-		if _, sErr := tx.Exec(ctx, "SELECT set_config('app.user_id', $1, true)", uid.String()); sErr != nil {
-			return sErr
-		}
-		row := tx.QueryRow(ctx, `
-			SELECT id, title, slug, description, start_time, end_time, location_name,
-				event_type::text, state::text, registration_type::text, max_capacity, registration_count,
-				is_locked, COALESCE(visibility::text, 'PUBLIC'), registration_mode::text, COALESCE(metadata::text, '{}'),registration_start_time,registration_end_time,attendance_type::text,audience::text,max_participants
-			FROM events
-			WHERE id = $1 AND deleted_at IS NULL
-			LIMIT 1
-		`, eid)
-		ev, sErr := scanEventSummary(row)
-		if sErr != nil {
-			if errors.Is(sErr, pgx.ErrNoRows) {
-				return httputil.NotFound("Event not found")
-			}
-			return sErr
-		}
-		cRows, cErr := tx.Query(ctx, `
-			SELECT ec.is_primary, c.id, c.name
-			FROM event_clubs ec
-			JOIN clubs c ON c.id = ec.club_id
-			WHERE ec.event_id = $1 AND c.deleted_at IS NULL
-			ORDER BY ec.is_primary DESC, c.name ASC
-		`, eid)
-		if cErr != nil {
-			return cErr
-		}
-		defer cRows.Close()
-		clubsList := make([]map[string]any, 0)
-		for cRows.Next() {
-			var isPrimary bool
-			var cid uuid.UUID
-			var cname string
-			if scErr := cRows.Scan(&isPrimary, &cid, &cname); scErr != nil {
-				return scErr
-			}
-			clubsList = append(clubsList, map[string]any{
-				"clubId":    cid.String(),
-				"isPrimary": isPrimary,
-				"club":      map[string]any{"id": cid.String(), "name": cname},
-			})
-		}
-		if rErr := cRows.Err(); rErr != nil {
-			return rErr
-		}
-		var batches []string
-		if err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT batch_id::text FROM event_audience_batches WHERE event_id=$1 ORDER BY batch_id)`, eid).Scan(&batches); err != nil {
-			return err
-		}
-		ev["audienceBatchIds"] = batches
-		ev["audience_batch_ids"] = batches
-		ev["eventClubs"] = clubsList
-		resp = ev
-		return nil
+	var resp eventDetail
+	err = database.WithUserContextReadOnlyTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
+		return loadEventDetail(ctx, tx, eid, &resp)
 	})
 	if err != nil {
 		httputil.HandleError(w, err)
@@ -841,10 +787,10 @@ func (h *Handler) getFormFields(w http.ResponseWriter, r *http.Request) {
 		}
 		rows, qErr := tx.Query(ctx, `
 			SELECT eff.id, eff.field_definition_id, eff.is_required, eff."order",
-				fd.key, fd.label, fd.field_type::text, fd.options::text
+				fd.key, fd.label, fd.field_type::text, fd.options, fd.is_reusable, fd.created_by_club_id, fd.created_at
 			FROM event_form_fields eff
 			JOIN field_definitions fd ON fd.id = eff.field_definition_id
-			WHERE eff.event_id = $1
+			WHERE eff.event_id = $1 AND eff.form_id IS NULL
 			ORDER BY eff."order" ASC
 		`, eid)
 		if qErr != nil {
@@ -857,15 +803,19 @@ func (h *Handler) getFormFields(w http.ResponseWriter, r *http.Request) {
 			var isReq bool
 			var dispOrder int32
 			var key, label, ftype string
-			var optsRaw pgtype.Text
-			if sErr := rows.Scan(&id, &fdID, &isReq, &dispOrder, &key, &label, &ftype, &optsRaw); sErr != nil {
+			var opts json.RawMessage
+			var reusable bool
+			var clubID *uuid.UUID
+			var createdAt time.Time
+			if sErr := rows.Scan(&id, &fdID, &isReq, &dispOrder, &key, &label, &ftype, &opts, &reusable, &clubID, &createdAt); sErr != nil {
 				return sErr
 			}
-			var opts any
-			if optsRaw.Valid && optsRaw.String != "" {
-				_ = json.Unmarshal([]byte(optsRaw.String), &opts)
-			}
 			items = append(items, map[string]any{
+				"eventId": eid, "fieldDefinitionId": fdID, "isRequired": isReq, "order": dispOrder,
+				"fieldDefinition": map[string]any{
+					"id": fdID, "key": key, "label": label, "fieldType": ftype, "options": opts,
+					"isReusable": reusable, "createdByClubId": clubID, "createdAt": createdAt,
+				},
 				"id": id.String(), "field_definition_id": fdID.String(),
 				"is_required": isReq, "display_order": dispOrder,
 				"key": key, "label": label, "field_type": ftype, "options": opts,
@@ -907,7 +857,7 @@ func (h *Handler) putFormFields(w http.ResponseWriter, r *http.Request) {
 		if _, sErr := tx.Exec(ctx, "SELECT set_config('app.user_id', $1, true)", uid.String()); sErr != nil {
 			return sErr
 		}
-		if _, dErr := tx.Exec(ctx, `DELETE FROM event_form_fields WHERE event_id = $1`, eid); dErr != nil {
+		if _, dErr := tx.Exec(ctx, `DELETE FROM event_form_fields WHERE event_id = $1 AND form_id IS NULL`, eid); dErr != nil {
 			return dErr
 		}
 		for _, f := range body.Fields {
