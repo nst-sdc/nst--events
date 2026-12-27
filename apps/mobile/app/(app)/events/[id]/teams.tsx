@@ -29,12 +29,12 @@ export default function TeamsScreen() {
   // Query event details
   const {
     data: event,
-    isLoading: isEventLoading,
     refetch: refetchEvent,
   } = useQuery({
     queryKey: ['events', id],
     queryFn: () => apiClient(`/v1/events/${id}`),
     enabled: !!id,
+    staleTime: 15_000,
   });
 
   // Query my registration
@@ -46,6 +46,7 @@ export default function TeamsScreen() {
     queryKey: ['events', id, 'registration'],
     queryFn: () => apiClient(`/v1/events/${id}/my-registration`),
     enabled: !!id,
+    staleTime: 15_000,
   });
 
   const teamId = registration?.team_id || (registration as any)?.teamId;
@@ -74,7 +75,7 @@ export default function TeamsScreen() {
   const [inviteeId, setInviteeId] = useState('');
   const [memberToRemove, setMemberToRemove] = useState<TeamMember | null>(null);
 
-  const isLoading = isEventLoading || isRegLoading || (!!teamId && isTeamLoading);
+  const isLoading = isRegLoading || (!!teamId && isTeamLoading);
 
   // Locks and Status — lock_state is the authoritative source of truth from backend
   const lockState = event?.lock_state ?? (event?.isLocked || (event as any)?.is_locked ? 'MANUALLY_LOCKED' : 'UNLOCKED');

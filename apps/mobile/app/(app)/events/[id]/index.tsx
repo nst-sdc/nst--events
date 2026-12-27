@@ -59,6 +59,7 @@ export default function EventScreen() {
   } = useQuery({
     queryKey: ['events', id],
     queryFn: () => apiClient(`/v1/events/${id}`),
+    staleTime: 15_000,
   });
 
   const { data: eventFormFields } = useEventFormFields(id as string);
@@ -67,6 +68,7 @@ export default function EventScreen() {
   const { data: registration, isLoading: isRegLoading } = useQuery({
     queryKey: ['events', id, 'registration'],
     queryFn: () => apiClient(`/v1/events/${id}/my-registration`),
+    staleTime: 15_000,
   });
 
   const { data: sessions = [] } = useEventSessions(id as string);

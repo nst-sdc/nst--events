@@ -105,6 +105,11 @@ export const useTeams = (eventId: string) => {
       toast.show('Team Created.', 'success', 'Success');
     },
     onError: (error: any) => {
+      if (isAlreadyInTeamError(error)) {
+        queryClient.invalidateQueries({ queryKey: ['events', eventId, 'registration'] });
+        queryClient.invalidateQueries({ queryKey: ['events', eventId] });
+        queryClient.invalidateQueries({ queryKey: ['teams', eventId] });
+      }
       handleError(error, toast, isOnline);
     },
   });
@@ -140,6 +145,11 @@ export const useTeams = (eventId: string) => {
       toast.show('You joined the team.', 'success', 'Team Joined');
     },
     onError: (error: any) => {
+      if (isAlreadyInTeamError(error)) {
+        queryClient.invalidateQueries({ queryKey: ['events', eventId, 'registration'] });
+        queryClient.invalidateQueries({ queryKey: ['events', eventId] });
+        queryClient.invalidateQueries({ queryKey: ['teams', eventId] });
+      }
       handleError(error, toast, isOnline);
     },
   });
@@ -222,6 +232,18 @@ export const useTeams = (eventId: string) => {
     isTransferring: transferLeadership.isPending,
   };
 };
+
+function isAlreadyInTeamError(error: any): boolean {
+  const msg = (error?.message || '').toLowerCase();
+  const code = (error?.code || '').toUpperCase();
+  return (
+    code === 'ALREADY_IN_TEAM' ||
+    code === 'U0020' ||
+    msg.includes('already_in_team') ||
+    msg.includes('already in a team') ||
+    msg.includes('already part of a team')
+  );
+}
 
 function handleError(error: any, toast: any, isOnline: boolean) {
   if (error?.status === 0 || !isOnline) {

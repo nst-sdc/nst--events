@@ -21,6 +21,6 @@ export function useMyRegistration(eventId: string) {
   return useQuery<MyRegistration>({
     queryKey: ['event-my-registration', eventId],
     queryFn: () => apiClient<MyRegistration>(`/v1/events/${eventId}/my-registration`),
-    staleTime: 5 * 60 * 1000,
+    staleTime: 15 * 1000,
   });
 }

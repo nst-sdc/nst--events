@@ -13,6 +13,19 @@ import type {
 
 export type { TeamMember, Team, TeamsResponse, JoinTeamPayload, CreateTeamResponse, CreateTeamPayload };
 
+function isAlreadyInTeamError(error: unknown): boolean {
+  const err = error as { message?: string; code?: string } | null;
+  const msg = (err?.message || '').toLowerCase();
+  const code = (err?.code || '').toUpperCase();
+  return (
+    code === 'ALREADY_IN_TEAM' ||
+    code === 'U0020' ||
+    msg.includes('already_in_team') ||
+    msg.includes('already in a team') ||
+    msg.includes('already part of a team')
+  );
+}
+
 export function useTeamsList(eventId: string) {
   return useInfiniteQuery<TeamsResponse, Error>({
     queryKey: ['event-teams', eventId],
@@ -59,6 +72,13 @@ export function useJoinTeam(eventId: string) {
       queryClient.invalidateQueries({ queryKey: ['team', teamId] });
       queryClient.invalidateQueries({ queryKey: ['profileValues'] });
     },
+    onError: (error) => {
+      if (isAlreadyInTeamError(error)) {
+        queryClient.invalidateQueries({ queryKey: ['event-my-registration', eventId] });
+        queryClient.invalidateQueries({ queryKey: ['event', eventId] });
+        queryClient.invalidateQueries({ queryKey: ['event-teams', eventId] });
+      }
+    },
   });
 }
 
@@ -97,6 +117,13 @@ export function useCreateTeam(eventId: string) {
       queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
       queryClient.invalidateQueries({ queryKey: ['team', data.team_id] });
       queryClient.invalidateQueries({ queryKey: ['profileValues'] });
+    },
+    onError: (error) => {
+      if (isAlreadyInTeamError(error)) {
+        queryClient.invalidateQueries({ queryKey: ['event-my-registration', eventId] });
+        queryClient.invalidateQueries({ queryKey: ['event', eventId] });
+        queryClient.invalidateQueries({ queryKey: ['event-teams', eventId] });
+      }
     },
   });
 }
