@@ -23,7 +23,7 @@ type legacySummary struct {
 	Count        int       `json:"registration_count"`
 }
 
-type eventDetail struct {
+type eventCard struct {
 	legacySummary
 	ID                    uuid.UUID       `json:"id"`
 	Title                 string          `json:"title"`
@@ -41,21 +41,25 @@ type eventDetail struct {
 	RegistrationStatus    string          `json:"registrationStatus"`
 	MaxCapacity           *int            `json:"maxCapacity"`
 	RegistrationCount     int             `json:"registrationCount"`
-	MaxParticipants       *int            `json:"maxParticipants"`
-	ParticipantCount      int             `json:"participantCount"`
 	IsLocked              bool            `json:"isLocked"`
 	LockState             string          `json:"lock_state"`
 	LockDeadline          time.Time       `json:"lock_deadline"`
-	Visibility            *string         `json:"visibility"`
-	Audience              string          `json:"audience"`
-	AudienceBatchIDs      []uuid.UUID     `json:"audienceBatchIds"`
 	Metadata              json.RawMessage `json:"metadata"`
 	EventClubs            json.RawMessage `json:"eventClubs"`
-	AttendanceType        string          `json:"attendanceType"`
-	AttendanceSessions    json.RawMessage `json:"attendanceSessions"`
 }
 
-func (e *eventDetail) applySchedule(now time.Time) {
+type eventDetail struct {
+	eventCard
+	MaxParticipants    *int            `json:"maxParticipants"`
+	ParticipantCount   int             `json:"participantCount"`
+	Visibility         *string         `json:"visibility"`
+	Audience           string          `json:"audience"`
+	AudienceBatchIDs   []uuid.UUID     `json:"audienceBatchIds"`
+	AttendanceType     string          `json:"attendanceType"`
+	AttendanceSessions json.RawMessage `json:"attendanceSessions"`
+}
+
+func (e *eventCard) applySchedule(now time.Time) {
 	e.StartTime, e.EndTime = e.StartTime.UTC(), e.EndTime.UTC()
 	e.legacySummary = legacySummary{e.StartTime, e.EndTime, e.LocationName, e.EventType, e.RegistrationType, e.MaxCapacity, e.RegistrationCount}
 	e.LockDeadline = e.EndTime.Add(24 * time.Hour)

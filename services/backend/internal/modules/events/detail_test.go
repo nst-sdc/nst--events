@@ -9,7 +9,7 @@ import (
 func TestTeamDetailSchedule(t *testing.T) {
 	start := time.Date(2026, 12, 27, 6, 30, 0, 0, time.UTC)
 	closeAt := start.Add(36 * time.Hour)
-	event := eventDetail{RegistrationType: "TEAM", State: "PUBLISHED", RegistrationMode: "REQUIRED", RegistrationStartTime: &start, RegistrationEndTime: &closeAt, StartTime: closeAt, EndTime: closeAt.Add(24 * time.Hour)}
+	event := eventCard{RegistrationType: "TEAM", State: "PUBLISHED", RegistrationMode: "REQUIRED", RegistrationStartTime: &start, RegistrationEndTime: &closeAt, StartTime: closeAt, EndTime: closeAt.Add(24 * time.Hour)}
 	for _, tc := range []struct {
 		when time.Time
 		want string
@@ -57,7 +57,7 @@ func TestTeamDetailSchedule(t *testing.T) {
 func BenchmarkEventSchedule(b *testing.B) {
 	now := time.Now()
 	end := now.Add(time.Hour)
-	e := eventDetail{State: "PUBLISHED", RegistrationMode: "REQUIRED", RegistrationStartTime: &now, RegistrationEndTime: &end, EndTime: end}
+	e := eventCard{State: "PUBLISHED", RegistrationMode: "REQUIRED", RegistrationStartTime: &now, RegistrationEndTime: &end, EndTime: end}
 	for b.Loop() {
 		e.applySchedule(now)
 	}

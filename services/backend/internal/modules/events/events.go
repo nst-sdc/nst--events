@@ -2,7 +2,6 @@
 package events
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -10,10 +9,8 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -72,40 +69,24 @@ func (h *Handler) Mount(
 
 func (h *Handler) listPublic(w http.ResponseWriter, r *http.Request) {
 	limit := httputil.ParseLimit(r, 20, 100)
-	search := strings.TrimSpace(r.URL.Query().Get("q"))
-	if search == "" {
-		search = strings.TrimSpace(r.URL.Query().Get("search"))
-	}
-	eventTypeFilter := strings.TrimSpace(r.URL.Query().Get("filter_event_type"))
-	if eventTypeFilter == "" {
-		eventTypeFilter = strings.TrimSpace(r.URL.Query().Get("event_type"))
-	}
+	search := strings.TrimSpace(r.URL.Query().Get("search"))
 	ctx := r.Context()
 	var items []map[string]any
 	err := database.WithSystemTx(ctx, h.pool, func(tx pgx.Tx, _ *sqlc.Queries) error {
 		q := `
 			SELECT id, title, slug, description, start_time, end_time, location_name,
-				event_type::text, state::text, registration_type::text, max_capacity, registration_count,
-				is_locked, COALESCE(visibility::text, 'PUBLIC'), registration_mode::text, COALESCE(metadata::text, '{}'),registration_start_time,registration_end_time,attendance_type::text,audience::text,max_participants
+				event_type::text, state::text, registration_type::text, max_capacity, registration_count
 			FROM events
 			WHERE deleted_at IS NULL
 				AND visibility = 'PUBLIC'
 				AND state IN ('PUBLISHED', 'ARCHIVED')
 		`
-		args := []any{}
-		idx := 1
+		args := []any{limit}
 		if search != "" {
-			q += ` AND (title ILIKE $` + strconv.Itoa(idx) + ` OR description ILIKE $` + strconv.Itoa(idx) + `)`
+			q += ` AND (title ILIKE $2 OR description ILIKE $2)`
 			args = append(args, "%"+search+"%")
-			idx++
 		}
-		if eventTypeFilter != "" {
-			q += ` AND event_type::text = $` + strconv.Itoa(idx)
-			args = append(args, eventTypeFilter)
-			idx++
-		}
-		q += ` ORDER BY start_time ASC LIMIT $` + strconv.Itoa(idx)
-		args = append(args, limit)
+		q += ` ORDER BY start_time ASC LIMIT $1`
 		rows, qErr := tx.Query(ctx, q, args...)
 		if qErr != nil {
 			return qErr
@@ -125,10 +106,7 @@ func (h *Handler) listPublic(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, err)
 		return
 	}
-	httputil.WriteJSON(w, http.StatusOK, map[string]any{
-		"data":       items,
-		"pagination": map[string]any{"next_cursor": nil, "has_more": false},
-	})
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"data": items})
 }
 
 func (h *Handler) getPublicBySlug(w http.ResponseWriter, r *http.Request) {
@@ -143,8 +121,7 @@ func (h *Handler) getPublicBySlug(w http.ResponseWriter, r *http.Request) {
 		}
 		row := tx.QueryRow(ctx, `
 			SELECT id, title, slug, description, start_time, end_time, location_name,
-				event_type::text, state::text, registration_type::text, max_capacity, registration_count,
-				is_locked, COALESCE(visibility::text, 'PUBLIC'), registration_mode::text, COALESCE(metadata::text, '{}'),registration_start_time,registration_end_time,attendance_type::text,audience::text,max_participants
+				event_type::text, state::text, registration_type::text, max_capacity, registration_count
 			FROM events
 			WHERE slug = $1 AND deleted_at IS NULL AND visibility = 'PUBLIC'
 			LIMIT 1
@@ -208,156 +185,6 @@ func (h *Handler) validateSlug(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"available": available, "slug": slug})
 }
 
-func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
-	uid, err := httputil.RequireUserID(r)
-	if err != nil {
-		httputil.HandleError(w, err)
-		return
-	}
-	limit := httputil.ParseLimit(r, 20, 100)
-	stateFilter := strings.TrimSpace(r.URL.Query().Get("filter_state"))
-	if stateFilter == "" {
-		stateFilter = strings.TrimSpace(r.URL.Query().Get("state"))
-	}
-	clubIDFilter := strings.TrimSpace(r.URL.Query().Get("filter_club_id"))
-	if clubIDFilter == "" {
-		clubIDFilter = strings.TrimSpace(r.URL.Query().Get("club_id"))
-	}
-	eventTypeFilter := strings.TrimSpace(r.URL.Query().Get("filter_event_type"))
-	if eventTypeFilter == "" {
-		eventTypeFilter = strings.TrimSpace(r.URL.Query().Get("event_type"))
-	}
-	search := strings.TrimSpace(r.URL.Query().Get("q"))
-	if search == "" {
-		search = strings.TrimSpace(r.URL.Query().Get("search"))
-	}
-	ctx := r.Context()
-	var items []map[string]any
-	err = database.WithSystemTx(ctx, h.pool, func(tx pgx.Tx, _ *sqlc.Queries) error {
-		if _, sErr := tx.Exec(ctx, "SELECT set_config('app.user_id', $1, true)", uid.String()); sErr != nil {
-			return sErr
-		}
-		q := `
-			SELECT DISTINCT e.id, e.title, e.slug, e.description, e.start_time, e.end_time, e.location_name,
-				e.event_type::text, e.state::text, e.registration_type::text, e.max_capacity, e.registration_count,
-				e.is_locked, COALESCE(e.visibility::text, 'PUBLIC'), e.registration_mode::text, COALESCE(e.metadata::text, '{}'),e.registration_start_time,e.registration_end_time,e.attendance_type::text,e.audience::text,e.max_participants
-			FROM events e
-			LEFT JOIN event_clubs ec ON ec.event_id = e.id
-			WHERE e.deleted_at IS NULL
-		`
-		args := []any{}
-		idx := 1
-		if stateFilter != "" {
-			q += ` AND e.state::text = $` + strconv.Itoa(idx)
-			args = append(args, stateFilter)
-			idx++
-		}
-		if clubIDFilter != "" {
-			cid, pErr := uuid.Parse(clubIDFilter)
-			if pErr != nil {
-				return httputil.BadRequest("invalid club_id")
-			}
-			q += ` AND ec.club_id = $` + strconv.Itoa(idx)
-			args = append(args, cid)
-			idx++
-		}
-		if eventTypeFilter != "" {
-			q += ` AND e.event_type::text = $` + strconv.Itoa(idx)
-			args = append(args, eventTypeFilter)
-			idx++
-		}
-		if search != "" {
-			q += ` AND (e.title ILIKE $` + strconv.Itoa(idx) + ` OR e.description ILIKE $` + strconv.Itoa(idx) + `)`
-			args = append(args, "%"+search+"%")
-			idx++
-		}
-		if raw := r.URL.Query().Get("cursor"); raw != "" {
-			id, err := uuid.Parse(raw)
-			if err != nil {
-				return httputil.BadRequest("invalid cursor")
-			}
-			q += ` AND (e.start_time,e.id)<(SELECT start_time,id FROM events WHERE id=$` + strconv.Itoa(idx) + `)`
-			args = append(args, id)
-			idx++
-		}
-		q += ` ORDER BY e.start_time DESC,e.id DESC LIMIT $` + strconv.Itoa(idx)
-		args = append(args, limit+1)
-		rows, qErr := tx.Query(ctx, q, args...)
-		if qErr != nil {
-			return qErr
-		}
-		defer rows.Close()
-		items = make([]map[string]any, 0, limit+1)
-		// pgx can encode string slices without parameter OIDs in both PgBouncer modes.
-		eventIDs := make([]string, 0, limit+1)
-		for rows.Next() {
-			ev, sErr := scanEventSummary(rows)
-			if sErr != nil {
-				return sErr
-			}
-			items = append(items, ev)
-			eventIDs = append(eventIDs, ev["id"].(string))
-		}
-		if rErr := rows.Err(); rErr != nil {
-			rows.Close()
-			return rErr
-		}
-		rows.Close()
-		if len(eventIDs) > 0 {
-			cRows, cErr := tx.Query(ctx, `
-				SELECT ec.event_id, ec.is_primary, c.id, c.name
-				FROM event_clubs ec
-				JOIN clubs c ON c.id = ec.club_id
-				WHERE ec.event_id = ANY($1::uuid[]) AND c.deleted_at IS NULL
-				ORDER BY ec.is_primary DESC, c.name ASC
-			`, eventIDs)
-			if cErr != nil {
-				return cErr
-			}
-			defer cRows.Close()
-			byEvent := make(map[string][]map[string]any, len(eventIDs))
-			for cRows.Next() {
-				var eid, cid uuid.UUID
-				var isPrimary bool
-				var cname string
-				if sErr := cRows.Scan(&eid, &isPrimary, &cid, &cname); sErr != nil {
-					return sErr
-				}
-				k := eid.String()
-				byEvent[k] = append(byEvent[k], map[string]any{
-					"clubId":    cid.String(),
-					"isPrimary": isPrimary,
-					"club":      map[string]any{"id": cid.String(), "name": cname},
-				})
-			}
-			if rErr := cRows.Err(); rErr != nil {
-				return rErr
-			}
-			for _, ev := range items {
-				if cls, ok := byEvent[ev["id"].(string)]; ok {
-					ev["eventClubs"] = cls
-				} else {
-					ev["eventClubs"] = []map[string]any{}
-				}
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		httputil.HandleError(w, err)
-		return
-	}
-	var next any
-	if len(items) > limit {
-		items = items[:limit]
-		next = items[limit-1]["id"]
-	}
-	httputil.WriteJSON(w, http.StatusOK, map[string]any{
-		"data":       items,
-		"pagination": map[string]any{"next_cursor": next, "has_more": next != nil, "nextCursor": next, "hasMore": next != nil},
-	})
-}
-
 func (h *Handler) getByID(w http.ResponseWriter, r *http.Request) {
 	uid, err := httputil.RequireUserID(r)
 	if err != nil {
@@ -381,32 +208,6 @@ func (h *Handler) getByID(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, resp)
 }
 
-type eventSettings struct {
-	Slug            *string         `json:"slug"`
-	Metadata        json.RawMessage `json:"metadata"`
-	AttendanceType  *string         `json:"attendance_type"`
-	MaxParticipants *int32          `json:"max_participants"`
-	Audience        *string         `json:"audience"`
-	BatchIDs        []uuid.UUID     `json:"audience_batch_ids"`
-}
-
-func saveAudience(ctx context.Context, tx pgx.Tx, id uuid.UUID, settings eventSettings) error {
-	if settings.Audience == nil && settings.BatchIDs == nil {
-		return nil
-	}
-	if settings.Audience == nil || (*settings.Audience == "SPECIFIC_BATCHES" && len(settings.BatchIDs) == 0) {
-		return httputil.BadRequest("invalid audience batches")
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM event_audience_batches WHERE event_id=$1`, id); err != nil {
-		return err
-	}
-	if *settings.Audience == "ALL_STUDENTS" {
-		return nil
-	}
-	_, err := tx.Exec(ctx, `INSERT INTO event_audience_batches(id,event_id,batch_id) SELECT gen_random_uuid(),$1,b FROM unnest($2::uuid[]) b`, id, settings.BatchIDs)
-	return err
-}
-
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	uid, err := httputil.RequireUserID(r)
 	if err != nil {
@@ -427,12 +228,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		RegistrationEndTime   *string `json:"registration_end_time"`
 		MaxCapacity           *int32  `json:"max_capacity"`
 		ClubID                string  `json:"club_id"`
-		eventSettings
-		ClubIDs []struct {
-			ID      uuid.UUID `json:"club_id"`
-			Primary bool      `json:"is_primary"`
-		} `json:"club_ids"`
-		PrimaryClubID string `json:"primary_club_id"`
+		PrimaryClubID         string  `json:"primary_club_id"`
 	}
 	if err := httputil.DecodeJSON(r, &body); err != nil {
 		httputil.HandleError(w, err)
@@ -442,28 +238,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	if clubStr == "" {
 		clubStr = strings.TrimSpace(body.ClubID)
 	}
-	clubs := make([]uuid.UUID, 0, len(body.ClubIDs)+1)
-	for _, c := range body.ClubIDs {
-		if c.ID == uuid.Nil || slices.Contains(clubs, c.ID) {
-			httputil.HandleError(w, httputil.BadRequest("invalid or repeated club_id"))
-			return
-		}
-		if c.Primary {
-			if clubStr != "" && clubStr != c.ID.String() {
-				httputil.HandleError(w, httputil.BadRequest("only one primary club is allowed"))
-				return
-			}
-			clubStr = c.ID.String()
-		}
-		clubs = append(clubs, c.ID)
-	}
-	if clubStr == "" && len(clubs) > 0 {
-		clubStr = clubs[0].String()
-	}
 	clubID, pErr := uuid.Parse(clubStr)
-	if !slices.Contains(clubs, clubID) {
-		clubs = append(clubs, clubID)
-	}
 	startTime, stErr := time.Parse(time.RFC3339, body.StartTime)
 	endTime, etErr := time.Parse(time.RFC3339, body.EndTime)
 	if strings.TrimSpace(body.Title) == "" || pErr != nil || clubID == uuid.Nil || stErr != nil || etErr != nil || !endTime.After(startTime) {
@@ -533,15 +308,22 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 			return httputil.Forbidden("User not found")
 		}
 		if !slices.Contains([]string{"PLATFORM_ADMIN", "FACULTY_ADMIN"}, string(user.GlobalRole)) {
-			var allowed bool
-			if err := tx.QueryRow(ctx, `SELECT bool_and(has_club_role(c,$2,ARRAY['CLUB_ADMIN','CORE_MEMBER'])) FROM unnest($1::uuid[]) c`, clubs, uid).Scan(&allowed); err != nil {
-				return err
+			ok, mErr := q.HasClubMembershipRole(ctx, sqlc.HasClubMembershipRoleParams{
+				ClubID:  clubID,
+				UserID:  uid,
+				Column3: []string{"CLUB_ADMIN", "CORE_MEMBER"},
+			})
+			if mErr != nil {
+				return mErr
 			}
-			if !allowed {
+			if !ok {
 				return httputil.Forbidden("Insufficient club role to create event")
 			}
 		}
 
+		if body.RegistrationMode == "" {
+			body.RegistrationMode = "REQUIRED"
+		}
 		var regStart, regEnd pgtype.Timestamptz
 		if body.RegistrationStartTime != nil && strings.TrimSpace(*body.RegistrationStartTime) != "" {
 			tVal, tErr := time.Parse(time.RFC3339, strings.TrimSpace(*body.RegistrationStartTime))
@@ -566,16 +348,14 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 			maxCap = pgtype.Int4{Int32: *body.MaxCapacity, Valid: true}
 		}
 		if iErr := tx.QueryRow(ctx, `
-			INSERT INTO events (id, title, description, start_time, end_time, location_name, event_type, state, visibility, registration_type, registration_mode, registration_start_time, registration_end_time, max_capacity, created_by, updated_at,slug,metadata,attendance_type,max_participants,audience)
-			VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6::"EventType", 'DRAFT', $7::"EventVisibility", $8::"RegistrationType", $9::"RegistrationMode", $10, $11, $12,$13,now(),$14,COALESCE($15::jsonb,'{}'),COALESCE($16::"AttendanceType",'SINGLE'),$17,COALESCE($18::"EventAudience",'ALL_STUDENTS'))
+			INSERT INTO events (id, title, description, start_time, end_time, location_name, event_type, state, visibility, registration_type, registration_mode, registration_start_time, registration_end_time, max_capacity, created_by, updated_at)
+			VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6::"EventType", 'DRAFT', $7::"EventVisibility", $8::"RegistrationType", $9::"RegistrationMode", $10, $11, $12, $13, now())
 			RETURNING id
-		`, strings.TrimSpace(body.Title), optText(body.Description), startTime, endTime, optText(body.LocationName), body.EventType, vis, body.RegistrationType, body.RegistrationMode, regStart, regEnd, maxCap, uid, body.Slug, body.Metadata, body.AttendanceType, body.MaxParticipants, body.Audience).Scan(&createdID); iErr != nil {
+		`, strings.TrimSpace(body.Title), optText(body.Description), startTime, endTime, optText(body.LocationName), body.EventType, vis, body.RegistrationType, body.RegistrationMode, regStart, regEnd, maxCap, uid).Scan(&createdID); iErr != nil {
 			return iErr
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO event_clubs(event_id,club_id,is_primary) SELECT $1,c,c=$3 FROM unnest($2::uuid[]) c`, createdID, clubs, clubID); err != nil {
-			return err
-		}
-		return saveAudience(ctx, tx, createdID, body.eventSettings)
+		_, ecErr := tx.Exec(ctx, `INSERT INTO event_clubs (event_id, club_id, is_primary) VALUES ($1, $2, true)`, createdID, clubID)
+		return ecErr
 	})
 	if err != nil {
 		httputil.HandleError(w, err)
@@ -596,15 +376,6 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		eventSettings
-		Start        *time.Time `json:"start_time"`
-		End          *time.Time `json:"end_time"`
-		RegStart     *time.Time `json:"registration_start_time"`
-		RegEnd       *time.Time `json:"registration_end_time"`
-		RegMode      *string    `json:"registration_mode"`
-		RegType      *string    `json:"registration_type"`
-		Visibility   *string
-		EventType    *string `json:"event_type"`
 		Title        *string `json:"title"`
 		Description  *string `json:"description"`
 		LocationName *string `json:"location_name"`
@@ -639,30 +410,20 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 		if _, sErr := tx.Exec(ctx, "SELECT set_config('app.user_id', $1, true)", uid.String()); sErr != nil {
 			return sErr
 		}
-		var start, end time.Time
 		var curState, curTitle string
 		var curDesc, curLoc pgtype.Text
 		var curCap pgtype.Int4
 		if cErr := tx.QueryRow(ctx, `
-			SELECT state::text, title, description, location_name, max_capacity,start_time,end_time
-			FROM events WHERE id = $1 AND deleted_at IS NULL FOR UPDATE
-		`, eid).Scan(&curState, &curTitle, &curDesc, &curLoc, &curCap, &start, &end); cErr != nil {
+			SELECT state::text, title, description, location_name, max_capacity
+			FROM events WHERE id = $1 AND deleted_at IS NULL
+		`, eid).Scan(&curState, &curTitle, &curDesc, &curLoc, &curCap); cErr != nil {
 			if errors.Is(cErr, pgx.ErrNoRows) {
 				return httputil.NotFound("Event not found")
 			}
 			return cErr
 		}
 
-		if body.Start != nil {
-			start = *body.Start
-		}
-		if body.End != nil {
-			end = *body.End
-		}
-		if !start.Before(end) || (body.RegStart != nil && body.RegEnd != nil && !body.RegStart.Before(*body.RegEnd)) {
-			return httputil.BadRequest("invalid event or registration dates")
-		}
-		materialChanged := body.Start != nil || body.End != nil || body.RegMode != nil || body.RegType != nil || body.RegStart != nil || body.RegEnd != nil || body.Visibility != nil || body.EventType != nil || body.Metadata != nil || body.AttendanceType != nil || body.Audience != nil || body.MaxParticipants != nil || body.Slug != nil || (body.Title != nil && strings.TrimSpace(*body.Title) != curTitle) ||
+		materialChanged := (body.Title != nil && strings.TrimSpace(*body.Title) != curTitle) ||
 			(body.Description != nil && (!curDesc.Valid || *body.Description != curDesc.String)) ||
 			(body.LocationName != nil && (!curLoc.Valid || *body.LocationName != curLoc.String)) ||
 			(body.MaxCapacity != nil && (!curCap.Valid || *body.MaxCapacity != curCap.Int32))
@@ -686,28 +447,18 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 				description = COALESCE($3, description),
 				location_name = COALESCE($4, location_name),
 				max_capacity = COALESCE($5, max_capacity),
-				state = $6::"EventState",start_time=$7,end_time=$8,
-                registration_mode=COALESCE($9::"RegistrationMode",registration_mode),
-                registration_type=COALESCE($10::"RegistrationType",registration_type),
-                registration_start_time=CASE WHEN $9::"RegistrationMode"='NOT_REQUIRED' THEN NULL ELSE COALESCE($11,registration_start_time) END,
-                registration_end_time=CASE WHEN $9::"RegistrationMode"='NOT_REQUIRED' THEN NULL ELSE COALESCE($12,registration_end_time) END,
-                visibility=COALESCE($13::"EventVisibility",visibility),event_type=COALESCE($14::"EventType",event_type),
-                slug=COALESCE($15,slug),metadata=COALESCE($16::jsonb,metadata),attendance_type=COALESCE($17::"AttendanceType",attendance_type),
-                max_participants=COALESCE($18,max_participants),audience=COALESCE($19::"EventAudience",audience),
+				state = $6::"EventState",
 				updated_at = now()
 			WHERE id = $1 AND deleted_at IS NULL
 			RETURNING id, title, slug, description, start_time, end_time, location_name,
-				event_type::text, state::text, registration_type::text, max_capacity, registration_count,is_locked,COALESCE(visibility::text,'PUBLIC'),registration_mode::text,metadata::text,registration_start_time,registration_end_time,attendance_type::text,audience::text,max_participants
-		`, eid, optText(body.Title), optText(body.Description), optText(body.LocationName), maxCap, nextState, start, end, body.RegMode, body.RegType, body.RegStart, body.RegEnd, body.Visibility, body.EventType, body.Slug, body.Metadata, body.AttendanceType, body.MaxParticipants, body.Audience)
+				event_type::text, state::text, registration_type::text, max_capacity, registration_count
+		`, eid, optText(body.Title), optText(body.Description), optText(body.LocationName), maxCap, nextState)
 		ev, sErr := scanEventSummary(row)
 		if sErr != nil {
 			if errors.Is(sErr, pgx.ErrNoRows) {
 				return httputil.NotFound("Event not found")
 			}
 			return sErr
-		}
-		if err := saveAudience(ctx, tx, eid, body.eventSettings); err != nil {
-			return err
 		}
 		if nextState == "PENDING_APPROVAL" && curState == "PUBLISHED" {
 			var capVal any
@@ -923,21 +674,9 @@ func (h *Handler) approve(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) reject(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Reason          string `json:"reason"`
-		RejectionReason string `json:"rejection_reason"`
+		Reason string `json:"reason"`
 	}
-	if err := httputil.DecodeJSON(r, &body); err != nil {
-		httputil.HandleError(w, httputil.BadRequest("invalid rejection body"))
-		return
-	}
-	body.Reason = strings.TrimSpace(body.Reason)
-	if body.Reason == "" {
-		body.Reason = strings.TrimSpace(body.RejectionReason)
-	}
-	if n := utf8.RuneCountInString(body.Reason); n < 10 || n > 1000 {
-		httputil.HandleError(w, httputil.BadRequest("rejection reason must contain 10 to 1000 characters"))
-		return
-	}
+	_ = httputil.DecodeJSON(r, &body)
 	uid, err := httputil.RequireUserID(r)
 	if err != nil {
 		httputil.HandleError(w, err)
@@ -1294,75 +1033,31 @@ type rowScanner interface {
 
 func scanEventSummary(r rowScanner) (map[string]any, error) {
 	var id uuid.UUID
-	var title, evType, state, regType, visibility, regMode, metaRaw string
+	var title, evType, state, regType string
 	var slug, desc, loc pgtype.Text
 	var st, et time.Time
 	var maxCap pgtype.Int4
 	var regCnt int32
-	var regStart, regEnd pgtype.Timestamptz
-	var attendance, audience string
-	var participants *int32
-	var isLocked bool
-	if err := r.Scan(&id, &title, &slug, &desc, &st, &et, &loc, &evType, &state, &regType, &maxCap, &regCnt, &isLocked, &visibility, &regMode, &metaRaw, &regStart, &regEnd, &attendance, &audience, &participants); err != nil {
+	if err := r.Scan(&id, &title, &slug, &desc, &st, &et, &loc, &evType, &state, &regType, &maxCap, &regCnt); err != nil {
 		return nil, err
 	}
 	var mc any
 	if maxCap.Valid {
 		mc = maxCap.Int32
 	}
-	var meta any
-	if metaRaw != "" {
-		_ = json.Unmarshal([]byte(metaRaw), &meta)
-	}
-	if meta == nil {
-		meta = map[string]any{}
-	}
-	lockState := "UNLOCKED"
-	if isLocked {
-		lockState = "MANUALLY_LOCKED"
-	}
-	now := time.Now().UTC()
-	regStatus := "OPEN"
-	switch {
-	case regStart.Valid && now.Before(regStart.Time):
-		regStatus = "UPCOMING"
-	case regEnd.Valid && !now.Before(regEnd.Time):
-		regStatus = "CLOSED"
-	case regEnd.Valid && regEnd.Time.Sub(now) <= 24*time.Hour:
-		regStatus = "CLOSING_SOON"
-	}
-	startStr := st.UTC().Format(time.RFC3339Nano)
-	endStr := et.UTC().Format(time.RFC3339Nano)
 	return map[string]any{
-		"id":                    id.String(),
-		"title":                 title,
-		"slug":                  nullableText(slug),
-		"description":           nullableText(desc),
-		"registrationStartTime": nullableTime(regStart), "registrationEndTime": nullableTime(regEnd),
-		"registrationStatus": regStatus, "registration_status": regStatus,
-		"attendanceType": attendance, "audience": audience, "maxParticipants": participants,
-		"registration_start_time": nullableTime(regStart), "registration_end_time": nullableTime(regEnd), "attendance_type": attendance, "max_participants": participants,
-		"startTime":          startStr,
-		"start_time":         startStr,
-		"endTime":            endStr,
-		"end_time":           endStr,
-		"locationName":       nullableText(loc),
+		"id":                 id.String(),
+		"title":              title,
+		"slug":               nullableText(slug),
+		"description":        nullableText(desc),
+		"start_time":         st.UTC().Format(time.RFC3339Nano),
+		"end_time":           et.UTC().Format(time.RFC3339Nano),
 		"location_name":      nullableText(loc),
-		"eventType":          evType,
 		"event_type":         evType,
 		"state":              state,
-		"visibility":         visibility,
-		"registrationType":   regType,
 		"registration_type":  regType,
-		"registrationMode":   regMode,
-		"registration_mode":  regMode,
-		"maxCapacity":        mc,
 		"max_capacity":       mc,
-		"registrationCount":  regCnt,
 		"registration_count": regCnt,
-		"isLocked":           isLocked,
-		"lock_state":         lockState,
-		"metadata":           meta,
 	}, nil
 }
 

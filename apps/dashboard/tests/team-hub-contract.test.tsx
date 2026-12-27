@@ -120,9 +120,9 @@ describe('Team Hub Contract & Navigation Guard (FINDING-CONTRACT-01)', () => {
     expect(pushMock).not.toHaveBeenCalled();
 
     // Proves eligible student reaches Team Hub and sees Squad Headquarters
-    expect(screen.getByText(/SQUAD HEADQUARTERS \/\//i)).toBeInTheDocument();
+    expect(screen.getByText(/Team hub/i)).toBeInTheDocument();
     expect(screen.getByText('Alpha Squad')).toBeInTheDocument();
-    expect(screen.getByText(/Squad Roster/i)).toBeInTheDocument();
+    expect(screen.getByText(/Team roster/i)).toBeInTheDocument();
   });
 
   it('2. Non-team event (INDIVIDUAL) automatically redirects student to Event Dossier', async () => {
@@ -169,6 +169,6 @@ describe('Team Hub Contract & Navigation Guard (FINDING-CONTRACT-01)', () => {
     });
 
     // Does not render squad command
-    expect(screen.queryByText('SQUAD COMMAND //')).not.toBeInTheDocument();
+    expect(screen.queryByText('Team hub')).not.toBeInTheDocument();
   });
 });

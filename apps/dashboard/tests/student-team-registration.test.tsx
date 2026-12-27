@@ -65,28 +65,28 @@ describe('Student team registration with the real query and mutation hooks', () 
       return { data: [] };
     });
     const page = await mount();
-    fireEvent.click(await screen.findByText(/REGISTER \/ JOIN SQUAD/));
+    fireEvent.click(await screen.findByText(/Create or join a team/));
     expect(screen.getByText(/Dec 29, 2099.*Dec 30, 2099/)).toBeVisible();
     if (action === 'create') {
-      fireEvent.click(screen.getByText('Create a Squad'));
-      const input = screen.getByPlaceholderText('Enter a squad name');
+      fireEvent.click(screen.getByText('Create a team'));
+      const input = screen.getByPlaceholderText('Enter a team name');
       fireEvent.change(input, { target: { value: ' A ' } });
-      fireEvent.click(screen.getByText(/Confirm & Create/));
+      fireEvent.click(screen.getByText(/Confirm and create/));
       expect(screen.getByText(/Use 3 to 50 characters for/)).toBeVisible();
       expect(submitted).toBe(false);
       fireEvent.change(input, { target: { value: '  Night Owls  ' } });
-      fireEvent.click(screen.getByText(/Confirm & Create/));
+      fireEvent.click(screen.getByText(/Confirm and create/));
     } else {
-      fireEvent.click(screen.getByText('Join Existing Squad'));
-      fireEvent.change(screen.getByPlaceholderText('Paste your Team ID here'), { target: { value: teamId } });
-      fireEvent.click(screen.getByText(/VERIFY SQUAD ID/));
-      fireEvent.click(await screen.findByText(/Confirm Squad Enlistment/));
+      fireEvent.click(screen.getByText('Join existing team'));
+      fireEvent.change(screen.getByPlaceholderText('Paste your team ID'), { target: { value: teamId } });
+      fireEvent.click(screen.getByText(/Verify team ID/));
+      fireEvent.click(await screen.findByText(/Confirm and join/));
     }
     await waitFor(() => expect(push).toHaveBeenCalledWith('/student/events/event-1/team'));
     const expected = { status: action === 'create' ? 'FORMING' : 'REGISTERED', team_id: teamId };
     expect(client.getQueryData(registrationKey)).toEqual(expected);
     expect(api.mock.calls.filter(([, opts]) => opts?.method === 'POST')).toHaveLength(1);
-    expect(screen.queryByText(/REGISTER \/ JOIN SQUAD/)).toBeNull();
+    expect(screen.queryByText(/Create or join a team/)).toBeNull();
     page.unmount();
     await mount(TeamPage);
     expect(await screen.findByText('Night Owls')).toBeVisible();
@@ -108,7 +108,7 @@ describe('Student team registration with the real query and mutation hooks', () 
     });
     await mount();
     expect(await screen.findByText(label)).toBeVisible();
-    expect(screen.queryByText(/REGISTER \/ JOIN SQUAD/)).toBeNull();
+    expect(screen.queryByText(/Create or join a team/)).toBeNull();
   });
 
   it('does not reopen an old team from a cancelled registration', async () => {
@@ -118,7 +118,7 @@ describe('Student team registration with the real query and mutation hooks', () 
       return team;
     });
     await mount(TeamPage);
-    expect(await screen.findByText(/not enrolled in a squad/i)).toBeVisible();
+    expect(await screen.findByText(/not enrolled in a team/i)).toBeVisible();
     expect(api.mock.calls.some(([url]) => url.startsWith('/v1/teams/'))).toBe(false);
   });
 
@@ -134,7 +134,7 @@ describe('Student team registration with the real query and mutation hooks', () 
       return { data: [] };
     });
     await mount();
-    fireEvent.click(await screen.findByText(/OPEN FORM/));
+    fireEvent.click(await screen.findByText(/Open form/));
     expect(await screen.findByText(/Could not load the questions/)).toBeVisible();
     legacy = false;
     fireEvent.click(screen.getByText('Retry'));
@@ -163,12 +163,12 @@ describe('Student team registration with the real query and mutation hooks', () 
       return { data: [] };
     });
     await mount();
-    expect(await screen.findByRole('heading', { name: 'Overnight hackathon' })).toBeVisible();
+    expect(await screen.findByText('Overnight hackathon')).toBeVisible();
     expect(await screen.findByText(/Could not verify your registration/)).toBeVisible();
-    expect(screen.queryByText(/REGISTER \/ JOIN SQUAD/)).toBeNull();
+    expect(screen.queryByText(/Create or join a team/)).toBeNull();
     failed = false;
     fireEvent.click(screen.getByText('Retry'));
-    expect(await screen.findByText(/REGISTER \/ JOIN SQUAD/)).toBeVisible();
+    expect(await screen.findByText(/Create or join a team/)).toBeVisible();
   });
 
   it('distinguishes a failed roster lookup from no membership', async () => {
@@ -180,7 +180,7 @@ describe('Student team registration with the real query and mutation hooks', () 
       return { ...team, status: 'WAITLISTED', member_count: 2 };
     });
     await mount(TeamPage);
-    expect(await screen.findByText(/Could not load your squad/)).toBeVisible();
+    expect(await screen.findByText(/Could not load your team/)).toBeVisible();
     expect(screen.queryByText(/not enrolled/i)).toBeNull();
     failed = false;
     fireEvent.click(screen.getByText('Retry'));
@@ -197,14 +197,14 @@ describe('Student team registration with the real query and mutation hooks', () 
       return { data: [] };
     });
     await mount();
-    fireEvent.click(await screen.findByText(/REGISTER \/ JOIN SQUAD/));
-    fireEvent.click(screen.getByText('Create a Squad'));
-    fireEvent.change(screen.getByPlaceholderText('Enter a squad name'), { target: { value: 'Night Owls' } });
+    fireEvent.click(await screen.findByText(/Create or join a team/));
+    fireEvent.click(screen.getByText('Create a team'));
+    fireEvent.change(screen.getByPlaceholderText('Enter a team name'), { target: { value: 'Night Owls' } });
     expect(await screen.findByText(/Could not load registration questions/)).toBeVisible();
-    expect(screen.getByText(/Confirm & Create/)).toBeDisabled();
+    expect(screen.getByText(/Confirm and create/)).toBeDisabled();
     failed = false;
     fireEvent.click(screen.getByText('Retry'));
-    await waitFor(() => expect(screen.getByText(/Confirm & Create/)).toBeEnabled());
+    await waitFor(() => expect(screen.getByText(/Confirm and create/)).toBeEnabled());
     expect(screen.getByDisplayValue('Night Owls')).toBeVisible();
   });
 });
