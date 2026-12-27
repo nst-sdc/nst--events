@@ -67,6 +67,9 @@ describe('Mobile OAuth PKCE (E2)', () => {
     expect(url.searchParams.get('code_challenge')).toBe(tx.challenge);
 
     const mockFetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = init?.headers as Record<string, string> | undefined;
+      expect(headers?.['X-Client-Platform']).toBe('mobile');
+      expect(headers?.['X-App-Version']).toBeTruthy();
       const body = JSON.parse(String(init?.body));
       expect(body.code).toBe('single-use-code-123');
       expect(body.code_verifier).toHaveLength(64);

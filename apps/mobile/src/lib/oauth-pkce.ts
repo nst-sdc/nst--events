@@ -132,6 +132,7 @@ export async function exchangeMobilePKCECode(
   callbackUrl: string,
   tx: MobilePKCETransaction,
   fetchImpl: typeof fetch = fetch,
+  appVersion = '1.0.0',
 ): Promise<MobileTokenExchangeResponse> {
   const verifier = tx.verifier;
   tx.verifier = '';
@@ -162,6 +163,7 @@ export async function exchangeMobilePKCECode(
     headers: {
       'Content-Type': 'application/json',
       'X-Client-Platform': 'mobile',
+      'X-App-Version': appVersion,
     },
     body: JSON.stringify({ code, code_verifier: verifier }),
   });

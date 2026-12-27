@@ -10,7 +10,7 @@ import { NstLogo } from '../../src/ui/NstLogo';
 import * as WebBrowser from 'expo-web-browser';
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
 import { useAuthStore } from '../../src/store/auth';
-import { apiClient, API_BASE_URL } from '../../src/infrastructure/api';
+import { apiClient, API_BASE_URL, APP_VERSION } from '../../src/infrastructure/api';
 import { useAppConfig } from '../../src/hooks/use-app-config';
 import {
   beginMobilePKCETransaction,
@@ -241,7 +241,13 @@ export default function LoginGatewayScreen() {
       setActivePKCECompletion(completionPromise);
 
       try {
-        const exchangeRes = await exchangeMobilePKCECode(API_BASE_URL, authResult.url, pkceTx);
+        const exchangeRes = await exchangeMobilePKCECode(
+          API_BASE_URL,
+          authResult.url,
+          pkceTx,
+          fetch,
+          APP_VERSION,
+        );
 
         if (!exchangeRes?.access_token || !exchangeRes?.refresh_token) {
           resolveCompletion(false);

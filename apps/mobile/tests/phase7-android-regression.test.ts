@@ -96,7 +96,7 @@ describe('Phase 7 — Android Regression & Parity Tests', () => {
   it('3. Authentication uses server-mediated OAuth PKCE flow instead of nonce-less GoogleSignin.signIn()', () => {
     expect(authIndexContent).toContain('beginMobilePKCETransaction(API_BASE_URL)');
     expect(authIndexContent).toContain('WebBrowser.openAuthSessionAsync(');
-    expect(authIndexContent).toContain('exchangeMobilePKCECode(API_BASE_URL, authResult.url, pkceTx)');
+    expect(authIndexContent).toContain('exchangeMobilePKCECode(');
     expect(authIndexContent).not.toContain('GoogleSignin.signIn()');
   });
 

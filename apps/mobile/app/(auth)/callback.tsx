@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
-import { API_BASE_URL, apiClient } from '../../src/infrastructure/api';
+import { API_BASE_URL, APP_VERSION, apiClient } from '../../src/infrastructure/api';
 import {
   clearActivePKCETransaction,
   exchangeMobilePKCECode,
@@ -70,7 +70,13 @@ export default function OAuthCallbackScreen() {
     const callbackUrl = `nstevents://(auth)/callback?code=${encodeURIComponent(rawCode)}`;
     const completion = (async (): Promise<boolean> => {
       try {
-        const exchangeRes = await exchangeMobilePKCECode(API_BASE_URL, callbackUrl, activeTx);
+        const exchangeRes = await exchangeMobilePKCECode(
+          API_BASE_URL,
+          callbackUrl,
+          activeTx,
+          fetch,
+          APP_VERSION,
+        );
         const userProfile: any = await apiClient('/users/me', {
           headers: { Authorization: `Bearer ${exchangeRes.access_token}` },
         });
