@@ -464,10 +464,26 @@ func (h *Handler) getMyRegistrationStatus(w http.ResponseWriter, r *http.Request
 		rErr := tx.QueryRow(ctx, `
 			SELECT id, team_id, registration_status::text, registered_at
 			FROM event_registrations
-			WHERE event_id = $1 AND user_id = $2 AND deleted_at IS NULL
+			WHERE event_id = $1 AND user_id = $2 AND deleted_at IS NULL AND registration_status != 'CANCELLED'
+			ORDER BY registered_at DESC, id DESC
 			LIMIT 1
 		`, eventID, uid).Scan(&regID, &teamID, &status, &regAt)
 		if errors.Is(rErr, pgx.ErrNoRows) {
+			var fallbackTeamID uuid.UUID
+			var fallbackTeamStatus string
+			if tErr := tx.QueryRow(ctx, `
+				SELECT id, status::text
+				FROM teams
+				WHERE event_id = $1 AND leader_id = $2 AND deleted_at IS NULL AND status != 'CANCELLED'
+				ORDER BY created_at DESC, id DESC
+				LIMIT 1
+			`, eventID, uid).Scan(&fallbackTeamID, &fallbackTeamStatus); tErr == nil {
+				resp = map[string]any{
+					"status":  fallbackTeamStatus,
+					"team_id": fallbackTeamID.String(),
+				}
+				return nil
+			}
 			resp = map[string]any{"status": "NOT_REGISTERED"}
 			return nil
 		}

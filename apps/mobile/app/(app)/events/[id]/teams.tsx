@@ -287,7 +287,7 @@ export default function TeamsScreen() {
             title="[ RETURN TO EVENT ]"
             variant="primary"
             onPress={handleBackToEvent}
-            style={{ width: '100%', marginTop: 8 }}
+            style={{ width: '100%', alignSelf: 'stretch', marginTop: 8 }}
           />
         </View>
       ) : (

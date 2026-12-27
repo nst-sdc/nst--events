@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { View, Modal, ScrollView, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Modal, ScrollView, TouchableOpacity, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAppTheme } from '../store/theme-store';
 import { Title, Body, MonoLabel, Mono } from './core/Typography';
@@ -344,7 +344,10 @@ export function TeamGatewayModal({
 
   return (
     <Modal visible={isOpen} transparent animationType="fade" onRequestClose={handleClose}>
-      <View style={styles.backdrop}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={styles.backdrop}
+      >
         <View style={styles.card}>
           {/* Header */}
           <View style={styles.headerRow}>
@@ -362,7 +365,11 @@ export function TeamGatewayModal({
             </TouchableOpacity>
           </View>
 
-          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: theme.spacing.md }}>
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ gap: theme.spacing.md }}
+          >
             {/* GATEWAY VIEW */}
             {view === 'GATEWAY' && (
               <View style={{ gap: theme.spacing.md }}>
@@ -634,7 +641,7 @@ export function TeamGatewayModal({
             )}
           </ScrollView>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

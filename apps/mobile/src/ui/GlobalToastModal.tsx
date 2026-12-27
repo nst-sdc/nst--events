@@ -34,6 +34,7 @@ export const GlobalToastModal: React.FC = () => {
           badgeText: '[PASS CONFIRMED // ACTIVE]',
           defaultTitle: 'REGISTRATION CONFIRMED',
           code: '0x200_CONFIRMED',
+          stateLabel: 'VERIFIED & COMMITTED',
         };
       case 'error':
         return {
@@ -42,6 +43,7 @@ export const GlobalToastModal: React.FC = () => {
           badgeText: '[OPERATION FAILED // ERROR]',
           defaultTitle: 'ACTION FAILED',
           code: '0x400_FAULT',
+          stateLabel: 'ACTION REJECTED',
         };
       case 'info':
       default:
@@ -51,6 +53,7 @@ export const GlobalToastModal: React.FC = () => {
           badgeText: '[SYSTEM NOTICE // INFO]',
           defaultTitle: 'NOTICE',
           code: '0x100_INFO',
+          stateLabel: 'RECORDED',
         };
     }
   }, [activeToast, theme]);
@@ -82,6 +85,7 @@ export const GlobalToastModal: React.FC = () => {
           flexDirection: 'row',
           justifyContent: 'space-between',
           alignItems: 'center',
+          gap: 12,
           marginBottom: 16,
           paddingBottom: 8,
           borderBottomWidth: 1,
@@ -89,10 +93,11 @@ export const GlobalToastModal: React.FC = () => {
         },
         telemetryText: {
           fontFamily: theme.typography.monoRegular,
-          fontSize: 12,
+          fontSize: 11,
           color: theme.colors.outline,
-          letterSpacing: 0.8,
+          letterSpacing: 0.6,
           textTransform: 'uppercase',
+          flexShrink: 1,
         },
         badgeRow: {
           flexDirection: 'row',
@@ -138,17 +143,21 @@ export const GlobalToastModal: React.FC = () => {
           flexDirection: 'row',
           justifyContent: 'space-between',
           alignItems: 'center',
+          gap: 12,
         },
         ledgerLabel: {
           fontFamily: theme.typography.monoRegular,
-          fontSize: 12,
+          fontSize: 11,
           color: theme.colors.outline,
-          letterSpacing: 0.5,
+          letterSpacing: 0.4,
+          flexShrink: 0,
         },
         ledgerValue: {
           fontFamily: theme.typography.monoBold,
-          fontSize: 12,
-          letterSpacing: 0.5,
+          fontSize: 11,
+          letterSpacing: 0.4,
+          textAlign: 'right',
+          flexShrink: 1,
         },
         actionButton: {
           height: 48,
@@ -232,7 +241,7 @@ export const GlobalToastModal: React.FC = () => {
                   { color: statusConfig.accentColor },
                 ]}
               >
-                VERIFIED & COMMITTED
+                {statusConfig.stateLabel}
               </Text>
             </View>
             <View style={styles.ledgerRow}>
