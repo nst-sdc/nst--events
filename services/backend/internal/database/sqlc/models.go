@@ -2519,6 +2519,8 @@ type ClubMembership struct {
 	CreatedAt time.Time          `json:"created_at"`
 	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
 	DeletedAt pgtype.Timestamptz `json:"deleted_at"`
+	Title     pgtype.Text        `json:"title"`
+	Branch    pgtype.Text        `json:"branch"`
 }
 
 type ConsumedSseTicket struct {

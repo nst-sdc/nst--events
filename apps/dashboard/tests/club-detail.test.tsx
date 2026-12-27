@@ -350,7 +350,7 @@ test('Member action menu includes View, Change Role, and Remove with confirmatio
 
   await waitFor(() => {
     expect(screen.getByText('View Member')).toBeInTheDocument();
-    expect(screen.getByText('Change Role')).toBeInTheDocument();
+    expect(screen.getByText('Edit Role & Branch')).toBeInTheDocument();
     expect(screen.getByText('Remove Member')).toBeInTheDocument();
   });
 
