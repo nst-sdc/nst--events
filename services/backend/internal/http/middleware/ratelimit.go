@@ -21,6 +21,11 @@ import (
 const (
 	rateLimitShards           = 64
 	defaultMaxEntriesPerShard = 1024 // 65,536 total keys across 64 shards
+
+	defaultCooldownMaxStrikes = 5
+	defaultCooldownStrikeWin  = 2 * time.Minute
+	defaultCooldownDuration   = 15 * time.Minute
+	maxDeviceIDHeaderLen      = 128
 )
 
 // RateLimiter abstracts per-replica HTTP rate limiting.
@@ -64,22 +69,41 @@ type UserIDExtractor func(r *http.Request) string
 // RequestUserExtractor extracts an authenticated user ID and may attach trusted verified claims to r.Context().
 type RequestUserExtractor func(r *http.Request) (*http.Request, string)
 
+// CooldownStore allows plugging a shared backend (e.g. Redis/ElastiCache) for
+// cross-replica temporary cooldown blocks on abusive users/devices.
+type CooldownStore interface {
+	CheckCooldown(key string) (blocked bool, retryAfterSeconds int)
+	RecordCooldownStrike(key string, maxStrikes int, strikeWindow, cooldownDuration time.Duration) (blocked bool, retryAfterSeconds int)
+}
+
 type fixedWindowEntry struct {
 	count     int
 	resetTime time.Time
 }
 
+type cooldownEntry struct {
+	strikes       int
+	strikeResetAt time.Time
+	blockedUntil  time.Time
+}
+
 type counterShard struct {
-	mu      sync.Mutex
-	entries map[string]fixedWindowEntry
+	mu        sync.Mutex
+	entries   map[string]fixedWindowEntry
+	cooldowns map[string]cooldownEntry
 }
 
 // MemoryRateLimiter implements DEC-05 per-replica sharded fixed-window rate limiting
 // matching express-rate-limit semantics, headers, and RFC 7807 429 responses.
+// Repeated 429 offenders are placed on a temporary per-user / per-device cooldown block.
 type MemoryRateLimiter struct {
 	nodeEnv            string
 	window             time.Duration
 	maxEntriesPerShard int
+	cooldownMaxStrikes int
+	cooldownStrikeWin  time.Duration
+	cooldownDuration   time.Duration
+	cooldownStore      CooldownStore
 	cache              *RateLimitSettingsCache
 	metrics            *observability.Metrics
 	extractUser        UserIDExtractor
@@ -103,6 +127,9 @@ func NewMemoryRateLimiter(
 		nodeEnv:            nodeEnv,
 		window:             window,
 		maxEntriesPerShard: defaultMaxEntriesPerShard,
+		cooldownMaxStrikes: defaultCooldownMaxStrikes,
+		cooldownStrikeWin:  defaultCooldownStrikeWin,
+		cooldownDuration:   defaultCooldownDuration,
 		cache:              cache,
 		metrics:            metrics,
 		extractUser:        extractUser,
@@ -110,8 +137,25 @@ func NewMemoryRateLimiter(
 	}
 	for i := range rl.shards {
 		rl.shards[i].entries = make(map[string]fixedWindowEntry)
+		rl.shards[i].cooldowns = make(map[string]cooldownEntry)
 	}
 	return rl
+}
+
+// SetCooldownPolicy configures temporary blocking for repeated 429 offenders.
+// Set maxStrikes <= 0 or cooldownDuration <= 0 to disable cooldown blocking.
+func (m *MemoryRateLimiter) SetCooldownPolicy(maxStrikes int, strikeWindow, cooldownDuration time.Duration) {
+	m.cooldownMaxStrikes = maxStrikes
+	if strikeWindow > 0 {
+		m.cooldownStrikeWin = strikeWindow
+	}
+	m.cooldownDuration = cooldownDuration
+}
+
+// SetCooldownStore configures an optional shared CooldownStore (e.g. Redis)
+// so temporary bans apply across all API replicas behind a load balancer.
+func (m *MemoryRateLimiter) SetCooldownStore(store CooldownStore) {
+	m.cooldownStore = store
 }
 
 // SetMaxEntriesPerShard configures the hard per-shard key cap (primarily for tests).
@@ -153,6 +197,11 @@ func (m *MemoryRateLimiter) evictExpired() {
 		for k, entry := range sh.entries {
 			if !entry.resetTime.After(now) {
 				delete(sh.entries, k)
+			}
+		}
+		for k, cd := range sh.cooldowns {
+			if !cd.blockedUntil.After(now) && !cd.strikeResetAt.After(now) {
+				delete(sh.cooldowns, k)
 			}
 		}
 		sh.mu.Unlock()
@@ -200,10 +249,22 @@ func (m *MemoryRateLimiter) Middleware(_ string) func(http.Handler) http.Handler
 				)
 			default:
 				bucket := BucketUnauth
-				key := "ip:" + ip
+				key := keyUnauthDeviceOrIP(r, ip)
 				if userID != "" {
 					bucket = BucketUser
 					key = "user:" + userID
+				} else if strings.HasPrefix(key, "device:") {
+					// Outer IP ceiling prevents X-Device-Id spoofing from bypassing rate limits
+					// while staying generous (3x unauth quota) for shared campus Wi-Fi NAT.
+					ceilQuota := m.cache.ResolveQuota(BucketUnauth, "", ip)
+					if !ceilQuota.Skip && ceilQuota.Max > 0 {
+						outerMax := ceilQuota.Max * 3
+						allowed, _, _ := m.consume("unauth:ip-ceiling:"+ip, outerMax)
+						if !allowed {
+							m.reject429(w, r, string(BucketUnauth), "Too many requests from this network, please try again later.")
+							return
+						}
+					}
 				}
 				m.handleSingleBucket(w, r, next, bucket, userID, ip, key,
 					"Too many requests, please try again later.",
@@ -274,9 +335,21 @@ func (m *MemoryRateLimiter) handleSingleBucket(
 		next.ServeHTTP(w, r)
 		return
 	}
+	if blocked, retrySec := m.checkCooldown(key); blocked {
+		w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+		m.reject429WithCode(w, r, string(bucket), "RATE_LIMIT_COOLDOWN",
+			"This device has been temporarily blocked due to repeated excessive requests. Please try again later.")
+		return
+	}
 	allowed, remaining, resetSec := m.consume(key, quota.Max)
 	writeStandardRateLimitHeaders(w, quota.Max, remaining, resetSec)
 	if !allowed {
+		if blocked, retrySec := m.recordCooldownStrike(key); blocked {
+			w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+			m.reject429WithCode(w, r, string(bucket), "RATE_LIMIT_COOLDOWN",
+				"This device has been temporarily blocked due to repeated excessive requests. Please try again later.")
+			return
+		}
 		m.reject429(w, r, string(bucket), detail)
 		return
 	}
@@ -360,7 +433,68 @@ func (m *MemoryRateLimiter) shardFor(key string) *counterShard {
 	return &m.shards[h.Sum32()%rateLimitShards]
 }
 
+func (m *MemoryRateLimiter) checkCooldown(key string) (bool, int) {
+	if m.cooldownMaxStrikes <= 0 || m.cooldownDuration <= 0 {
+		return false, 0
+	}
+	if m.cooldownStore != nil {
+		return m.cooldownStore.CheckCooldown(key)
+	}
+	now := m.nowFn()
+	sh := m.shardFor(key)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	cd, ok := sh.cooldowns[key]
+	if !ok {
+		return false, 0
+	}
+	if cd.blockedUntil.After(now) {
+		return true, max(1, int(math.Ceil(cd.blockedUntil.Sub(now).Seconds())))
+	}
+	if !cd.strikeResetAt.After(now) {
+		delete(sh.cooldowns, key)
+	}
+	return false, 0
+}
+
+func (m *MemoryRateLimiter) recordCooldownStrike(key string) (bool, int) {
+	if m.cooldownMaxStrikes <= 0 || m.cooldownDuration <= 0 {
+		return false, 0
+	}
+	if m.cooldownStore != nil {
+		return m.cooldownStore.RecordCooldownStrike(key, m.cooldownMaxStrikes, m.cooldownStrikeWin, m.cooldownDuration)
+	}
+	now := m.nowFn()
+	sh := m.shardFor(key)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	cd, ok := sh.cooldowns[key]
+	if !ok || !cd.strikeResetAt.After(now) {
+		if !ok && m.maxEntriesPerShard > 0 && len(sh.cooldowns) >= m.maxEntriesPerShard {
+			for k, e := range sh.cooldowns {
+				if !e.blockedUntil.After(now) && !e.strikeResetAt.After(now) {
+					delete(sh.cooldowns, k)
+				}
+			}
+		}
+		cd = cooldownEntry{strikeResetAt: now.Add(m.cooldownStrikeWin)}
+	}
+	cd.strikes++
+	if cd.strikes >= m.cooldownMaxStrikes {
+		cd.blockedUntil = now.Add(m.cooldownDuration)
+		cd.strikeResetAt = cd.blockedUntil
+		sh.cooldowns[key] = cd
+		return true, max(1, int(math.Ceil(m.cooldownDuration.Seconds())))
+	}
+	sh.cooldowns[key] = cd
+	return false, 0
+}
+
 func (m *MemoryRateLimiter) reject429(w http.ResponseWriter, r *http.Request, bucket, detail string) {
+	m.reject429WithCode(w, r, bucket, "TOO_MANY_REQUESTS", detail)
+}
+
+func (m *MemoryRateLimiter) reject429WithCode(w http.ResponseWriter, r *http.Request, bucket, code, detail string) {
 	if m.metrics != nil {
 		m.metrics.RateLimitExceeded.WithLabelValues(bucket).Inc()
 	}
@@ -380,7 +514,7 @@ func (m *MemoryRateLimiter) reject429(w http.ResponseWriter, r *http.Request, bu
 			Title:  "Too Many Requests",
 			Status: http.StatusTooManyRequests,
 			Detail: detail,
-			Code:   "TOO_MANY_REQUESTS",
+			Code:   code,
 		},
 		Instance:  r.URL.Path,
 		RequestID: GetRequestID(r.Context()),
@@ -442,6 +576,14 @@ func isAttendanceCheckInOrSync(path string) bool {
 	default:
 		return false
 	}
+}
+
+func keyUnauthDeviceOrIP(r *http.Request, ip string) string {
+	devID := strings.TrimSpace(r.Header.Get("X-Device-Id"))
+	if devID != "" && len(devID) <= maxDeviceIDHeaderLen {
+		return "device:" + devID
+	}
+	return "ip:" + ip
 }
 
 func keyAttendance(userID, ip string) string {

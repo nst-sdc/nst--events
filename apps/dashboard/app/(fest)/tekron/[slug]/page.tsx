@@ -16,16 +16,15 @@ const CUSTOM_EVENT_COMPONENTS: Record<
 > = {};
 
 async function loadEvent(slug: string) {
-  try {
-    const res = await fetch(`${getServerApiBase()}/v1/fests/tekron/events/${encodeURIComponent(slug)}`, {
-      headers: { 'X-App-Version': '1.0.0', 'X-Client-Platform': 'web' },
-      next: { revalidate: 30 },
-    });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch {
-    return null;
+  const res = await fetch(`${getServerApiBase()}/v1/fests/tekron/events/${encodeURIComponent(slug)}`, {
+    headers: { 'X-App-Version': '1.0.0', 'X-Client-Platform': 'web' },
+    next: { revalidate: 30 },
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    throw new Error(`Unable to load event (HTTP ${res.status})`);
   }
+  return await res.json();
 }
 
 const siteUrl = (process.env.NEXT_PUBLIC_APP_URL || 'https://events.nstsdc.org').replace(/\/$/, '');

@@ -45,7 +45,12 @@ export function resolveNotificationRoute(notification: any): string | null {
   }
 
   // 2. Event Results notification → /(app)/events/[id]/results
-  if (eventId && notification.metadata?.screen === 'EventResults') {
+  if (
+    eventId &&
+    (notification.metadata?.screen === 'EventResults' ||
+      notification.type === 'RESULTS_PUBLISHED' ||
+      notification.type === 'EVENT_RESULTS')
+  ) {
     return `/(app)/events/${eventId}/results`;
   }
 
@@ -59,6 +64,16 @@ export function resolveNotificationRoute(notification: any): string | null {
     return '/(app)/(tabs)/profile';
   }
 
-  // 5. Otherwise → do not navigate
+  // 5. Known Tekron lifecycle types without event_id
+  if (
+    notification.type === 'EVENT_CHECKED_IN' ||
+    notification.type === 'SWAG_CLAIMED' ||
+    notification.type === 'SUPPORT_TICKET_REPLIED' ||
+    notification.type === 'FEST_ANNOUNCEMENT'
+  ) {
+    return '/(app)/(tabs)/profile';
+  }
+
+  // 6. Otherwise → do not navigate
   return null;
 }

@@ -12,6 +12,11 @@ import { PaymentCheckoutButton } from '../../../../components/tekron/PaymentChec
 import { TicketQRModal } from '../../../../components/tekron/TicketQRModal';
 import { API_BASE_URL, refreshToken } from '../../../../lib/api';
 import { getWebAuthStore } from '../../../../lib/auth-store';
+import { useUnreadCount } from '../../../../hooks/useNotifications';
+import {
+  useRealtimeNotifications,
+  type RealtimeNotificationEvent,
+} from '../../../../hooks/useRealtimeNotifications';
 import { tekronFetch } from '../../../../lib/tekron-fetch';
 import {
   downloadEventICS,
@@ -45,6 +50,7 @@ interface RegistrationItem {
   teamMembers?: TeamMemberItem[];
   ticketCode?: string | null;
   checkedInAt?: string | null;
+  waitlistPosition?: number | null;
 }
 
 interface PointEntry {
@@ -146,6 +152,12 @@ export default function TekronParticipantDashboardPage() {
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
   const [loadedAtMs, setLoadedAtMs] = useState(() => Date.now());
+  const [registrationsError, setRegistrationsError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setLoadedAtMs(Date.now()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -202,8 +214,12 @@ export default function TekronParticipantDashboardPage() {
           const regJson = await regRes.json();
           if (active) {
             setRegistrations(Array.isArray(regJson?.registrations) ? regJson.registrations : []);
+            setRegistrationsError(null);
             setLoadedAtMs(Date.now());
           }
+        } else if (active) {
+          setRegistrationsError('Unable to load your registrations right now. Please retry.');
+          setError('Unable to load your registrations right now. Existing bookings are not affected.');
         }
         if (ptsRes.ok) {
           const ptsJson = await ptsRes.json();
@@ -249,6 +265,25 @@ export default function TekronParticipantDashboardPage() {
     setReloadTick((t) => t + 1);
   }, []);
 
+  const { data: unreadData } = useUnreadCount();
+  const unreadCount = unreadData?.unread_count ?? 0;
+
+  const handleRealtimeNotification = useCallback((notif: RealtimeNotificationEvent) => {
+    const refreshTypes = new Set([
+      'EVENT_CHECKED_IN',
+      'SWAG_CLAIMED',
+      'WAITLIST_PROMOTED',
+      'RESULTS_PUBLISHED',
+      'CERTIFICATE_ISSUED',
+      'SCHEDULE_VENUE_CHANGE',
+    ]);
+    if (notif?.type && refreshTypes.has(notif.type)) {
+      setReloadTick((t) => t + 1);
+    }
+  }, []);
+
+  useRealtimeNotifications(handleRealtimeNotification);
+
   const copyJoinCode = async (code: string) => {
     try {
       await navigator.clipboard.writeText(code);
@@ -285,11 +320,16 @@ export default function TekronParticipantDashboardPage() {
           ? `Cancelled ${reg.eventTitle}. Your refund has been queued for processing (not yet completed).`
           : `Cancelled ${reg.eventTitle}.`
       );
-      const regRes = await tekronFetch('/v1/tekron/me/registrations');
-      if (regRes.ok) {
-        const regJson = await regRes.json();
-        setRegistrations(Array.isArray(regJson?.registrations) ? regJson.registrations : []);
-      } else {
+      try {
+        const regRes = await tekronFetch('/v1/tekron/me/registrations');
+        if (regRes.ok) {
+          const regJson = await regRes.json();
+          setRegistrations(Array.isArray(regJson?.registrations) ? regJson.registrations : []);
+          setRegistrationsError(null);
+        } else {
+          setRegistrations((prev) => prev.filter((item) => item.id !== reg.id));
+        }
+      } catch {
         setRegistrations((prev) => prev.filter((item) => item.id !== reg.id));
       }
     } catch {
@@ -501,7 +541,8 @@ export default function TekronParticipantDashboardPage() {
                 ))}
                 {waitlistedRegs.map((r) => (
                   <p key={r.id} className="text-xs text-zinc-200">
-                    <strong>{r.eventTitle}</strong> — Currently waitlisted (seat not yet confirmed).
+                    <strong>{r.eventTitle}</strong> — Currently waitlisted
+                    {r.waitlistPosition != null ? ` (Position #${r.waitlistPosition})` : ''} (seat not yet confirmed).
                   </p>
                 ))}
               </section>
@@ -575,7 +616,23 @@ export default function TekronParticipantDashboardPage() {
                 </section>
 
                 <section className="rounded-xl border border-zinc-800 bg-[#0b0f19] p-5">
-                  <h2 className="text-base font-bold text-white">Quick Access</h2>
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-base font-bold text-white">Quick Access</h2>
+                    {(() => {
+                      const p = profileState?.profile;
+                      const checks = [p?.full_name, p?.photo_url, p?.organisation_name || p?.organisation_raw, p?.branch, p?.academic_year, p?.bio, (p?.skills?.length ?? 0) > 0];
+                      const pct = Math.round((checks.filter(Boolean).length / checks.length) * 100);
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('profile')}
+                          className="text-[11px] font-semibold text-blue-400 hover:underline"
+                        >
+                          Profile {pct}% complete
+                        </button>
+                      );
+                    })()}
+                  </div>
                   <div className="mt-3 grid gap-2 sm:grid-cols-2 text-xs">
                     <button
                       type="button"
@@ -604,6 +661,23 @@ export default function TekronParticipantDashboardPage() {
                     >
                       Leaderboards →
                     </Link>
+                    <Link
+                      href="/student/notifications"
+                      className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-left font-semibold text-zinc-200 hover:border-blue-500/40"
+                    >
+                      <span>Notifications →</span>
+                      {unreadCount > 0 && (
+                        <span className="rounded-full bg-blue-600 px-2 py-0.5 text-xs font-bold text-white">
+                          {unreadCount}
+                        </span>
+                      )}
+                    </Link>
+                    <Link
+                      href="/tekron/support"
+                      className="rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-left font-semibold text-zinc-200 hover:border-blue-500/40"
+                    >
+                      Support Center →
+                    </Link>
                   </div>
                 </section>
               </div>
@@ -627,7 +701,18 @@ export default function TekronParticipantDashboardPage() {
                     {cancelError}
                   </div>
                 )}
-                {registrations.length === 0 ? (
+                {registrationsError && registrations.length === 0 ? (
+                  <div role="alert" className="rounded-xl border border-red-500/40 bg-red-500/10 p-8 text-center text-sm text-red-200">
+                    <p>{registrationsError}</p>
+                    <button
+                      type="button"
+                      onClick={loadDashboard}
+                      className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                ) : registrations.length === 0 ? (
                   <div className="rounded-xl border border-zinc-800 bg-[#0b0f19] p-8 text-center text-sm text-zinc-400">
                     No registrations yet.{' '}
                     <Link href="/tekron" className="text-blue-400 hover:underline">
@@ -650,7 +735,9 @@ export default function TekronParticipantDashboardPage() {
                               {reg.eventTitle}
                             </Link>
                             <span className="rounded-full bg-zinc-800 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-200">
-                              {reg.status}
+                              {reg.status === 'WAITLISTED' && reg.waitlistPosition != null
+                                ? `WAITLISTED #${reg.waitlistPosition}`
+                                : reg.status}
                             </span>
                           </div>
                           <p className="mt-1 text-xs text-zinc-400">

@@ -19,6 +19,7 @@ import (
 	"github.com/nst-sdc/nst--events/services/backend/internal/database/sqlc"
 	"github.com/nst-sdc/nst--events/services/backend/internal/http/httputil"
 	"github.com/nst-sdc/nst--events/services/backend/internal/http/middleware"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/notifications"
 	"github.com/tdewolff/canvas"
 	"github.com/tdewolff/canvas/renderers/pdf"
 )
@@ -268,6 +269,57 @@ func (h *Handler) issueForEvent(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		issuedCount = int64(count)
+		if issuedCount > 0 {
+			type issuedCert struct {
+				id     uuid.UUID
+				userID uuid.UUID
+				title  string
+			}
+			rows, rErr := tx.Query(ctx, `
+				SELECT c.id, c.user_id, e.title
+				FROM certificates c
+				JOIN events e ON e.id = c.event_id
+				WHERE c.event_id = $1 AND c.revoked_at IS NULL
+			`, eventID)
+			if rErr != nil {
+				return fmt.Errorf("query issued certificates: %w", rErr)
+			}
+			var certs []issuedCert
+			for rows.Next() {
+				var ic issuedCert
+				if sErr := rows.Scan(&ic.id, &ic.userID, &ic.title); sErr != nil {
+					rows.Close()
+					return sErr
+				}
+				certs = append(certs, ic)
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			for _, ic := range certs {
+				if nErr := notifications.Enqueue(ctx, tx, notifications.EnqueueParams{
+					UserID:            ic.userID,
+					Type:              "CERTIFICATE_ISSUED",
+					Title:             fmt.Sprintf("Certificate ready: %s", ic.title),
+					Body:              "Your participation certificate has been issued and is ready to download.",
+					PreferenceGate:    "push_enabled",
+					Priority:          "NORMAL",
+					IdempotencyString: fmt.Sprintf("CERT:%s", ic.id),
+					Metadata: map[string]any{
+						"entity_ids": map[string]any{
+							"event_id":       eventID.String(),
+							"certificate_id": ic.id.String(),
+						},
+						"routing": map[string]any{
+							"fallback": "/tekron/me",
+						},
+					},
+				}); nErr != nil {
+					return fmt.Errorf("enqueue certificate notification: %w", nErr)
+				}
+			}
+		}
 		return nil
 	})
 	if err != nil {

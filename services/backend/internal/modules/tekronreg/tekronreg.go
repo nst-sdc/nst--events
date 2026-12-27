@@ -915,17 +915,19 @@ func (h *Handler) listMyRegistrations(w http.ResponseWriter, r *http.Request) {
 		TeamMembers      []teamMemberItem `json:"teamMembers"`
 		TicketCode       *string          `json:"ticketCode"`
 		CheckedInAt      *time.Time       `json:"checkedInAt"`
+		WaitlistPosition *int32           `json:"waitlistPosition"`
 	}
 	out := make([]regItem, 0, 16)
 	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
 		rows, qErr := tx.Query(ctx, `
 			SELECT r.id, r.event_id, e.title, COALESCE(e.slug, ''), e.registration_type::text, e.start_time, e.end_time, e.location_name,
 			       r.registration_status::text, r.team_id, t.name, t.join_code, COALESCE(t.leader_id = $1, false),
-			       e.team_min, e.team_max, r.ticket_code, r.checked_in_at
+			       e.team_min, e.team_max, r.ticket_code, r.checked_in_at, r.waitlist_position
 			FROM event_registrations r
 			JOIN events e ON e.id = r.event_id
+			JOIN fests f ON f.id = e.fest_id
 			LEFT JOIN teams t ON t.id = r.team_id
-			WHERE r.user_id = $1 AND r.deleted_at IS NULL AND e.fest_id IS NOT NULL
+			WHERE r.user_id = $1 AND r.deleted_at IS NULL AND f.slug = 'tekron'
 			ORDER BY e.start_time ASC
 		`, uid)
 		if qErr != nil {
@@ -934,7 +936,7 @@ func (h *Handler) listMyRegistrations(w http.ResponseWriter, r *http.Request) {
 		defer rows.Close()
 		for rows.Next() {
 			var item regItem
-			if sErr := rows.Scan(&item.ID, &item.EventID, &item.EventTitle, &item.EventSlug, &item.RegistrationType, &item.StartTime, &item.EndTime, &item.LocationName, &item.Status, &item.TeamID, &item.TeamName, &item.JoinCode, &item.IsLeader, &item.TeamMin, &item.TeamMax, &item.TicketCode, &item.CheckedInAt); sErr != nil {
+			if sErr := rows.Scan(&item.ID, &item.EventID, &item.EventTitle, &item.EventSlug, &item.RegistrationType, &item.StartTime, &item.EndTime, &item.LocationName, &item.Status, &item.TeamID, &item.TeamName, &item.JoinCode, &item.IsLeader, &item.TeamMin, &item.TeamMax, &item.TicketCode, &item.CheckedInAt, &item.WaitlistPosition); sErr != nil {
 				return sErr
 			}
 			item.TeamMembers = []teamMemberItem{}

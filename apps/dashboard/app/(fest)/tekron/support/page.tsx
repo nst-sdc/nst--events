@@ -32,6 +32,7 @@ export default function TekronSupportPage() {
   const [receiptToken, setReceiptToken] = useState<string | null>(null);
 
   const [lookupToken, setLookupToken] = useState('');
+  const [activeToken, setActiveToken] = useState<string | null>(null);
   const [lookupResult, setLookupResult] = useState<TicketStatus | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [replyBody, setReplyBody] = useState('');
@@ -82,6 +83,7 @@ export default function TekronSupportPage() {
     setLookupError(null);
     setReplyNotice(null);
     setLookupResult(null);
+    setActiveToken(null);
     try {
       const res = await tekronFetch(`/v1/support/tickets/${encodeURIComponent(token)}`);
       if (!res.ok) {
@@ -89,6 +91,7 @@ export default function TekronSupportPage() {
         return;
       }
       setLookupResult(await res.json());
+      setActiveToken(token);
     } catch {
       setLookupError('Network error while checking ticket status.');
     }
@@ -96,7 +99,7 @@ export default function TekronSupportPage() {
 
   const handleReply = async (e: React.FormEvent) => {
     e.preventDefault();
-    const token = lookupToken.trim();
+    const token = activeToken?.trim() || '';
     const trimmed = replyBody.trim();
     if (!token || replyBusy) return;
     setLookupError(null);
@@ -223,7 +226,14 @@ export default function TekronSupportPage() {
               type="text"
               aria-label="Tracking token"
               value={lookupToken}
-              onChange={(e) => setLookupToken(e.target.value)}
+              onChange={(e) => {
+                setLookupToken(e.target.value);
+                if (activeToken && e.target.value.trim() !== activeToken) {
+                  setLookupResult(null);
+                  setActiveToken(null);
+                  setReplyNotice(null);
+                }
+              }}
               placeholder="Paste tracking token"
               className="flex-1 min-w-[200px] rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
             />

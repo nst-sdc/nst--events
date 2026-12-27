@@ -13,6 +13,7 @@ import (
 	"github.com/nst-sdc/nst--events/services/backend/internal/database"
 	"github.com/nst-sdc/nst--events/services/backend/internal/database/sqlc"
 	"github.com/nst-sdc/nst--events/services/backend/internal/http/httputil"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/notifications"
 )
 
 func (h *Handler) invalidateFestCaches() {
@@ -343,7 +344,10 @@ func (h *Handler) updateScheduleItem(w http.ResponseWriter, r *http.Request) {
 	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, q *sqlc.Queries) error {
 		var festID uuid.UUID
 		var prevTitle string
-		if qErr := tx.QueryRow(ctx, `SELECT fest_id, title FROM schedule_items WHERE id = $1`, id).Scan(&festID, &prevTitle); qErr != nil {
+		var linkedEventID pgtype.UUID
+		var prevStartsAt, prevEndsAt time.Time
+		var prevVenue pgtype.Text
+		if qErr := tx.QueryRow(ctx, `SELECT fest_id, title, event_id, starts_at, ends_at, venue FROM schedule_items WHERE id = $1`, id).Scan(&festID, &prevTitle, &linkedEventID, &prevStartsAt, &prevEndsAt, &prevVenue); qErr != nil {
 			return httputil.NotFound("Schedule item not found")
 		}
 		if rErr := h.requireCMS(ctx, tx, q, uid, festID); rErr != nil {
@@ -354,6 +358,64 @@ func (h *Handler) updateScheduleItem(w http.ResponseWriter, r *http.Request) {
 			WHERE id = $1
 		`, id, strings.TrimSpace(body.Title), body.StartsAt.UTC(), body.EndsAt.UTC(), body.Venue, body.SortOrder, body.Visible); uErr != nil {
 			return uErr
+		}
+		newVenue := ""
+		if body.Venue != nil {
+			newVenue = strings.TrimSpace(*body.Venue)
+		}
+		prevVenueStr := ""
+		if prevVenue.Valid {
+			prevVenueStr = strings.TrimSpace(prevVenue.String)
+		}
+		if linkedEventID.Valid && (!prevStartsAt.Equal(body.StartsAt.UTC()) || !prevEndsAt.Equal(body.EndsAt.UTC()) || prevVenueStr != newVenue) {
+			evID := uuid.UUID(linkedEventID.Bytes)
+			rows, rErr := tx.Query(ctx, `
+				SELECT DISTINCT user_id FROM event_registrations
+				WHERE event_id = $1 AND registration_status = 'REGISTERED' AND deleted_at IS NULL
+			`, evID)
+			if rErr != nil {
+				return rErr
+			}
+			var recipientIDs []uuid.UUID
+			for rows.Next() {
+				var rid uuid.UUID
+				if sErr := rows.Scan(&rid); sErr != nil {
+					rows.Close()
+					return sErr
+				}
+				recipientIDs = append(recipientIDs, rid)
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			changeBody := "The event schedule has been updated."
+			if prevVenueStr != newVenue && newVenue != "" {
+				changeBody = "Venue changed to " + newVenue + "."
+			}
+			startKey := body.StartsAt.UTC().Format(time.RFC3339)
+			endKey := body.EndsAt.UTC().Format(time.RFC3339)
+			for _, recipientID := range recipientIDs {
+				if nErr := notifications.Enqueue(ctx, tx, notifications.EnqueueParams{
+					UserID:            recipientID,
+					Type:              "SCHEDULE_VENUE_CHANGE",
+					Title:             "Schedule updated: " + strings.TrimSpace(body.Title),
+					Body:              changeBody,
+					PreferenceGate:    "event_reminders",
+					Priority:          "HIGH",
+					IdempotencyString: "SCHEDULE:" + id.String() + ":" + startKey + ":" + endKey + ":" + newVenue + ":" + recipientID.String(),
+					Metadata: map[string]any{
+						"entity_ids": map[string]any{
+							"event_id": evID.String(),
+						},
+						"routing": map[string]any{
+							"fallback": "/tekron/schedule",
+						},
+					},
+				}); nErr != nil {
+					return nErr
+				}
+			}
 		}
 		return writeAuditLog(ctx, tx, uid, id, "CMS_SCHEDULE_UPDATE", map[string]any{"title": prevTitle}, map[string]any{"title": strings.TrimSpace(body.Title), "visible": body.Visible}, r.RemoteAddr)
 	})

@@ -422,6 +422,34 @@ export default function TekronStaffCheckInPage() {
                     </option>
                   ))}
                 </select>
+                {selectedEventId && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const res = await tekronFetch(`/v1/events/${selectedEventId}/check-ins/backup.csv`);
+                        if (!res.ok) {
+                          setBanner({ ok: false, title: 'Export Failed', message: 'Could not download backup CSV for this event.' });
+                          return;
+                        }
+                        const blob = await res.blob();
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = `checkin-backup-${selectedEventId.slice(0, 8)}.csv`;
+                        document.body.appendChild(a);
+                        a.click();
+                        a.remove();
+                        URL.revokeObjectURL(url);
+                      } catch {
+                        setBanner({ ok: false, title: 'Network Error', message: 'Failed to download backup CSV.' });
+                      }
+                    }}
+                    className="mt-3 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
+                  >
+                    Download Backup CSV
+                  </button>
+                )}
                 {selectedEvent && (
                   <p className="mt-2 text-xs text-zinc-400">
                     {new Date(selectedEvent.start_time).toLocaleString('en-IN', {

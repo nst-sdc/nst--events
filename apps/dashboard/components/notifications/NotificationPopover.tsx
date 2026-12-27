@@ -5,6 +5,7 @@ import { Popover, Typography, Button, Skeleton, theme, Badge } from 'antd';
 import { BellOutlined } from '@ant-design/icons';
 import { useRouter } from 'next/navigation';
 import { useNotifications, useReadNotification, useUnreadCount, Notification } from '../../hooks/useNotifications';
+import { useCurrentUser, type ClubMembership } from '../../hooks/useCurrentUser';
 import { getNotificationIcon } from '../../lib/notification-utils';
 import { resolveManagementAction } from '../../lib/action-utils';
 
@@ -17,6 +18,19 @@ export function NotificationPopover() {
   const { data, isLoading, isError } = useNotifications();
   const { mutate: markAsRead } = useReadNotification();
   const { data: unreadData, isError: isUnreadError } = useUnreadCount();
+  const { data: currentUser } = useCurrentUser();
+
+  const currentUserRoles = {
+    isGlobalAdmin:
+      currentUser?.global_role === 'PLATFORM_ADMIN' ||
+      currentUser?.global_role === 'FACULTY_ADMIN',
+    isMentor:
+      currentUser?.club_memberships?.some((m: ClubMembership) => m.role === 'FACULTY_MENTOR') ?? false,
+    isClubAdmin:
+      currentUser?.club_memberships?.some((m: ClubMembership) => m.role === 'CLUB_ADMIN') ?? false,
+    isCoreMember:
+      currentUser?.club_memberships?.some((m: ClubMembership) => m.role === 'CORE_MEMBER') ?? false,
+  };
 
   const notifications = data?.pages?.[0]?.data.slice(0, 5) || [];
 
@@ -61,8 +75,7 @@ export function NotificationPopover() {
               const isUnread = !item.readAt;
               const date = new Date(item.createdAt);
               
-              const mockRoles = { isGlobalAdmin: true, isMentor: false, isClubAdmin: false, isCoreMember: false };
-              const action = resolveManagementAction({ type: 'NOTIFICATION', data: item, currentUserRoles: mockRoles });
+              const action = resolveManagementAction({ type: 'NOTIFICATION', data: item, currentUserRoles });
               const target = action?.href;
               
               return (

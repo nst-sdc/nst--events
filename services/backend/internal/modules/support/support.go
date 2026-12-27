@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/nst-sdc/nst--events/services/backend/internal/http/httputil"
 	"github.com/nst-sdc/nst--events/services/backend/internal/http/middleware"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/festauthz"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/notifications"
 )
 
 // Handler serves /v1/support/tickets* and /v1/staff/support/tickets*.
@@ -436,7 +438,8 @@ func (h *Handler) replyStaffTicket(w http.ResponseWriter, r *http.Request) {
 	var created ticketMessageDTO
 	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
 		var festID uuid.UUID
-		if qErr := tx.QueryRow(ctx, `SELECT fest_id FROM support_tickets WHERE id = $1`, ticketID).Scan(&festID); qErr != nil {
+		var ticketUserID pgtype.UUID
+		if qErr := tx.QueryRow(ctx, `SELECT fest_id, user_id FROM support_tickets WHERE id = $1`, ticketID).Scan(&festID, &ticketUserID); qErr != nil {
 			if errors.Is(qErr, pgx.ErrNoRows) {
 				return httputil.NotFound("Support ticket not found")
 			}
@@ -464,11 +467,36 @@ func (h *Handler) replyStaffTicket(w http.ResponseWriter, r *http.Request) {
 		if mErr != nil {
 			return mErr
 		}
-		_, aErr := tx.Exec(ctx, `
+		if _, aErr := tx.Exec(ctx, `
 			INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, new_state, ip_address)
 			VALUES ($1, 'SUPPORT_TICKET_REPLY', 'SUPPORT_TICKET', $2, $3::jsonb, $4)
-		`, uid, ticketID, string(meta), r.RemoteAddr)
-		return aErr
+		`, uid, ticketID, string(meta), r.RemoteAddr); aErr != nil {
+			return aErr
+		}
+		if ticketUserID.Valid {
+			recipientID := uuid.UUID(ticketUserID.Bytes)
+			if nErr := notifications.Enqueue(ctx, tx, notifications.EnqueueParams{
+				UserID:            recipientID,
+				Type:              "SUPPORT_TICKET_REPLIED",
+				Title:             "Support replied to your ticket",
+				Body:              fmt.Sprintf("%s replied to your support request.", staffName),
+				PreferenceGate:    "bypass",
+				Priority:          "HIGH",
+				IdempotencyString: fmt.Sprintf("SUPPORT_REPLY:%s", created.ID),
+				Metadata: map[string]any{
+					"entity_ids": map[string]any{
+						"ticket_id":  ticketID.String(),
+						"message_id": created.ID.String(),
+					},
+					"routing": map[string]any{
+						"fallback": "/tekron/support",
+					},
+				},
+			}); nErr != nil {
+				return nErr
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		httputil.HandleError(w, err)

@@ -18,6 +18,7 @@ import (
 	"github.com/nst-sdc/nst--events/services/backend/internal/database"
 	"github.com/nst-sdc/nst--events/services/backend/internal/database/sqlc"
 	"github.com/nst-sdc/nst--events/services/backend/internal/http/httputil"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/notifications"
 )
 
 type cacheEntry struct {
@@ -371,6 +372,54 @@ func (h *Handler) publishResult(w http.ResponseWriter, r *http.Request) {
 			VALUES ($1, 'RESULT_PUBLISHED', 'TEKRON_RESULT', $2, $3::jsonb, $4)
 		`, uid, resultID, string(metaJSON), r.RemoteAddr); err != nil {
 			return err
+		}
+
+		var eventTitle string
+		if tErr := tx.QueryRow(ctx, `SELECT title FROM events WHERE id = $1`, eventID).Scan(&eventTitle); tErr != nil {
+			eventTitle = "your event"
+		}
+		rows, rErr := tx.Query(ctx, `
+			SELECT DISTINCT user_id FROM event_registrations
+			WHERE event_id = $1 AND registration_status = 'REGISTERED' AND deleted_at IS NULL
+		`, eventID)
+		if rErr != nil {
+			return fmt.Errorf("query result recipients: %w", rErr)
+		}
+		var recipientIDs []uuid.UUID
+		for rows.Next() {
+			var rid uuid.UUID
+			if sErr := rows.Scan(&rid); sErr != nil {
+				rows.Close()
+				return sErr
+			}
+			recipientIDs = append(recipientIDs, rid)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, recipientID := range recipientIDs {
+			if nErr := notifications.Enqueue(ctx, tx, notifications.EnqueueParams{
+				UserID:            recipientID,
+				Type:              "RESULTS_PUBLISHED",
+				Title:             fmt.Sprintf("Results published: %s", eventTitle),
+				Body:              "Official results are now live. Check your placement and points.",
+				PreferenceGate:    "push_enabled",
+				Priority:          "HIGH",
+				IdempotencyString: fmt.Sprintf("RESULTS:%s:%s", resultID, recipientID),
+				Metadata: map[string]any{
+					"screen": "EventResults",
+					"entity_ids": map[string]any{
+						"event_id":  eventID.String(),
+						"result_id": resultID.String(),
+					},
+					"routing": map[string]any{
+						"fallback": "/tekron/me",
+					},
+				},
+			}); nErr != nil {
+				return fmt.Errorf("enqueue result notification: %w", nErr)
+			}
 		}
 		return nil
 	})

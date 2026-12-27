@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/nst-sdc/nst--events/services/backend/internal/database/sqlc"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/mailer"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/notifications"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/payment"
 )
 
@@ -417,7 +418,15 @@ func (w *Worker) handleWaitlistPromoteJob(ctx context.Context, job jobRow) error
 			return err
 		}
 
+		var eventTitle string
+		if tErr := tx.QueryRow(ctx, `SELECT title FROM events WHERE id = $1`, payload.EventID).Scan(&eventTitle); tErr != nil {
+			eventTitle = "your event"
+		}
 		for _, regID := range promotedIDs {
+			var promotedUserID uuid.UUID
+			if uErr := tx.QueryRow(ctx, `SELECT user_id FROM event_registrations WHERE id = $1`, regID).Scan(&promotedUserID); uErr != nil {
+				promotedUserID = uuid.Nil
+			}
 			if isPaid {
 				if _, err = tx.Exec(ctx, `
 					UPDATE event_registrations
@@ -436,6 +445,33 @@ func (w *Worker) handleWaitlistPromoteJob(ctx context.Context, job jobRow) error
 				}
 				if _, err = tx.Exec(ctx, `SELECT public.tekron_increment_event_registration_count($1)`, payload.EventID); err != nil {
 					return err
+				}
+			}
+
+			if promotedUserID != uuid.Nil {
+				bodyText := fmt.Sprintf("You have been promoted from the waitlist for %s.", eventTitle)
+				if isPaid {
+					bodyText = fmt.Sprintf("A seat opened for %s. Complete payment within 10 minutes to confirm your spot.", eventTitle)
+				}
+				if nErr := notifications.Enqueue(ctx, tx, notifications.EnqueueParams{
+					UserID:            promotedUserID,
+					Type:              "WAITLIST_PROMOTED",
+					Title:             fmt.Sprintf("Seat available: %s", eventTitle),
+					Body:              bodyText,
+					PreferenceGate:    "push_enabled",
+					Priority:          "HIGH",
+					IdempotencyString: fmt.Sprintf("WAITLIST_PROMOTED:%s:%s", payload.EventID, regID),
+					Metadata: map[string]any{
+						"entity_ids": map[string]any{
+							"event_id":        payload.EventID.String(),
+							"registration_id": regID.String(),
+						},
+						"routing": map[string]any{
+							"fallback": "/tekron/me",
+						},
+					},
+				}); nErr != nil {
+					return fmt.Errorf("enqueue waitlist promotion notification: %w", nErr)
 				}
 			}
 

@@ -15,6 +15,7 @@ import (
 	"github.com/nst-sdc/nst--events/services/backend/internal/database/sqlc"
 	"github.com/nst-sdc/nst--events/services/backend/internal/http/httputil"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/festauthz"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/notifications"
 )
 
 func (h *Handler) requireCMS(ctx context.Context, tx pgx.Tx, _ *sqlc.Queries, userID, festID uuid.UUID) error {
@@ -158,6 +159,49 @@ func (h *Handler) updateEventTimings(w http.ResponseWriter, r *http.Request) {
                 FROM recipients
             ) SELECT count(*) FILTER(WHERE field='registrationId'),count(*) FILTER(WHERE field='staffUserId') FROM recipients`, eventID, newStart, newEnd).Scan(&notifiedCount, &notifiedStaffCount); err != nil {
 				return fmt.Errorf("queue schedule notices: %w", err)
+			}
+			rows, rErr := tx.Query(ctx, `
+				SELECT DISTINCT user_id FROM event_registrations
+				WHERE event_id = $1 AND registration_status = 'REGISTERED' AND deleted_at IS NULL
+			`, eventID)
+			if rErr != nil {
+				return fmt.Errorf("query timing notice recipients: %w", rErr)
+			}
+			var recipientIDs []uuid.UUID
+			for rows.Next() {
+				var rid uuid.UUID
+				if sErr := rows.Scan(&rid); sErr != nil {
+					rows.Close()
+					return sErr
+				}
+				recipientIDs = append(recipientIDs, rid)
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			startKey := newStart.UTC().Format(time.RFC3339)
+			endKey := newEnd.UTC().Format(time.RFC3339)
+			for _, recipientID := range recipientIDs {
+				if nErr := notifications.Enqueue(ctx, tx, notifications.EnqueueParams{
+					UserID:            recipientID,
+					Type:              "SCHEDULE_VENUE_CHANGE",
+					Title:             fmt.Sprintf("Schedule updated: %s", eventTitle),
+					Body:              fmt.Sprintf("Event timings changed. %s", reason),
+					PreferenceGate:    "event_reminders",
+					Priority:          "HIGH",
+					IdempotencyString: fmt.Sprintf("TIMINGS:%s:%s:%s:%s", eventID, startKey, endKey, recipientID),
+					Metadata: map[string]any{
+						"entity_ids": map[string]any{
+							"event_id": eventID.String(),
+						},
+						"routing": map[string]any{
+							"fallback": "/tekron/schedule",
+						},
+					},
+				}); nErr != nil {
+					return fmt.Errorf("enqueue timing notification: %w", nErr)
+				}
 			}
 		}
 

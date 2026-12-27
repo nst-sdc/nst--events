@@ -78,6 +78,7 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
     checkedInAt?: string | null;
   } | null>(null);
   const [checkingExisting, setCheckingExisting] = useState(true);
+  const lookupSeqRef = useRef(0);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const submittingRef = useRef(false);
   const idempotencyRef = useRef<{ signature: string; key: string } | null>(null);
@@ -351,6 +352,7 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
   const lookupTeam = async () => {
     const code = joinCode.trim().toUpperCase();
     if (!code) return;
+    const seq = ++lookupSeqRef.current;
     setBusy(true);
     setErrorMsg(null);
     setTeamPreview(null);
@@ -358,11 +360,13 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
       const res = await tekronFetch(
         `/v1/tekron/events/${event.id}/teams/lookup?code=${encodeURIComponent(code)}`
       );
+      if (seq !== lookupSeqRef.current) return;
       if (res.status === 401) {
         setAuthModalAction('JOIN_TEAM');
         return;
       }
       const data = await res.json().catch(() => ({}));
+      if (seq !== lookupSeqRef.current) return;
       if (!res.ok) {
         setErrorMsg(data.detail || data.title || 'Invalid team code');
         return;
@@ -377,9 +381,12 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
       }
       setTeamPreview(data as TeamPreview);
     } catch {
+      if (seq !== lookupSeqRef.current) return;
       setErrorMsg('Network error. Please try again.');
     } finally {
-      setBusy(false);
+      if (seq === lookupSeqRef.current) {
+        setBusy(false);
+      }
     }
   };
 
@@ -848,8 +855,10 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
                     required
                     value={joinCode}
                     onChange={(e) => {
+                      lookupSeqRef.current += 1;
                       setJoinCode(e.target.value.toUpperCase());
                       setTeamPreview(null);
+                      setErrorMsg(null);
                     }}
                     placeholder="Enter 6-character code"
                     className="w-full rounded-xl border border-white/15 bg-black/40 px-3.5 py-2.5 text-center font-mono text-sm font-bold uppercase tracking-[0.2em] text-white placeholder-zinc-500 transition-colors focus:border-blue-500 focus:outline-none"

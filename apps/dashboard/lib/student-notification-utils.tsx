@@ -28,22 +28,46 @@ export function resolveStudentNotificationTarget(notification: Notification): st
   // 2. Events & Attendance -> Student Event Detail
   if (
     [
-      'EVENT_REMINDER', 
+      'EVENT_REMINDER',
       'WAITLIST_PROMOTED',
-      'ATTENDANCE_DISPUTE_RESOLVED', 
-      'ATTENDANCE_ALERT'
+      'ATTENDANCE_DISPUTE_RESOLVED',
+      'ATTENDANCE_ALERT',
+      'EVENT_CANCELLED',
+      'SCHEDULE_VENUE_CHANGE',
+      'RESULTS_PUBLISHED',
+      'CERTIFICATE_ISSUED',
+      'EVENT_CHECKED_IN',
+      'SWAG_CLAIMED',
     ].includes(type)
   ) {
+    if (type === 'EVENT_CHECKED_IN' || type === 'SWAG_CLAIMED') {
+      return '/tekron/me';
+    }
     if (eventId) return `/student/events/${eventId}`;
+    if (type === 'CERTIFICATE_ISSUED' || type === 'RESULTS_PUBLISHED') {
+      return '/tekron/me';
+    }
+  }
+
+  // 2b. Support ticket replies -> Tekron Support Center
+  if (type === 'SUPPORT_TICKET_REPLIED') {
+    return '/tekron/support';
   }
 
   // 3. Fallback routing
   if (routing.fallback && typeof routing.fallback === 'string') {
-    // If backend sends a student-specific fallback path
-    if (routing.fallback.startsWith('/student/')) return routing.fallback;
+    if (routing.fallback.startsWith('/student/') || routing.fallback.startsWith('/tekron/')) {
+      return routing.fallback;
+    }
   }
 
-  // SPECIFICATION GAP: Club announcements don't have a specific student club detail route yet.
-  // SPECIFICATION GAP: System alerts don't have a specific route.
+  // 4. Club / fest announcements -> clubs directory or tekron hub
+  if (type === 'CLUB_ANNOUNCEMENT') {
+    return '/student/clubs';
+  }
+  if (type === 'FEST_ANNOUNCEMENT') {
+    return '/tekron/me';
+  }
+
   return null;
 }
