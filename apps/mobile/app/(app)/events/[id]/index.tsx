@@ -454,7 +454,14 @@ export default function EventScreen() {
 
     // TEAM events: Must route to squad management instead of invoking solo register/cancel endpoints
     if (registrationType === 'TEAM') {
-      if (status === 'REGISTERED' || status === 'WAITLISTED') {
+      const hasTeamEnrollment = Boolean(
+        registration?.team_id ||
+        (registration as any)?.teamId ||
+        status === 'FORMING' ||
+        status === 'REGISTERED' ||
+        status === 'WAITLISTED'
+      );
+      if (hasTeamEnrollment) {
         if (status === 'REGISTERED' && activeSession) {
           if (hasAttendanceForActiveSession) {
             return (
@@ -691,7 +698,9 @@ export default function EventScreen() {
                   <View style={styles.gridCol}>
                     <MonoLabel style={styles.metaLabel}>REGISTRATION</MonoLabel>
                     <Mono style={registration?.status === 'REGISTERED' ? styles.successColor : {}}>
-                      {registration?.status || 'NOT_REGISTERED'}
+                      {registration?.status === 'FORMING' || (registration?.team_id && registration?.status === 'NOT_REGISTERED')
+                        ? 'FORMING'
+                        : registration?.status || 'NOT_REGISTERED'}
                     </Mono>
                   </View>
                   <View style={[styles.gridCol, styles.gridColRight]}>
@@ -724,7 +733,9 @@ export default function EventScreen() {
                   <View style={styles.gridCol}>
                     <MonoLabel style={styles.metaLabel}>REGISTRATION</MonoLabel>
                     <Mono style={registration?.status === 'REGISTERED' ? styles.successColor : {}}>
-                      {registration?.status || 'NOT_REGISTERED'}
+                      {registration?.status === 'FORMING' || (registration?.team_id && registration?.status === 'NOT_REGISTERED')
+                        ? 'FORMING'
+                        : registration?.status || 'NOT_REGISTERED'}
                     </Mono>
                   </View>
                   <View style={[styles.gridCol, styles.gridColRight]}>
@@ -877,7 +888,7 @@ export default function EventScreen() {
                 title="[ SQUAD DETAILS & RULES ]"
                 onPress={() => router.push(`/(app)/events/${id}/teams`)}
                 variant="secondary"
-                style={{ height: 40, minHeight: 40, marginTop: 8 }}
+                style={{ minHeight: 48, marginTop: 8 }}
               />
             </View>
           )}

@@ -92,6 +92,38 @@ describe('Mobile Team Workflow', () => {
       expect(screen.getByText('16 / 40')).toBeTruthy();
     });
 
+    it('shows Squad Command / Hub instead of Create or Join Squad when team is FORMING', async () => {
+      vi.mocked(apiClient).mockImplementation(async (url: string) => {
+        if (url === '/v1/events/event-1') {
+          return {
+            id: 'event-1',
+            title: 'Team Event',
+            registration_type: 'TEAM',
+            registrationType: 'TEAM',
+            state: 'PUBLISHED',
+            maxParticipants: 600,
+            registeredTeamsCount: 1,
+            registeredParticipantsCount: 1,
+            registrationStartTime: new Date(Date.now() - 3600000).toISOString(),
+            registrationEndTime: new Date(Date.now() + 86400000).toISOString(),
+            metadata: { minimum_team_size: 2, maximum_team_size: 3 },
+          };
+        }
+        if (url === '/v1/events/event-1/my-registration') {
+          return { status: 'FORMING', team_id: 'team-forming-1' };
+        }
+        if (url === '/v1/users/me/profile-values') {
+          return { data: [] };
+        }
+        return {};
+      });
+
+      render(<EventScreen />, { wrapper });
+      await waitFor(() => expect(screen.getByText('[ SQUAD COMMAND / HUB ]')).toBeTruthy());
+      expect(screen.queryByText('[ CREATE OR JOIN SQUAD ]')).toBeNull();
+      expect(screen.getByText('FORMING')).toBeTruthy();
+    });
+
     it('shows Participant Capacity Full when max participants limit is reached', async () => {
       vi.mocked(apiClient).mockImplementation(async (url: string) => {
         if (url === '/v1/events/event-1') {
