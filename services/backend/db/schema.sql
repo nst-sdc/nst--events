@@ -8335,7 +8335,7 @@ CREATE TABLE public.tekron_auth_tokens (
     CONSTRAINT tekron_auth_tokens_kind_check CHECK ((kind = ANY (ARRAY['sign_in_link'::text, 'session'::text])))
 );
 
-    CONSTRAINT tekron_registrations_status_check CHECK ((status = ANY (ARRAY['registered'::text, 'interested'::text])))
+--
 -- Name: tekron_desk_actions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -8439,6 +8439,9 @@ CREATE TABLE public.tekron_registrations (
     created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT tekron_registrations_email_check CHECK ((email = lower(email))),
     CONSTRAINT tekron_registrations_source_check CHECK ((source = ANY (ARRAY['unstop_csv'::text, 'direct'::text]))),
+    CONSTRAINT tekron_registrations_status_check CHECK ((status = ANY (ARRAY['registered'::text, 'interested'::text])))
+);
+
 --
 -- Name: audit_logs id; Type: DEFAULT; Schema: public; Owner: -
 --
@@ -9173,7 +9176,7 @@ ALTER TABLE ONLY public.teams
 ALTER TABLE ONLY public.tekron_auth_tokens
     ADD CONSTRAINT tekron_auth_tokens_pkey PRIMARY KEY (token_hash);
 
-    ADD CONSTRAINT tekron_registrations_pkey PRIMARY KEY (id);
+--
 -- Name: tekron_desk_actions tekron_desk_actions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -9213,6 +9216,8 @@ ALTER TABLE ONLY public.tekron_profiles
 --
 
 ALTER TABLE ONLY public.tekron_registrations
+    ADD CONSTRAINT tekron_registrations_pkey PRIMARY KEY (id);
+
 --
 -- Name: user_academic_profiles user_academic_profiles_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
