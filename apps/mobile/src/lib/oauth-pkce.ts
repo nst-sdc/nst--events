@@ -1,3 +1,5 @@
+import * as Crypto from 'expo-crypto';
+
 /**
  * Mobile OAuth2 PKCE (RFC 7636, S256) client helpers for `/auth/google?platform=mobile`
  * and `/auth/mobile/exchange`.
@@ -5,12 +7,29 @@
 
 const UNRESERVED = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
 
+function base64ToBase64Url(base64: string): string {
+  return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
 function toBase64Url(bytes: Uint8Array): string {
   let binary = '';
   for (let i = 0; i < bytes.length; i += 1) {
     binary += String.fromCharCode(bytes[i]);
   }
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return base64ToBase64Url(btoa(binary));
+}
+
+function readSecureRandomBytes(length: number): Uint8Array {
+  const cryptoObj = globalThis.crypto;
+  if (cryptoObj?.getRandomValues) {
+    const randomBytes = new Uint8Array(length);
+    cryptoObj.getRandomValues(randomBytes);
+    return randomBytes;
+  }
+  if (typeof Crypto.getRandomBytes === 'function') {
+    return Crypto.getRandomBytes(length);
+  }
+  throw new Error('Cryptographically secure random generator unavailable');
 }
 
 /**
@@ -20,12 +39,7 @@ export function generatePKCEVerifier(length = 64): string {
   if (length < 43 || length > 128) {
     throw new Error('PKCE verifier length must be between 43 and 128 characters');
   }
-  const cryptoObj = globalThis.crypto;
-  if (!cryptoObj?.getRandomValues) {
-    throw new Error('Cryptographically secure random generator unavailable');
-  }
-  const randomBytes = new Uint8Array(length);
-  cryptoObj.getRandomValues(randomBytes);
+  const randomBytes = readSecureRandomBytes(length);
   let out = '';
   for (let i = 0; i < length; i += 1) {
     out += UNRESERVED[randomBytes[i] % UNRESERVED.length];
@@ -38,12 +52,20 @@ export function generatePKCEVerifier(length = 64): string {
  */
 export async function computeS256Challenge(verifier: string): Promise<string> {
   const cryptoObj = globalThis.crypto;
-  if (!cryptoObj?.subtle) {
-    throw new Error('WebCrypto SubtleCrypto unavailable for S256 PKCE challenge');
+  if (cryptoObj?.subtle?.digest) {
+    const encoded = new TextEncoder().encode(verifier);
+    const digest = await cryptoObj.subtle.digest('SHA-256', encoded);
+    return toBase64Url(new Uint8Array(digest));
   }
-  const encoded = new TextEncoder().encode(verifier);
-  const digest = await cryptoObj.subtle.digest('SHA-256', encoded);
-  return toBase64Url(new Uint8Array(digest));
+  if (typeof Crypto.digestStringAsync === 'function') {
+    const digestBase64 = await Crypto.digestStringAsync(
+      Crypto.CryptoDigestAlgorithm.SHA256,
+      verifier,
+      { encoding: Crypto.CryptoEncoding.BASE64 },
+    );
+    return base64ToBase64Url(digestBase64);
+  }
+  throw new Error('WebCrypto SubtleCrypto unavailable for S256 PKCE challenge');
 }
 
 export interface MobilePKCETransaction {

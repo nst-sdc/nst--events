@@ -1,4 +1,14 @@
-import { describe, expect, it, vi } from 'vitest';
+import { createHash, randomBytes as nodeRandomBytes } from 'node:crypto';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('expo-crypto', () => ({
+  CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
+  CryptoEncoding: { BASE64: 'base64' },
+  getRandomBytes: (byteCount: number) => new Uint8Array(nodeRandomBytes(byteCount)),
+  digestStringAsync: async (_algo: string, data: string) =>
+    createHash('sha256').update(data, 'utf8').digest('base64'),
+}));
+
 import {
   beginMobilePKCETransaction,
   computeS256Challenge,
@@ -7,6 +17,29 @@ import {
 } from '../src/lib/oauth-pkce';
 
 describe('Mobile OAuth PKCE (E2)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('falls back to expo-crypto when globalThis.crypto is unavailable (Hermes/React Native)', async () => {
+    vi.stubGlobal('crypto', undefined);
+
+    const v1 = generatePKCEVerifier(64);
+    const v2 = generatePKCEVerifier(64);
+    expect(v1).toHaveLength(64);
+    expect(v1).not.toEqual(v2);
+    expect(v1).toMatch(/^[A-Za-z0-9\-._~]+$/);
+
+    // RFC 7636 Appendix B official S256 test vector
+    const rfcVerifier = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk';
+    const rfcChallenge = await computeS256Challenge(rfcVerifier);
+    expect(rfcChallenge).toBe('E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM');
+
+    const tx = await beginMobilePKCETransaction('https://api.nst-events.nstsdc.org');
+    expect(tx.verifier).toHaveLength(64);
+    expect(tx.challenge).toBe(await computeS256Challenge(tx.verifier));
+    expect(tx.authorizeUrl).toContain('code_challenge_method=S256');
+  });
   it('generates RFC 7636 verifier and deterministic S256 challenge', async () => {
     const v1 = generatePKCEVerifier(64);
     const v2 = generatePKCEVerifier(64);
