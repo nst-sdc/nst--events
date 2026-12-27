@@ -12,7 +12,12 @@ import { GoogleSignin } from '@react-native-google-signin/google-signin';
 import { useAuthStore } from '../../src/store/auth';
 import { apiClient, API_BASE_URL } from '../../src/infrastructure/api';
 import { useAppConfig } from '../../src/hooks/use-app-config';
-import { beginMobilePKCETransaction, exchangeMobilePKCECode } from '../../src/lib/oauth-pkce';
+import {
+  beginMobilePKCETransaction,
+  clearActivePKCETransaction,
+  exchangeMobilePKCECode,
+  setActivePKCETransaction,
+} from '../../src/lib/oauth-pkce';
 import { SUPPORT_EMAIL, PRIVACY_POLICY_URL } from '../../src/infrastructure/config';
 import { DevClubBadge } from '../../src/ui/brand/DevClubBadge';
 import { DevClubCreditsModal } from '../../src/ui/brand/DevClubCreditsModal';
@@ -183,10 +188,17 @@ export default function LoginGatewayScreen() {
       // sends a cryptographically random server-issued nonce to Google, verifies it on callback,
       // and returns a single-use PKCE-bound authorization code for /auth/mobile/exchange.
       const pkceTx = await beginMobilePKCETransaction(API_BASE_URL);
+      setActivePKCETransaction(pkceTx);
       const authResult = await WebBrowser.openAuthSessionAsync(
         pkceTx.authorizeUrl,
         MOBILE_OAUTH_REDIRECT_URI,
       );
+
+      // If Expo Router mounted /(auth)/callback directly and already consumed
+      // the single-use PKCE verifier, let that flow complete without showing an error.
+      if (!pkceTx.verifier) {
+        return;
+      }
 
       if (authResult.type === 'cancel' || authResult.type === 'dismiss') {
         if (typeof __DEV__ !== 'undefined' && __DEV__) {
@@ -282,6 +294,7 @@ export default function LoginGatewayScreen() {
         });
       }
     } finally {
+      clearActivePKCETransaction();
       setLoading(false);
     }
   };

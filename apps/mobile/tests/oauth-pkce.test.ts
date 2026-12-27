@@ -11,9 +11,12 @@ vi.mock('expo-crypto', () => ({
 
 import {
   beginMobilePKCETransaction,
+  clearActivePKCETransaction,
   computeS256Challenge,
   exchangeMobilePKCECode,
   generatePKCEVerifier,
+  getActivePKCETransaction,
+  setActivePKCETransaction,
 } from '../src/lib/oauth-pkce';
 
 describe('Mobile OAuth PKCE (E2)', () => {
@@ -112,6 +115,15 @@ describe('Mobile OAuth PKCE (E2)', () => {
         mock401,
       ),
     ).rejects.toThrow(/401/);
+  });
+
+  it('tracks and clears the active PKCE transaction across callback route handoff', async () => {
+    const tx = await beginMobilePKCETransaction('https://api.nst-events.nstsdc.org');
+    expect(getActivePKCETransaction()).toBeNull();
+    setActivePKCETransaction(tx);
+    expect(getActivePKCETransaction()).toBe(tx);
+    clearActivePKCETransaction();
+    expect(getActivePKCETransaction()).toBeNull();
   });
 });
 

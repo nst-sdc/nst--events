@@ -74,6 +74,20 @@ export interface MobilePKCETransaction {
   authorizeUrl: string;
 }
 
+let activePKCETransaction: MobilePKCETransaction | null = null;
+
+export function setActivePKCETransaction(tx: MobilePKCETransaction | null): void {
+  activePKCETransaction = tx;
+}
+
+export function getActivePKCETransaction(): MobilePKCETransaction | null {
+  return activePKCETransaction;
+}
+
+export function clearActivePKCETransaction(): void {
+  activePKCETransaction = null;
+}
+
 /**
  * Creates a single-use PKCE authorization transaction for `/auth/google?platform=mobile`.
  */
