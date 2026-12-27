@@ -157,7 +157,7 @@ func (h *Handler) cancelRegistration(w http.ResponseWriter, r *http.Request) {
 				Title:             "You are off the waitlist!",
 				Body:              "A spot opened up and you are now registered.",
 				PreferenceGate:    "push_enabled",
-				IdempotencyString: "WAITLIST_PROMOTED:" + promotedUID.String() + ":" + eventID.String() + ":" + uid.String() + ":" + time.Now().UTC().Format(time.RFC3339),
+				IdempotencyString: "WAITLIST_PROMOTED:" + promotedUID.String() + ":" + eventID.String(),
 				Metadata: map[string]any{
 					"schema_version": 1,
 					"routing": map[string]any{

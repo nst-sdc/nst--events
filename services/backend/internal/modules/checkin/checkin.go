@@ -537,7 +537,7 @@ func (h *Handler) exportBackupCSV(w http.ResponseWriter, r *http.Request) {
 				COALESCE(r.ticket_code, ''),
 				COALESCE(t.name, ''),
 				r.registration_status::text,
-				COALESCE(to_char(ci.checked_in_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '')
+				COALESCE(to_char(ci.server_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '')
 			FROM event_registrations r
 			JOIN users u ON u.id = r.user_id
 			LEFT JOIN teams t ON t.id = r.team_id
