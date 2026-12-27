@@ -2,8 +2,7 @@
 
 import { usePathname } from 'next/navigation';
 import React from 'react';
-import { TekronFooter } from './TekronFooter';
-import { TekronNavbar } from './TekronNavbar';
+import { LandingShell } from './LandingShell';
 
 /**
  * Strict shell boundary separating the Tekron Participant Application (`/tekron/*`)
@@ -18,11 +17,5 @@ export function TekronParticipantShell({ children }: { children: React.ReactNode
     return <>{children}</>;
   }
 
-  return (
-    <div className="flex min-h-screen flex-col bg-[var(--tekron-canvas)] text-[var(--tekron-text-primary)] antialiased">
-      <TekronNavbar />
-      <div className="flex-1">{children}</div>
-      <TekronFooter />
-    </div>
-  );
+  return <LandingShell pathname={pathname}>{children}</LandingShell>;
 }

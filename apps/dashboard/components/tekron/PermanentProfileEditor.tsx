@@ -1,4 +1,6 @@
 'use client';
+import ui from './participant.module.css';
+import { ParticipantDialog } from './ParticipantDialog';
 
 import Link from 'next/link';
 import { QRCodeSVG } from 'qrcode.react';
@@ -87,17 +89,9 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [copyFailure, setCopyFailure] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
   const [qrEnlarged, setQrEnlarged] = useState(false);
-
-  useEffect(() => {
-    if (!qrEnlarged) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setQrEnlarged(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [qrEnlarged]);
 
   useEffect(() => {
     const q = orgQuery.trim();
@@ -112,7 +106,7 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
         });
         if (res.ok && active) {
           const data = await res.json();
-          setOrgResults(Array.isArray(data?.organisations) ? data.organisations : []);
+          if (active) setOrgResults(Array.isArray(data?.organisations) ? data.organisations : []);
         }
       } catch {
         // Ignore transient autocomplete failures
@@ -129,14 +123,17 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
   const publicUrl = buildPublicProfileUrl(profile.public_token);
 
   const copyPublicLink = async () => {
-    const target = publicUrl || (publicPath && typeof window !== 'undefined' ? `${window.location.origin}${publicPath}` : null);
+    const target =
+      publicUrl ||
+      (publicPath && typeof window !== 'undefined' ? `${window.location.origin}${publicPath}` : null);
     if (!target) return;
     try {
+      setCopyFailure('');
       await navigator.clipboard.writeText(target);
       setCopiedLink(true);
       setTimeout(() => setCopiedLink(false), 2000);
     } catch {
-      // Clipboard blocked
+      setCopyFailure(target);
     }
   };
 
@@ -196,13 +193,13 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
   const previewPhoto = safeExternalUrl(photoUrl, true) || safeExternalUrl(profile.avatar_url, true);
 
   return (
-    <section className="space-y-6 rounded-xl border border-zinc-800 bg-[var(--tekron-surface)] p-6">
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-zinc-800 pb-4">
+    <section className={ui.formCard + ' space-y-6'}>
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--line)] pb-4">
         <div>
           <h2 className="text-lg font-bold text-white">Permanent Tekron Profile</h2>
-          <p className="mt-1 text-xs text-zinc-400">
-            Shared across all Tekron events. Only these approved fields appear on your public
-            profile link — never your email, phone, tickets, points, or certificates.
+          <p className="mt-1 text-sm text-[color:var(--muted)]">
+            Shared across all Tekron events. Only these approved fields appear on your public profile
+            link — never your email, phone, tickets, points, or certificates.
           </p>
         </div>
         {publicPath && (
@@ -210,22 +207,24 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
             <button
               type="button"
               onClick={() => void copyPublicLink()}
-              className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
+              className="rounded-lg border border-[var(--tekron-border-strong)] px-3 py-1.5 text-sm font-medium text-zinc-200 hover:bg-[var(--tekron-surface-raised)]"
             >
               {copiedLink ? 'Link Copied!' : 'Copy Public Link'}
             </button>
-            <Link
-              href={publicPath}
-              className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500"
-            >
+            <Link href={publicPath} className={ui.primary}>
               View Public Profile
             </Link>
           </div>
         )}
       </div>
 
+      {copyFailure && (
+        <p role="status">
+          Copy manually <code className="select-all">{copyFailure}</code>
+        </p>
+      )}
       {publicUrl && publicPath ? (
-        <div className="flex flex-col items-center gap-4 rounded-lg border border-zinc-800 bg-zinc-950/70 p-4 sm:flex-row sm:items-center">
+        <div className="flex flex-col items-center gap-4 rounded-lg border border-[var(--line)] bg-[var(--ink)] p-4 sm:flex-row sm:items-center">
           <div className="shrink-0 rounded-lg bg-white p-3">
             <QRCodeSVG
               value={publicUrl}
@@ -239,22 +238,22 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
           </div>
           <div className="min-w-0 flex-1 space-y-2 text-center sm:text-left">
             <p className="text-sm font-semibold text-white">Permanent Profile QR</p>
-            <p className="text-xs text-zinc-400">
-              Share this QR at any Tekron event. Anyone can scan it to open your public profile
-              without signing in. It encodes only your profile link.
+            <p className="text-sm text-[color:var(--muted)]">
+              Share this QR at any Tekron event. Anyone can scan it to open your public profile without
+              signing in. It encodes only your profile link.
             </p>
-            <p className="break-all font-mono text-[11px] text-zinc-300">{publicUrl}</p>
+            <p className="break-all font-mono text-xs text-zinc-300">{publicUrl}</p>
             <button
               type="button"
               onClick={() => setQrEnlarged(true)}
-              className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
+              className="rounded-lg border border-[var(--tekron-border-strong)] px-3 py-1.5 text-sm font-semibold text-zinc-200 hover:bg-[var(--tekron-surface-raised)]"
             >
               Enlarge QR
             </button>
           </div>
         </div>
       ) : (
-        <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 px-3 py-2 text-xs text-zinc-400">
+        <div className="rounded-lg border border-[var(--line)] bg-[var(--ink)] px-3 py-2 text-sm text-[color:var(--muted)]">
           {publicPath
             ? `Public profile QR is temporarily unavailable for this URL. Path: ${publicPath}`
             : 'Public profile QR is unavailable until your profile link is ready.'}
@@ -262,19 +261,16 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
       )}
 
       {qrEnlarged && publicUrl && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Enlarged permanent profile QR code"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm"
-          onClick={() => setQrEnlarged(false)}
+        <ParticipantDialog
+          label="Enlarged permanent profile QR code"
+          onClose={() => setQrEnlarged(false)}
         >
           <div
-            className="w-full max-w-sm rounded-2xl border border-zinc-800 bg-zinc-900 p-6 text-center shadow-2xl"
+            className="w-full max-w-sm rounded-2xl border border-[var(--line)] bg-[var(--panel)] p-6 text-center shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <p className="text-sm font-bold text-white">Permanent Profile QR</p>
-            <div className="mx-auto mt-4 inline-block rounded-xl bg-white p-5">
+            <div className="mx-auto mt-4 inline-block max-w-full rounded-xl bg-white p-3">
               <QRCodeSVG
                 value={publicUrl}
                 size={260}
@@ -285,33 +281,39 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
                 title="Enlarged permanent Tekron profile QR code"
               />
             </div>
-            <p className="mt-3 break-all font-mono text-[11px] text-zinc-400">{publicUrl}</p>
+            <p className="mt-3 break-all font-mono text-xs text-[color:var(--muted)]">{publicUrl}</p>
             <button
               type="button"
               onClick={() => setQrEnlarged(false)}
-              className="mt-4 rounded-lg border border-zinc-700 px-4 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
+              className="mt-4 rounded-lg border border-[var(--tekron-border-strong)] px-4 py-2 text-sm font-semibold text-zinc-200 hover:bg-[var(--tekron-surface-raised)]"
             >
               Close
             </button>
           </div>
-        </div>
+        </ParticipantDialog>
       )}
 
       <form onSubmit={handleSubmit} className="space-y-5">
         {error && (
-          <div role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+          <div
+            role="alert"
+            className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-200"
+          >
             {error}
           </div>
         )}
         {savedMsg && (
-          <div role="status" className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+          <div
+            role="status"
+            className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200"
+          >
             {savedMsg}
           </div>
         )}
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <label htmlFor="tp-name" className="block text-xs font-medium text-zinc-300">
+            <label htmlFor="tp-name" className="block text-sm font-medium text-zinc-300">
               Name
             </label>
             <input
@@ -322,12 +324,12 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
               maxLength={80}
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+              className="mt-1 w-full rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--ink)] px-3 py-2 text-sm text-white focus:border-[var(--edge)] focus:outline-none"
             />
           </div>
 
           <div>
-            <label htmlFor="tp-photo" className="block text-xs font-medium text-zinc-300">
+            <label htmlFor="tp-photo" className="block text-sm font-medium text-zinc-300">
               Profile Photo URL (Optional, https://)
             </label>
             <div className="mt-1 flex items-center gap-2">
@@ -337,7 +339,7 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
                   src={previewPhoto}
                   alt=""
                   referrerPolicy="no-referrer"
-                  className="h-9 w-9 shrink-0 rounded-full border border-zinc-700 object-cover"
+                  className="h-9 w-9 shrink-0 rounded-full border border-[var(--tekron-border-strong)] object-cover"
                 />
               )}
               <input
@@ -347,7 +349,7 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
                 value={photoUrl}
                 onChange={(e) => setPhotoUrl(e.target.value)}
                 placeholder="https://example.com/photo.jpg"
-                className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+                className="w-full rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--ink)] px-3 py-2 text-sm text-white focus:border-[var(--edge)] focus:outline-none"
               />
             </div>
           </div>
@@ -355,7 +357,7 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
 
         <div className="grid gap-4 sm:grid-cols-3">
           <div className="sm:col-span-1">
-            <label htmlFor="tp-college" className="block text-xs font-medium text-zinc-300">
+            <label htmlFor="tp-college" className="block text-sm font-medium text-zinc-300">
               College
             </label>
             <input
@@ -367,15 +369,13 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
                 const val = e.target.value;
                 setOrgQuery(val);
                 setSelectedOrgId(null);
-                if (val.trim().length < 2) {
-                  setOrgResults([]);
-                }
+                setOrgResults([]);
               }}
               placeholder="College / university"
-              className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+              className="mt-1 w-full rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--ink)] px-3 py-2 text-sm text-white focus:border-[var(--edge)] focus:outline-none"
             />
             {orgResults.length > 0 && !selectedOrgId && (
-              <ul className="mt-1 max-h-36 overflow-y-auto rounded-lg border border-zinc-700 bg-zinc-950 text-xs shadow-lg">
+              <ul className="mt-1 max-h-36 overflow-y-auto rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--ink)] text-sm shadow-lg">
                 {orgResults.map((org) => (
                   <li key={org.id}>
                     <button
@@ -385,7 +385,7 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
                         setOrgQuery(org.name);
                         setOrgResults([]);
                       }}
-                      className="w-full px-3 py-2 text-left text-zinc-200 hover:bg-zinc-800"
+                      className="w-full px-3 py-2 text-left text-zinc-200 hover:bg-[var(--tekron-surface-raised)]"
                     >
                       {org.name}
                     </button>
@@ -396,7 +396,7 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
           </div>
 
           <div>
-            <label htmlFor="tp-branch" className="block text-xs font-medium text-zinc-300">
+            <label htmlFor="tp-branch" className="block text-sm font-medium text-zinc-300">
               Branch / Course (Optional)
             </label>
             <input
@@ -406,12 +406,12 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
               value={branch}
               onChange={(e) => setBranch(e.target.value)}
               placeholder="e.g. Computer Science"
-              className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+              className="mt-1 w-full rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--ink)] px-3 py-2 text-sm text-white focus:border-[var(--edge)] focus:outline-none"
             />
           </div>
 
           <div>
-            <label htmlFor="tp-year" className="block text-xs font-medium text-zinc-300">
+            <label htmlFor="tp-year" className="block text-sm font-medium text-zinc-300">
               Academic Year (Optional)
             </label>
             <input
@@ -421,17 +421,17 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
               value={academicYear}
               onChange={(e) => setAcademicYear(e.target.value)}
               placeholder="e.g. 2nd Year"
-              className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+              className="mt-1 w-full rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--ink)] px-3 py-2 text-sm text-white focus:border-[var(--edge)] focus:outline-none"
             />
           </div>
         </div>
 
         <div>
           <div className="flex items-center justify-between">
-            <label htmlFor="tp-bio" className="block text-xs font-medium text-zinc-300">
+            <label htmlFor="tp-bio" className="block text-sm font-medium text-zinc-300">
               Short Bio (Optional)
             </label>
-            <span className="text-[11px] text-zinc-500">{bio.length}/280</span>
+            <span className="text-xs text-[color:var(--muted)]">{bio.length}/280</span>
           </div>
           <textarea
             id="tp-bio"
@@ -440,13 +440,13 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
             value={bio}
             onChange={(e) => setBio(e.target.value)}
             placeholder="A brief introduction about yourself"
-            className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+            className="mt-1 w-full rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--ink)] px-3 py-2 text-sm text-white focus:border-[var(--edge)] focus:outline-none"
           />
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <label htmlFor="tp-skills" className="block text-xs font-medium text-zinc-300">
+            <label htmlFor="tp-skills" className="block text-sm font-medium text-zinc-300">
               Skills (Optional, comma-separated, max 15)
             </label>
             <input
@@ -455,12 +455,12 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
               value={skillsText}
               onChange={(e) => setSkillsText(e.target.value)}
               placeholder="React, Go, UI Design"
-              className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+              className="mt-1 w-full rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--ink)] px-3 py-2 text-sm text-white focus:border-[var(--edge)] focus:outline-none"
             />
           </div>
 
           <div>
-            <label htmlFor="tp-interests" className="block text-xs font-medium text-zinc-300">
+            <label htmlFor="tp-interests" className="block text-sm font-medium text-zinc-300">
               Interests (Optional, comma-separated, max 15)
             </label>
             <input
@@ -469,14 +469,14 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
               value={interestsText}
               onChange={(e) => setInterestsText(e.target.value)}
               placeholder="Robotics, AI, Hackathons"
-              className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+              className="mt-1 w-full rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--ink)] px-3 py-2 text-sm text-white focus:border-[var(--edge)] focus:outline-none"
             />
           </div>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <label htmlFor="tp-instagram" className="block text-xs font-medium text-zinc-300">
+            <label htmlFor="tp-instagram" className="block text-sm font-medium text-zinc-300">
               Instagram URL (Optional)
             </label>
             <input
@@ -486,12 +486,12 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
               value={instagramUrl}
               onChange={(e) => setInstagramUrl(e.target.value)}
               placeholder="https://instagram.com/username"
-              className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+              className="mt-1 w-full rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--ink)] px-3 py-2 text-sm text-white focus:border-[var(--edge)] focus:outline-none"
             />
           </div>
 
           <div>
-            <label htmlFor="tp-linkedin" className="block text-xs font-medium text-zinc-300">
+            <label htmlFor="tp-linkedin" className="block text-sm font-medium text-zinc-300">
               LinkedIn URL (Optional)
             </label>
             <input
@@ -501,12 +501,12 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
               value={linkedinUrl}
               onChange={(e) => setLinkedinUrl(e.target.value)}
               placeholder="https://linkedin.com/in/username"
-              className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+              className="mt-1 w-full rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--ink)] px-3 py-2 text-sm text-white focus:border-[var(--edge)] focus:outline-none"
             />
           </div>
 
           <div>
-            <label htmlFor="tp-github" className="block text-xs font-medium text-zinc-300">
+            <label htmlFor="tp-github" className="block text-sm font-medium text-zinc-300">
               GitHub URL (Optional)
             </label>
             <input
@@ -516,12 +516,12 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
               value={githubUrl}
               onChange={(e) => setGithubUrl(e.target.value)}
               placeholder="https://github.com/username"
-              className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+              className="mt-1 w-full rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--ink)] px-3 py-2 text-sm text-white focus:border-[var(--edge)] focus:outline-none"
             />
           </div>
 
           <div>
-            <label htmlFor="tp-portfolio" className="block text-xs font-medium text-zinc-300">
+            <label htmlFor="tp-portfolio" className="block text-sm font-medium text-zinc-300">
               Personal Portfolio URL (Optional)
             </label>
             <input
@@ -531,17 +531,13 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
               value={portfolioUrl}
               onChange={(e) => setPortfolioUrl(e.target.value)}
               placeholder="https://your-site.example"
-              className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+              className="mt-1 w-full rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--ink)] px-3 py-2 text-sm text-white focus:border-[var(--edge)] focus:outline-none"
             />
           </div>
         </div>
 
         <div className="flex justify-end pt-2">
-          <button
-            type="submit"
-            disabled={saving}
-            className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
-          >
+          <button type="submit" disabled={saving} className={ui.primary + ' disabled:opacity-50'}>
             {saving ? 'Saving…' : 'Save Profile'}
           </button>
         </div>

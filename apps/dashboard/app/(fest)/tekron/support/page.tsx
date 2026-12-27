@@ -1,6 +1,6 @@
 'use client';
+import s from '../../../../components/tekron/participant.module.css';
 
-import Link from 'next/link';
 import React, { useState } from 'react';
 import { tekronFetch } from '../../../../lib/tekron-fetch';
 
@@ -31,6 +31,8 @@ export default function TekronSupportPage() {
   const [error, setError] = useState<string | null>(null);
   const [receiptToken, setReceiptToken] = useState<string | null>(null);
 
+  const [checking, setChecking] = useState(false);
+  const [verifiedToken, setVerifiedToken] = useState('');
   const [lookupToken, setLookupToken] = useState('');
   const [lookupResult, setLookupResult] = useState<TicketStatus | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
@@ -43,6 +45,10 @@ export default function TekronSupportPage() {
     if (busy) return;
     setError(null);
     setReceiptToken(null);
+    if (!subject.trim()) {
+      setError('Enter a short subject.');
+      return;
+    }
     if (!email.includes('@') || !body.trim() || body.trim().length > 2000) {
       setError('Please enter a valid email and a message (1–2000 characters).');
       return;
@@ -65,7 +71,8 @@ export default function TekronSupportPage() {
         setError(data?.detail || 'Failed to submit support ticket.');
         return;
       }
-      setReceiptToken(data?.accessToken || data?.access_token || null);
+      const token = data?.accessToken || data?.access_token;
+      setReceiptToken(typeof token === 'string' ? token.trim() : '');
       setSubject('');
       setBody('');
     } catch {
@@ -78,27 +85,38 @@ export default function TekronSupportPage() {
   const handleLookup = async (e: React.FormEvent) => {
     e.preventDefault();
     const token = lookupToken.trim();
-    if (!token) return;
+    if (!token || checking || replyBusy) return;
+    setChecking(true);
+    setVerifiedToken('');
+    setReplyBody('');
     setLookupError(null);
     setReplyNotice(null);
     setLookupResult(null);
     try {
       const res = await tekronFetch(`/v1/support/tickets/${encodeURIComponent(token)}`);
       if (!res.ok) {
-        setLookupError(res.status === 404 ? 'No ticket matches that tracking token.' : 'Unable to check ticket status.');
+        setLookupError(
+          res.status === 404
+            ? 'No ticket matches that tracking token.'
+            : 'Unable to check ticket status.',
+        );
         return;
       }
-      setLookupResult(await res.json());
+      const ticket = await res.json();
+      setLookupResult(ticket);
+      setVerifiedToken(token);
     } catch {
       setLookupError('Network error while checking ticket status.');
+    } finally {
+      setChecking(false);
     }
   };
 
   const handleReply = async (e: React.FormEvent) => {
     e.preventDefault();
-    const token = lookupToken.trim();
+    const token = verifiedToken;
     const trimmed = replyBody.trim();
-    if (!token || replyBusy) return;
+    if (!token || replyBusy || checking || token !== lookupToken.trim() || !lookupResult) return;
     setLookupError(null);
     setReplyNotice(null);
     if (!trimmed || trimmed.length > 2000) {
@@ -118,7 +136,7 @@ export default function TekronSupportPage() {
         return;
       }
       setLookupResult((prev) =>
-        prev ? { ...prev, messages: [...(prev.messages || []), data as TicketMessage] } : prev
+        prev ? { ...prev, messages: [...(prev.messages || []), data as TicketMessage] } : prev,
       );
       setReplyBody('');
       setReplyNotice('Reply sent.');
@@ -130,159 +148,195 @@ export default function TekronSupportPage() {
   };
 
   return (
-    <main className="mx-auto max-w-3xl px-4 py-12 text-zinc-100 sm:px-6">
-      <div className="space-y-8">
-        <header className="border-b border-zinc-800 pb-5">
-          <Link href="/tekron" className="text-xs font-medium text-blue-400 hover:underline">
-            ← Back to Tekron
-          </Link>
-          <h1 className="mt-1 text-3xl font-extrabold text-white">Tekron Support</h1>
-          <p className="mt-1 text-sm text-zinc-400">
-            Submit a question about registration, teams, payments, or event logistics.
-          </p>
-        </header>
+    <main>
+      <div className={s.heading}>
+        <div>
+          <span className={s.kicker}>Participant help</span>
+          <h1>Tekron Support</h1>
+          <p className={s.sub}>Ask the organisers a question or follow up on a previous request.</p>
+        </div>
+      </div>
+      <div className={s.support}>
+        <section className={s.panel}>
+          <h2>New ticket</h2>
+          {error && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200"
+            >
+              {error}
+            </div>
+          )}
+          {receiptToken !== null && (
+            <div
+              role="status"
+              className="mb-4 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200"
+            >
+              <p className="font-semibold">Ticket submitted!</p>
+              {receiptToken ? (
+                <p className="mt-1 text-sm">
+                  Keep this tracking token private. Use it to view replies.{' '}
+                  <code className="font-mono font-bold text-white select-all">{receiptToken}</code>
+                </p>
+              ) : (
+                <p>
+                  The server did not return a tracking token. Contact the organisers with your email
+                  address if you need to follow up.
+                </p>
+              )}
+            </div>
+          )}
 
-        {error && (
-          <div role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
-            {error}
-          </div>
-        )}
-        {receiptToken && (
-          <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
-            <p className="font-semibold">Ticket submitted!</p>
-            <p className="mt-1 text-xs">
-              Save your tracking token: <code className="font-mono font-bold text-white select-all">{receiptToken}</code>
-            </p>
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="space-y-4 rounded-xl border border-zinc-800 bg-[var(--tekron-surface)] p-6">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <label className="text-xs text-zinc-400">
-              Email
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
-              />
-            </label>
-            <label className="text-xs text-zinc-400">
-              Category
-              <select
-                aria-label="Category"
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
-              >
-                <option value="REGISTRATION">Registration</option>
-                <option value="TEAMS">Teams</option>
-                <option value="PAYMENTS">Payments</option>
-                <option value="OTHER">Other</option>
-              </select>
-            </label>
-          </div>
-          <label className="block text-xs text-zinc-400">
-            Subject
-            <input
-              type="text"
-              required
-              value={subject}
-              onChange={(e) => setSubject(e.target.value)}
-              placeholder="Brief summary"
-              className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
-            />
-          </label>
-          <label className="block text-xs text-zinc-400">
-            Message
-            <textarea
-              required
-              rows={4}
-              maxLength={2000}
-              value={body}
-              onChange={(e) => setBody(e.target.value)}
-              placeholder="Describe the issue clearly (1–2000 characters)"
-              className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
-            />
-          </label>
-          <button
-            type="submit"
-            disabled={busy}
-            className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
-          >
-            {busy ? 'Submitting…' : 'Submit Ticket'}
-          </button>
-        </form>
-
-        <section className="space-y-3 rounded-xl border border-zinc-800 bg-[var(--tekron-surface)] p-6">
+          <form onSubmit={handleSubmit}>
+            <fieldset disabled={busy} className="space-y-4 min-w-0">
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+                <label className="text-sm text-[color:var(--muted)]">
+                  Email
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="mt-1 w-full rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--ink)] px-3 py-2 text-sm text-white"
+                  />
+                </label>
+                <label className="text-sm text-[color:var(--muted)]">
+                  Category
+                  <select
+                    aria-label="Category"
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--ink)] px-3 py-2 text-sm text-white"
+                  >
+                    <option value="REGISTRATION">Registration</option>
+                    <option value="TEAMS">Teams</option>
+                    <option value="PAYMENTS">Payments</option>
+                    <option value="OTHER">Other</option>
+                  </select>
+                </label>
+              </div>
+              <label className="block text-sm text-[color:var(--muted)]">
+                Subject
+                <input
+                  type="text"
+                  required
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
+                  placeholder="Brief summary"
+                  className="mt-1 w-full rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--ink)] px-3 py-2 text-sm text-white"
+                />
+              </label>
+              <label className="block text-sm text-[color:var(--muted)]">
+                Message
+                <textarea
+                  required
+                  rows={4}
+                  maxLength={2000}
+                  value={body}
+                  onChange={(e) => setBody(e.target.value)}
+                  placeholder="Describe the issue clearly (1–2000 characters)"
+                  className="mt-1 w-full rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--ink)] px-3 py-2 text-sm text-white"
+                />
+              </label>
+              <button type="submit" disabled={busy} className={s.primary + ' disabled:opacity-50'}>
+                {busy ? 'Submitting…' : 'Submit Ticket'}
+              </button>
+            </fieldset>
+          </form>
+        </section>
+        <section className={s.panel}>
           <h2 className="text-base font-bold text-white">Check Ticket Status</h2>
-          <form onSubmit={handleLookup} className="flex flex-wrap gap-2">
+          <p className={s.muted}>Enter your private tracking token to read the conversation.</p>
+          <form onSubmit={handleLookup} className="my-4 flex flex-wrap gap-3">
             <input
               type="text"
               aria-label="Tracking token"
               value={lookupToken}
-              onChange={(e) => setLookupToken(e.target.value)}
+              autoComplete="off"
+              required
+              disabled={checking || replyBusy}
+              onChange={(e) => {
+                setLookupToken(e.target.value);
+                setVerifiedToken('');
+                setLookupResult(null);
+                setReplyBody('');
+                setReplyNotice(null);
+                setLookupError(null);
+              }}
               placeholder="Paste tracking token"
-              className="flex-1 min-w-[200px] rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+              className="grow basis-56 rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--ink)] px-3 py-2 text-sm text-white"
             />
             <button
               type="submit"
-              className="rounded-lg border border-zinc-700 px-4 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
+              className={s.secondary}
+              disabled={checking || replyBusy || !lookupToken.trim()}
             >
-              Check Status
+              {checking ? 'Checking…' : 'Check Status'}
             </button>
           </form>
-          {lookupError && <p className="text-xs text-red-300">{lookupError}</p>}
+          {lookupError && (
+            <p role="alert" className="text-sm text-red-300">
+              {lookupError}
+            </p>
+          )}
           {lookupResult && (
-            <div className="space-y-3 rounded-lg border border-zinc-800 bg-zinc-950 p-4 text-xs">
+            <div className="space-y-3 rounded-lg border border-[var(--line)] bg-[var(--ink)] p-4 text-sm">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-white">{lookupResult.subject}</span>
-                <span className="rounded bg-blue-500/20 px-2 py-0.5 font-semibold text-blue-300">
+                <span className="rounded bg-[var(--soft)] px-2 py-0.5 font-semibold text-[color:var(--accent)]">
                   {lookupResult.status}
                 </span>
               </div>
-              <p className="text-zinc-400">{lookupResult.category}</p>
-              <p className="text-zinc-300">{lookupResult.body}</p>
-              <div className="space-y-2 border-t border-zinc-800 pt-3">
-                <p className="font-semibold uppercase tracking-wide text-zinc-400">Conversation</p>
-                {(!lookupResult.messages || lookupResult.messages.length === 0) ? (
-                  <p className="text-zinc-500">No replies yet.</p>
+              <p className="text-[color:var(--muted)]">{lookupResult.category}</p>
+              <p className="whitespace-pre-wrap text-zinc-300">{lookupResult.body}</p>
+              <div className="space-y-2 border-t border-[var(--line)] pt-3">
+                <p className="font-semibold uppercase tracking-wide text-[color:var(--muted)]">
+                  Conversation
+                </p>
+                {!lookupResult.messages || lookupResult.messages.length === 0 ? (
+                  <p className="text-[color:var(--muted)]">No replies yet.</p>
                 ) : (
                   lookupResult.messages.map((m) => (
                     <div
                       key={m.id}
                       className={`rounded-lg border p-2.5 ${
                         m.senderType === 'STAFF'
-                          ? 'border-blue-500/30 bg-blue-500/10 text-blue-100'
-                          : 'border-zinc-800 bg-zinc-900 text-zinc-200'
+                          ? 'border-[var(--edge)] bg-[var(--soft)] text-[color:var(--accent)]'
+                          : 'border-[var(--line)] bg-[var(--panel)] text-zinc-200'
                       }`}
                     >
-                      <div className="flex justify-between text-[10px] text-zinc-400">
+                      <div className="flex flex-wrap justify-between gap-2 text-xs text-[color:var(--muted)]">
                         <span className="font-semibold">{m.senderLabel}</span>
-                        <span>{new Date(m.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</span>
+                        <span>
+                          {new Date(m.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}
+                        </span>
                       </div>
-                      <p className="mt-1">{m.body}</p>
+                      <p className="mt-1 whitespace-pre-wrap">{m.body}</p>
                     </div>
                   ))
                 )}
               </div>
-              {replyNotice && <p className="text-emerald-300">{replyNotice}</p>}
-              <form onSubmit={handleReply} className="space-y-2 border-t border-zinc-800 pt-3">
+              {replyNotice && (
+                <p role="status" className="text-emerald-300">
+                  {replyNotice}
+                </p>
+              )}
+              <form onSubmit={handleReply} className="space-y-2 border-t border-[var(--line)] pt-3">
                 <textarea
                   rows={2}
                   maxLength={2000}
                   aria-label="Reply message"
                   placeholder="Write a reply…"
+                  disabled={replyBusy}
                   value={replyBody}
                   onChange={(e) => setReplyBody(e.target.value)}
-                  className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-white"
+                  className="w-full rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--panel)] px-3 py-2 text-sm text-white"
                 />
                 <button
                   type="submit"
                   disabled={replyBusy}
-                  className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                  className={s.primary + ' disabled:opacity-50'}
                 >
                   {replyBusy ? 'Sending…' : 'Send Reply'}
                 </button>
@@ -294,4 +348,3 @@ export default function TekronSupportPage() {
     </main>
   );
 }
-

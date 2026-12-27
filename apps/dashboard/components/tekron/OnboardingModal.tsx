@@ -1,5 +1,8 @@
 'use client';
+import { tekronSignInUrl } from '../../lib/tekron-sign-in';
+import { ParticipantDialog } from './ParticipantDialog';
 
+import ui from './participant.module.css';
 import React, { useEffect, useState } from 'react';
 import { API_BASE_URL } from '../../lib/api';
 import { tekronFetch } from '../../lib/tekron-fetch';
@@ -16,7 +19,11 @@ interface OnboardingModalProps {
   onComplete: () => void;
 }
 
-export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingModalProps) {
+export function OnboardingModal(props: OnboardingModalProps) {
+  return props.open ? <OnboardingForm key={props.mode} {...props} /> : null;
+}
+
+function OnboardingForm({ mode, onClose, onComplete }: OnboardingModalProps) {
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [orgQuery, setOrgQuery] = useState('');
@@ -25,24 +32,12 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
   const [yearOrRole, setYearOrRole] = useState('');
   const [acceptTerms, setAcceptTerms] = useState(false);
   const [termsVersion, setTermsVersion] = useState(1);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
-
-  useEffect(() => {
-    if (!open) return;
     let active = true;
-    setLoading(true);
-    setError(null);
 
     Promise.all([
       tekronFetch('/users/me').then((r) => (r.ok ? r.json() : null)),
@@ -71,13 +66,12 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
     return () => {
       active = false;
     };
-  }, [open]);
+  }, []);
 
   useEffect(() => {
-    if (!open || mode !== 'profile') return;
+    if (selectedOrgId || mode !== 'profile') return;
     const q = orgQuery.trim();
     if (q.length < 2) {
-      setOrgResults([]);
       return;
     }
     let active = true;
@@ -88,7 +82,7 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
         });
         if (res.ok && active) {
           const data = await res.json();
-          setOrgResults(Array.isArray(data?.organisations) ? data.organisations : []);
+          if (active) setOrgResults(Array.isArray(data?.organisations) ? data.organisations : []);
         }
       } catch {
         // Ignore transient search errors
@@ -98,12 +92,11 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
       active = false;
       clearTimeout(timer);
     };
-  }, [open, mode, orgQuery]);
-
-  if (!open) return null;
+  }, [mode, orgQuery, selectedOrgId]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     setError(null);
     if (!acceptTerms) {
       setError('Please accept the Tekron 3.0 Terms & Code of Conduct to continue.');
@@ -123,7 +116,7 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
             typeof window !== 'undefined'
               ? `${window.location.pathname}${window.location.search}`
               : '/tekron/me';
-          window.location.assign(`${API_BASE_URL}/auth/google?returnTo=${encodeURIComponent(dest)}`);
+          window.location.assign(tekronSignInUrl(dest));
           return;
         }
         if (!res.ok) {
@@ -159,7 +152,7 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
           typeof window !== 'undefined'
             ? `${window.location.pathname}${window.location.search}`
             : '/tekron/me';
-        window.location.assign(`${API_BASE_URL}/auth/google?returnTo=${encodeURIComponent(dest)}`);
+        window.location.assign(tekronSignInUrl(dest));
         return;
       }
       if (!res.ok) {
@@ -176,11 +169,10 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={mode === 'terms' ? 'Updated Terms and Conditions' : 'Complete Participant Profile'}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+    <ParticipantDialog
+      label={mode === 'terms' ? 'Updated Terms and Conditions' : 'Complete Participant Profile'}
+      onClose={onClose}
+      locked={saving}
     >
       <div className="w-full max-w-lg rounded-2xl border border-[var(--tekron-border-strong)] bg-[var(--tekron-surface)] p-6 text-[var(--tekron-text-primary)] shadow-[var(--tekron-shadow-card)]">
         <div className="flex items-start justify-between gap-4 border-b border-[var(--tekron-border)] pb-4">
@@ -188,7 +180,7 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
             <h2 className="text-xl font-bold tracking-tight text-white">
               {mode === 'terms' ? 'Updated Terms & Conditions' : 'Complete Participant Profile'}
             </h2>
-            <p className="mt-1 text-xs text-[var(--tekron-text-muted)]">
+            <p className="mt-1 text-sm text-[var(--tekron-text-muted)]">
               {mode === 'terms'
                 ? `Please review and accept Terms v${termsVersion} before registering.`
                 : 'Required once before registering for any Tekron 3.0 event.'}
@@ -196,8 +188,9 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
           </div>
           <button
             type="button"
+            disabled={saving}
             onClick={onClose}
-            className="rounded-xl border border-[var(--tekron-border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--tekron-text-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tekron-accent)] motion-reduce:transition-none"
+            className="rounded-xl border border-[var(--tekron-border-strong)] px-3 py-1.5 text-sm font-medium text-[var(--tekron-text-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tekron-accent)] motion-reduce:transition-none"
           >
             Close
           </button>
@@ -212,7 +205,7 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
         ) : (
           <form onSubmit={handleSubmit} className="mt-5 space-y-4">
             {error && (
-              <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+              <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-200">
                 {error}
               </div>
             )}
@@ -220,7 +213,7 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
             {mode === 'profile' && (
               <>
                 <div>
-                  <label htmlFor="onb-name" className="block text-xs font-medium text-zinc-300">
+                  <label htmlFor="onb-name" className="block text-sm font-medium text-zinc-300">
                     Full Name
                   </label>
                   <input
@@ -232,12 +225,12 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder="Your name (shown on certificates)"
-                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+                    className="mt-1 w-full rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--ink)] px-3 py-2 text-sm text-white focus:border-[var(--edge)] focus:outline-none"
                   />
                 </div>
 
                 <div>
-                  <label htmlFor="onb-phone" className="block text-xs font-medium text-zinc-300">
+                  <label htmlFor="onb-phone" className="block text-sm font-medium text-zinc-300">
                     Phone Number (Optional)
                   </label>
                   <input
@@ -246,12 +239,12 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="+91 9876543210 or 10-digit mobile"
-                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+                    className="mt-1 w-full rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--ink)] px-3 py-2 text-sm text-white focus:border-[var(--edge)] focus:outline-none"
                   />
                 </div>
 
                 <div className="relative">
-                  <label htmlFor="onb-org" className="block text-xs font-medium text-zinc-300">
+                  <label htmlFor="onb-org" className="block text-sm font-medium text-zinc-300">
                     College / Organisation (Optional)
                   </label>
                   <input
@@ -260,14 +253,15 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
                     maxLength={120}
                     value={orgQuery}
                     onChange={(e) => {
+                      setOrgResults([]);
                       setOrgQuery(e.target.value);
                       setSelectedOrgId(null);
                     }}
                     placeholder="Search or enter your college / company"
-                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+                    className="mt-1 w-full rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--ink)] px-3 py-2 text-sm text-white focus:border-[var(--edge)] focus:outline-none"
                   />
                   {orgResults.length > 0 && !selectedOrgId && (
-                    <ul className="mt-1 max-h-40 overflow-y-auto rounded-lg border border-zinc-700 bg-zinc-950 text-sm shadow-lg">
+                    <ul className="mt-1 max-h-40 overflow-y-auto rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--ink)] text-sm shadow-lg">
                       {orgResults.map((org) => (
                         <li key={org.id}>
                           <button
@@ -277,7 +271,7 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
                               setOrgQuery(org.name);
                               setOrgResults([]);
                             }}
-                            className="w-full px-3 py-2 text-left text-zinc-200 hover:bg-zinc-800"
+                            className="w-full px-3 py-2 text-left text-zinc-200 hover:bg-[var(--tekron-surface-raised)]"
                           >
                             {org.name}
                           </button>
@@ -288,7 +282,7 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
                 </div>
 
                 <div>
-                  <label htmlFor="onb-year" className="block text-xs font-medium text-zinc-300">
+                  <label htmlFor="onb-year" className="block text-sm font-medium text-zinc-300">
                     Year / Role (Optional)
                   </label>
                   <input
@@ -298,18 +292,18 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
                     value={yearOrRole}
                     onChange={(e) => setYearOrRole(e.target.value)}
                     placeholder="e.g. B.Tech 2nd Year, Developer, Student"
-                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+                    className="mt-1 w-full rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--ink)] px-3 py-2 text-sm text-white focus:border-[var(--edge)] focus:outline-none"
                   />
                 </div>
               </>
             )}
 
-            <label className="flex items-start gap-2.5 rounded-lg border border-zinc-800 bg-zinc-950/70 p-3 text-xs text-zinc-300">
+            <label className="flex items-start gap-2.5 rounded-lg border border-[var(--line)] bg-[var(--ink)] p-3 text-sm text-zinc-300">
               <input
                 type="checkbox"
                 checked={acceptTerms}
                 onChange={(e) => setAcceptTerms(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-zinc-600 bg-zinc-900 text-blue-600"
+                className="mt-0.5 h-4 w-4 rounded border-zinc-600 bg-[var(--panel)] text-blue-600"
               />
               <span>
                 I accept the Tekron 3.0 Participant Terms &amp; Code of Conduct (v{termsVersion}) and
@@ -317,25 +311,22 @@ export function OnboardingModal({ open, mode, onClose, onComplete }: OnboardingM
               </span>
             </label>
 
-            <div className="flex items-center justify-end gap-3 pt-2">
+            <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
               <button
                 type="button"
+                disabled={saving}
                 onClick={onClose}
-                className="rounded-lg border border-zinc-700 px-4 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800"
+                className="rounded-lg border border-[var(--tekron-border-strong)] px-4 py-2 text-sm font-medium text-zinc-300 hover:bg-[var(--tekron-surface-raised)]"
               >
                 Cancel
               </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
-              >
+              <button type="submit" disabled={saving} className={ui.primary + ' disabled:opacity-50'}>
                 {saving ? 'Saving…' : mode === 'terms' ? 'Accept Terms' : 'Save & Continue'}
               </button>
             </div>
           </form>
         )}
       </div>
-    </div>
+    </ParticipantDialog>
   );
 }

@@ -1,5 +1,6 @@
 'use client';
 
+import ui from './participant.module.css';
 import React, { useEffect, useState } from 'react';
 import { API_BASE_URL } from '../../lib/api';
 
@@ -53,26 +54,23 @@ export function PublishedEventResults({ eventSlug }: { eventSlug: string }) {
   }, [eventSlug]);
 
   return (
-    <section
-      aria-label="Published Event Results"
-      className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-5"
-    >
-      <h2 className="text-sm font-semibold uppercase tracking-wider text-zinc-400">
+    <section aria-label="Published Event Results" className={ui.panel}>
+      <h2 className="text-sm font-semibold uppercase tracking-wider text-[color:var(--muted)]">
         Official Results
       </h2>
 
       {state === 'loading' && (
-        <p className="mt-2 text-xs text-zinc-400">Loading official results…</p>
+        <p className="mt-2 text-sm text-[color:var(--muted)]">Loading official results…</p>
       )}
 
       {state === 'error' && (
-        <p role="alert" className="mt-2 text-xs text-red-300">
+        <p role="alert" className="mt-2 text-sm text-red-300">
           Unable to load official results right now. Please try again later.
         </p>
       )}
 
       {state === 'ready' && groups.length === 0 && (
-        <p className="mt-2 text-xs text-zinc-400">
+        <p className="mt-2 text-sm text-[color:var(--muted)]">
           Official results have not been published yet.
         </p>
       )}
@@ -82,11 +80,11 @@ export function PublishedEventResults({ eventSlug }: { eventSlug: string }) {
           {groups.map((group) => (
             <div key={`${group.kind}-${group.version}`} className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-blue-300">
+                <h3 className="text-sm font-bold uppercase tracking-wider text-[color:var(--accent)]">
                   {group.kind.replace(/_/g, ' ')}
                 </h3>
                 {group.publishedAt && (
-                  <span className="text-[11px] text-zinc-500">
+                  <span className="text-xs text-[color:var(--muted)]">
                     Published{' '}
                     {new Date(group.publishedAt).toLocaleDateString('en-IN', {
                       timeZone: 'Asia/Kolkata',
@@ -94,7 +92,7 @@ export function PublishedEventResults({ eventSlug }: { eventSlug: string }) {
                   </span>
                 )}
               </div>
-              <ul className="divide-y divide-zinc-800 rounded-lg border border-zinc-800 bg-zinc-950/60">
+              <ul className="divide-y divide-zinc-800 rounded-lg border border-[var(--line)] bg-[var(--ink)]">
                 {group.entries.map((entry, idx) => {
                   const displayName = entry.teamName || entry.name || 'Participant';
                   return (
@@ -103,19 +101,19 @@ export function PublishedEventResults({ eventSlug }: { eventSlug: string }) {
                       className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-sm"
                     >
                       <div className="flex min-w-0 items-center gap-3">
-                        <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-blue-500/15 font-mono text-xs font-bold text-blue-300">
+                        <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--soft)] font-mono text-sm font-bold text-[color:var(--accent)]">
                           {entry.placement ?? '—'}
                         </span>
                         <div className="min-w-0">
-                          <p className="truncate font-semibold text-white">{displayName}</p>
+                          <p className="font-semibold text-white">{displayName}</p>
                           {(entry.label || entry.prizeNote) && (
-                            <p className="text-xs text-zinc-400">
+                            <p className="text-sm text-[color:var(--muted)]">
                               {[entry.label, entry.prizeNote].filter(Boolean).join(' • ')}
                             </p>
                           )}
                         </div>
                       </div>
-                      <span className="shrink-0 font-mono text-xs font-semibold text-emerald-300">
+                      <span className="shrink-0 font-mono text-sm font-semibold text-emerald-300">
                         {entry.points} pts
                       </span>
                     </li>
@@ -129,4 +127,3 @@ export function PublishedEventResults({ eventSlug }: { eventSlug: string }) {
     </section>
   );
 }
-
