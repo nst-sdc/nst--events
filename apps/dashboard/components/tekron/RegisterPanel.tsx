@@ -1,4 +1,7 @@
 'use client';
+import { tekronSignInUrl } from '../../lib/tekron-sign-in';
+import ui from './participant.module.css';
+import { ParticipantDialog } from './ParticipantDialog';
 
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -66,7 +69,9 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [onboardingMode, setOnboardingMode] = useState<'profile' | 'terms' | null>(null);
   const [pendingAction, setPendingAction] = useState<'solo' | 'team' | null>(null);
-  const [authModalAction, setAuthModalAction] = useState<'INDIVIDUAL' | 'CREATE_TEAM' | 'JOIN_TEAM' | null>(null);
+  const [authModalAction, setAuthModalAction] = useState<
+    'INDIVIDUAL' | 'CREATE_TEAM' | 'JOIN_TEAM' | null
+  >(null);
   const [ticketInfo, setTicketInfo] = useState<{
     registrationId: string;
     status: string;
@@ -110,12 +115,12 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
         const data = await res.json();
         const match = Array.isArray(data?.registrations)
           ? data.registrations.find(
-            (r: { eventId: string; status: string }) =>
-              r.eventId === event.id &&
-              (r.status === 'REGISTERED' ||
-                r.status === 'PENDING_PAYMENT' ||
-                r.status === 'WAITLISTED')
-          )
+              (r: { eventId: string; status: string }) =>
+                r.eventId === event.id &&
+                (r.status === 'REGISTERED' ||
+                  r.status === 'PENDING_PAYMENT' ||
+                  r.status === 'WAITLISTED'),
+            )
           : null;
         if (active && match) {
           setTicketInfo({
@@ -155,11 +160,12 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
 
   const copyText = async (value: string, key: string) => {
     try {
+      setErrorMsg(null);
       await navigator.clipboard.writeText(value);
       setCopiedKey(key);
       setTimeout(() => setCopiedKey(null), 2000);
     } catch {
-      // Clipboard blocked
+      setErrorMsg('Copy manually: ' + value);
     }
   };
 
@@ -186,22 +192,17 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
     };
   }, [event.id]);
 
-  useEffect(() => {
-    if (!authModalAction) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setAuthModalAction(null);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [authModalAction]);
-
   const isTeamEvent = event.registration_type === 'TEAM';
   const effectiveRegState = live?.registrationState ?? event.registration_state;
   const registrationClosed = Boolean(effectiveRegState && effectiveRegState !== 'OPEN');
   const paymentsOff = event.is_paid && live?.paymentsMode === 'off';
-  const priceINR = Math.round((live?.pricePaise ?? event.price_paise) / 100);
+  const priceINR = (live?.pricePaise ?? event.price_paise) / 100;
 
-  const handleApiError = (data: { code?: string; detail?: string; title?: string }, action: 'solo' | 'team', fallback: string) => {
+  const handleApiError = (
+    data: { code?: string; detail?: string; title?: string },
+    action: 'solo' | 'team',
+    fallback: string,
+  ) => {
     const code = data?.code || '';
     const detail = data?.detail || data?.title || fallback;
     if (code === 'PROFILE_INCOMPLETE' || detail.toLowerCase().includes('participant profile')) {
@@ -221,7 +222,11 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
     try {
       const res = await fetch(`${API_BASE_URL}/v1/registration-intents`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Client-Platform': 'web', 'X-App-Version': '1.0.0' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Client-Platform': 'web',
+          'X-App-Version': '1.0.0',
+        },
         body: JSON.stringify({
           eventId: event.id,
           action,
@@ -236,15 +241,15 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
               ? `&join=${encodeURIComponent(joinCode.trim().toUpperCase().slice(0, 12))}`
               : '';
           const cont = `/tekron/register/continue?intent=${encodeURIComponent(intent.intentId)}${joinParam}`;
-          window.location.assign(`${API_BASE_URL}/auth/google?returnTo=${encodeURIComponent(cont)}`);
+          window.location.assign(tekronSignInUrl(cont));
           return;
         }
       }
     } catch {
       // Fallback to direct event returnTo
     }
-    const dest = `/tekron/${event.slug}`;
-    window.location.assign(`${API_BASE_URL}/auth/google?returnTo=${encodeURIComponent(dest)}`);
+    const dest = `/tekron/${event.slug}${action === 'JOIN_TEAM' && joinCode ? '?join=' + encodeURIComponent(joinCode.trim()) : ''}`;
+    window.location.assign(tekronSignInUrl(dest));
   };
 
   const handleSoloRegister = async () => {
@@ -281,7 +286,7 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
           ? 'Seat held for 10 minutes. Complete payment to confirm.'
           : data.status === 'WAITLISTED'
             ? 'Added to waitlist.'
-            : 'Registration confirmed!'
+            : 'Registration confirmed!',
       );
     } catch {
       setErrorMsg('Network error. Please try again.');
@@ -338,7 +343,7 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
       setStatusMsg(
         data.joinCode
           ? `Team created! Share code ${data.joinCode} with your teammates.`
-          : `Joined team ${data.teamName}!`
+          : `Joined team ${data.teamName}!`,
       );
     } catch {
       setErrorMsg('Network error. Please try again.');
@@ -350,13 +355,17 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
 
   const lookupTeam = async () => {
     const code = joinCode.trim().toUpperCase();
-    if (!code) return;
+    if (busy) return;
+    if (!code) {
+      setErrorMsg('Enter your team code.');
+      return;
+    }
     setBusy(true);
     setErrorMsg(null);
     setTeamPreview(null);
     try {
       const res = await tekronFetch(
-        `/v1/tekron/events/${event.id}/teams/lookup?code=${encodeURIComponent(code)}`
+        `/v1/tekron/events/${event.id}/teams/lookup?code=${encodeURIComponent(code)}`,
       );
       if (res.status === 401) {
         setAuthModalAction('JOIN_TEAM');
@@ -391,7 +400,7 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
     try {
       const res = await tekronFetch(
         `/v1/tekron/registrations/${encodeURIComponent(ticketInfo.registrationId)}`,
-        { method: 'DELETE' }
+        { method: 'DELETE' },
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -408,7 +417,7 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
           ? 'Registration cancelled. Your refund has been queued for processing (not yet completed).'
           : ticketInfo.teamName
             ? `You left team "${ticketInfo.teamName}".`
-            : 'Registration cancelled.'
+            : 'Registration cancelled.',
       );
     } catch {
       setErrorMsg('Network error while cancelling. Please try again.');
@@ -419,6 +428,11 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
 
   const handleTeamAction = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
+    if (teamMode === 'create' && teamName.trim().length < 3) {
+      setErrorMsg('Enter at least three characters for the team name.');
+      return;
+    }
     if (teamMode === 'join' && !teamPreview) {
       await lookupTeam();
       return;
@@ -427,15 +441,19 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
   };
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-b from-[#0f1629] to-[#0a0f1c] text-zinc-100 shadow-2xl">
+    <div className={ui.register}>
       <div className="flex items-center justify-between gap-4 border-b border-white/10 px-5 py-4">
         <div>
-          <p className="text-[11px] font-medium uppercase tracking-widest text-zinc-400">Entry Fee</p>
+          <p className="text-xs font-medium uppercase tracking-widest text-[color:var(--muted)]">
+            Entry Fee
+          </p>
           <p className="mt-0.5 text-2xl font-extrabold tracking-tight text-white tabular-nums">
             {event.is_paid ? (
               <>
                 ₹{priceINR}
-                {isTeamEvent && <span className="ml-1 text-xs font-medium text-zinc-400">/ team</span>}
+                {isTeamEvent && (
+                  <span className="ml-1 text-sm font-medium text-[color:var(--muted)]">/ team</span>
+                )}
               </>
             ) : (
               'Free'
@@ -446,29 +464,35 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
           {isTeamEvent ? (
             <div className="flex items-end justify-end gap-4">
               <div>
-                <p className="text-[10px] font-medium uppercase tracking-widest text-zinc-400">Teams Left</p>
-                <p className="mt-0.5 text-lg font-bold text-blue-400 tabular-nums">
+                <p className="text-xs font-medium uppercase tracking-widest text-[color:var(--muted)]">
+                  Teams Left
+                </p>
+                <p className="mt-0.5 text-lg font-bold text-[color:var(--accent)] tabular-nums">
                   {live?.teamsLeft !== null && live?.teamsLeft !== undefined
                     ? live.teamsLeft
                     : live?.seatsLeft !== null && live?.seatsLeft !== undefined
                       ? live.seatsLeft
-                      : 'Open'}
+                      : '—'}
                 </p>
               </div>
               <div>
-                <p className="text-[10px] font-medium uppercase tracking-widest text-zinc-400">Participants Left</p>
-                <p className="mt-0.5 text-lg font-bold text-cyan-300 tabular-nums">
+                <p className="text-xs font-medium uppercase tracking-widest text-[color:var(--muted)]">
+                  Participants Left
+                </p>
+                <p className="mt-0.5 text-lg font-bold text-[color:var(--accent)] tabular-nums">
                   {live?.participantsLeft !== null && live?.participantsLeft !== undefined
                     ? live.participantsLeft
-                    : 'Open'}
+                    : '—'}
                 </p>
               </div>
             </div>
           ) : (
             <>
-              <p className="text-[11px] font-medium uppercase tracking-widest text-zinc-400">Seats Left</p>
-              <p className="mt-0.5 text-xl font-bold text-blue-400 tabular-nums">
-                {live?.seatsLeft !== null && live?.seatsLeft !== undefined ? live.seatsLeft : 'Open'}
+              <p className="text-xs font-medium uppercase tracking-widest text-[color:var(--muted)]">
+                Seats Left
+              </p>
+              <p className="mt-0.5 text-xl font-bold text-[color:var(--accent)] tabular-nums">
+                {live?.seatsLeft !== null && live?.seatsLeft !== undefined ? live.seatsLeft : '—'}
               </p>
             </>
           )}
@@ -477,19 +501,23 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
 
       <div className="space-y-4 p-5">
         {registrationClosed && (
-          <div className="rounded-xl border border-zinc-700/80 bg-zinc-900/70 px-3.5 py-2.5 text-xs text-zinc-300">
-            Registration is currently <strong className="text-white">{effectiveRegState}</strong> for this event.
+          <div className="rounded-xl border border-[var(--tekron-border-strong)]/80 bg-[var(--panel)] px-3.5 py-2.5 text-sm text-zinc-300">
+            Registration is currently <strong className="text-white">{effectiveRegState}</strong> for
+            this event.
           </div>
         )}
 
         {!registrationClosed && paymentsOff && (
-          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-sm text-amber-200">
             Payments opening soon. Paid registrations will unlock once gateway keys are active.
           </div>
         )}
 
         {errorMsg && (
-          <div role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-200">
+          <div
+            role="alert"
+            className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-sm text-red-200"
+          >
             {errorMsg}
           </div>
         )}
@@ -499,20 +527,22 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
             {/* Status Header */}
             <div className="flex items-center justify-between gap-2">
               <span
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${ticketInfo.status === 'PENDING_PAYMENT'
+                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
+                  ticketInfo.status === 'PENDING_PAYMENT'
                     ? 'border border-amber-400/30 bg-amber-500/15 text-amber-200'
                     : ticketInfo.status === 'WAITLISTED'
-                      ? 'border border-blue-400/30 bg-blue-500/15 text-blue-200'
+                      ? 'border border-blue-400/30 bg-[var(--soft)] text-[color:var(--accent)]'
                       : 'border border-emerald-400/30 bg-emerald-500/15 text-emerald-300'
-                  }`}
+                }`}
               >
                 <span
-                  className={`h-1.5 w-1.5 rounded-full ${ticketInfo.status === 'PENDING_PAYMENT'
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    ticketInfo.status === 'PENDING_PAYMENT'
                       ? 'bg-amber-400'
                       : ticketInfo.status === 'WAITLISTED'
                         ? 'bg-blue-400'
                         : 'bg-emerald-400'
-                    }`}
+                  }`}
                 />
                 {ticketInfo.status === 'PENDING_PAYMENT'
                   ? 'Payment Pending'
@@ -523,21 +553,21 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
                       : 'Registered'}
               </span>
               {ticketInfo.ticketCode && (
-                <span className="inline-flex items-center gap-1 font-mono text-[11px] text-zinc-400">
-                  <Ticket className="h-3.5 w-3.5 text-zinc-500" />
+                <span className="inline-flex items-center gap-1 font-mono text-xs text-[color:var(--muted)]">
+                  <Ticket className="h-3.5 w-3.5 text-[color:var(--muted)]" />
                   {ticketInfo.ticketCode}
                 </span>
               )}
             </div>
 
-            {statusMsg && <p className="text-xs text-emerald-200/90">{statusMsg}</p>}
+            {statusMsg && <p className="text-sm text-emerald-200/90">{statusMsg}</p>}
 
             {ticketInfo.teamName && (
               <div className="space-y-3.5">
                 {/* Team Header */}
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400">
+                    <p className="text-xs font-semibold uppercase tracking-widest text-[color:var(--muted)]">
                       Your Team
                     </p>
                     <p className="truncate text-lg font-extrabold tracking-tight text-white">
@@ -545,9 +575,10 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
                     </p>
                   </div>
                   {ticketInfo.teamMembers && ticketInfo.teamMembers.length > 0 && (
-                    <span className="shrink-0 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 tabular-nums">
+                    <span className="shrink-0 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs font-semibold text-zinc-200 tabular-nums">
                       {ticketInfo.teamMembers.length}
-                      {event.team_max ? ` / ${event.team_max}` : ''} members
+                      {event.team_max ? ` / ${event.team_max}` : ''}{' '}
+                      {ticketInfo.teamMembers.length === 1 && !event.team_max ? 'member' : 'members'}
                     </span>
                   )}
                 </div>
@@ -561,19 +592,17 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
                         className="flex items-center justify-between gap-2 rounded-xl border border-white/8 bg-white/[0.03] px-3 py-2.5"
                       >
                         <span className="flex min-w-0 items-center gap-2.5">
-                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/15 text-xs font-bold text-blue-300">
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--soft)] text-sm font-bold text-[color:var(--accent)]">
                             {(m.fullName || 'M').trim().charAt(0).toUpperCase()}
                           </span>
-                          <span className="truncate text-sm font-semibold text-white">
-                            {m.fullName}
-                          </span>
+                          <span className="truncate text-sm font-semibold text-white">{m.fullName}</span>
                         </span>
                         {m.isLeader ? (
-                          <span className="shrink-0 rounded-full border border-amber-400/30 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                          <span className="shrink-0 rounded-full border border-amber-400/30 bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-300">
                             Leader
                           </span>
                         ) : (
-                          <span className="shrink-0 text-[10px] font-medium text-emerald-400/80">
+                          <span className="shrink-0 text-xs font-medium text-emerald-400/80">
                             Joined
                           </span>
                         )}
@@ -586,7 +615,7 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
                 {event.team_min &&
                   ticketInfo.teamMembers &&
                   ticketInfo.teamMembers.length < event.team_min && (
-                    <div className="flex items-start gap-2 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2.5 text-[11px] leading-relaxed text-amber-200">
+                    <div className="flex items-start gap-2 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2.5 text-xs leading-relaxed text-amber-200">
                       <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
                       <span>
                         Invite {event.team_min - ticketInfo.teamMembers.length} more teammate
@@ -599,11 +628,11 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
                 {/* Share Join Code */}
                 {ticketInfo.joinCode && ticketInfo.status === 'REGISTERED' && (
                   <div className="rounded-xl border border-white/10 bg-black/30 p-3">
-                    <p className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400">
+                    <p className="text-xs font-semibold uppercase tracking-widest text-[color:var(--muted)]">
                       Invite Teammates
                     </p>
                     <div className="mt-2 flex items-center gap-2">
-                      <code className="flex-1 rounded-lg border border-white/10 bg-zinc-950 px-3 py-2 text-center font-mono text-sm font-bold tracking-[0.2em] text-blue-300 select-all">
+                      <code className="flex-1 rounded-lg border border-white/10 bg-[var(--ink)] px-3 py-2 text-center font-mono text-sm font-bold tracking-[0.2em] text-[color:var(--accent)] select-all">
                         {ticketInfo.joinCode}
                       </code>
                       <button
@@ -625,7 +654,7 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
                         const url = `${window.location.origin}/tekron/${event.slug}?join=${encodeURIComponent(ticketInfo.joinCode!)}`;
                         void copyText(url, 'link');
                       }}
-                      className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2 text-xs font-semibold text-zinc-200 transition-colors hover:bg-white/10"
+                      className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2 text-sm font-semibold text-zinc-200 transition-colors hover:bg-white/10"
                     >
                       {copiedKey === 'link' ? (
                         <>
@@ -634,7 +663,7 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
                         </>
                       ) : (
                         <>
-                          <Link2 className="h-3.5 w-3.5 text-blue-400" />
+                          <Link2 className="h-3.5 w-3.5 text-[color:var(--accent)]" />
                           Copy Invite Link
                         </>
                       )}
@@ -658,9 +687,7 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
                     if (res.ok) {
                       const d = await res.json();
                       const match = Array.isArray(d?.registrations)
-                        ? d.registrations.find(
-                          (r: { id: string }) => r.id === ticketInfo.registrationId
-                        )
+                        ? d.registrations.find((r: { id: string }) => r.id === ticketInfo.registrationId)
                         : null;
                       if (match) {
                         setTicketInfo({
@@ -685,74 +712,73 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
             )}
 
             <Link
-              href="/tekron/me"
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-500"
+              href={
+                ticketInfo.status === 'REGISTERED' ? '/tekron/me#tickets' : '/tekron/me#registrations'
+              }
+              className={ui.primary + ' w-full'}
             >
-              View Ticket &amp; QR Pass
+              {ticketInfo.status === 'REGISTERED' ? 'View Ticket & QR Pass' : 'View registration'}
               <ArrowRight className="h-4 w-4" />
             </Link>
 
             {!ticketInfo.checkedInAt &&
               (ticketInfo.status === 'REGISTERED' ||
                 ticketInfo.status === 'PENDING_PAYMENT' ||
-                ticketInfo.status === 'WAITLISTED') && (
-                confirmCancel ? (
-                  <div className="space-y-2.5 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">
-                    <p className="leading-relaxed">
-                      {ticketInfo.teamName
-                        ? ticketInfo.isLeader
-                          ? (ticketInfo.teamMembers?.length ?? 0) > 1
-                            ? `Leave "${ticketInfo.teamName}"? Leadership will transfer to the earliest-joined remaining confirmed member.`
-                            : `You are the sole member. Leaving will cancel team "${ticketInfo.teamName}".`
-                          : `Leave team "${ticketInfo.teamName}"? Your slot will be released immediately.`
-                        : 'Cancel this registration?'}
-                    </p>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleCancel()}
-                        className="flex-1 rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-red-500 disabled:opacity-50"
-                      >
-                        {busy
-                          ? 'Processing…'
-                          : ticketInfo.teamName
-                            ? 'Confirm Leave'
-                            : 'Confirm Cancel'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => setConfirmCancel(false)}
-                        className="rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/10 disabled:opacity-50"
-                      >
-                        Keep
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => {
-                      setErrorMsg(null);
-                      setConfirmCancel(true);
-                    }}
-                    className="w-full rounded-xl border border-red-500/30 bg-red-500/[0.06] px-4 py-2 text-xs font-semibold text-red-300 transition-colors hover:bg-red-500/15 disabled:opacity-50"
-                  >
+                ticketInfo.status === 'WAITLISTED') &&
+              (confirmCancel ? (
+                <div className="space-y-2.5 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">
+                  <p className="leading-relaxed">
                     {ticketInfo.teamName
-                      ? ticketInfo.isLeader && (ticketInfo.teamMembers?.length ?? 0) <= 1
-                        ? 'Leave & Cancel Team'
-                        : 'Leave Team'
-                      : 'Cancel Registration'}
-                  </button>
-                )
-              )}
+                      ? ticketInfo.isLeader
+                        ? (ticketInfo.teamMembers?.length ?? 0) > 1
+                          ? `Leave "${ticketInfo.teamName}"? Leadership will transfer to the earliest-joined remaining confirmed member.`
+                          : `You are the sole member. Leaving will cancel team "${ticketInfo.teamName}".`
+                        : `Leave team "${ticketInfo.teamName}"? Your slot will be released immediately.`
+                      : 'Cancel this registration?'}
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleCancel()}
+                      className="flex-1 rounded-lg bg-red-600 px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-red-500 disabled:opacity-50"
+                    >
+                      {busy ? 'Processing…' : ticketInfo.teamName ? 'Confirm Leave' : 'Confirm Cancel'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setConfirmCancel(false)}
+                      className="rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-sm font-medium text-zinc-200 transition-colors hover:bg-white/10 disabled:opacity-50"
+                    >
+                      Keep
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setConfirmCancel(true);
+                  }}
+                  className="w-full rounded-xl border border-red-500/30 bg-red-500/[0.06] px-4 py-2 text-sm font-semibold text-red-300 transition-colors hover:bg-red-500/15 disabled:opacity-50"
+                >
+                  {ticketInfo.teamName
+                    ? ticketInfo.isLeader && (ticketInfo.teamMembers?.length ?? 0) <= 1
+                      ? 'Leave & Cancel Team'
+                      : 'Leave Team'
+                    : 'Cancel Registration'}
+                </button>
+              ))}
           </div>
         )}
 
         {!ticketInfo && checkingExisting && !registrationClosed && !paymentsOff && (
-          <div className="py-6 text-center text-xs text-zinc-400">Checking registration status…</div>
+          <div className="py-6 text-center text-sm text-[color:var(--muted)]">
+            Checking registration status…
+          </div>
         )}
 
         {!ticketInfo && !checkingExisting && !registrationClosed && !paymentsOff && (
@@ -762,7 +788,7 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
                 type="button"
                 disabled={busy}
                 onClick={handleSoloRegister}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-blue-600/20 transition-colors hover:bg-blue-500 disabled:opacity-50"
+                className={ui.primary + ' w-full disabled:opacity-50'}
               >
                 {busy ? 'Processing…' : event.is_paid ? `Pay ₹${priceINR} & Register` : 'Register Now'}
               </button>
@@ -771,29 +797,35 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
                 <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-black/40 p-1">
                   <button
                     type="button"
+                    disabled={busy}
+                    aria-pressed={teamMode === 'create'}
                     onClick={() => {
                       setTeamMode('create');
                       setTeamPreview(null);
                       setErrorMsg(null);
                     }}
-                    className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition-colors ${teamMode === 'create'
-                        ? 'bg-blue-600 text-white shadow-sm'
-                        : 'text-zinc-400 hover:text-zinc-200'
-                      }`}
+                    className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-sm font-semibold transition-colors ${
+                      teamMode === 'create'
+                        ? 'bg-[var(--accent)] text-black'
+                        : 'text-[color:var(--muted)] hover:text-zinc-200'
+                    }`}
                   >
                     <Users className="h-3.5 w-3.5" />
                     Create Team
                   </button>
                   <button
                     type="button"
+                    disabled={busy}
+                    aria-pressed={teamMode === 'join'}
                     onClick={() => {
                       setTeamMode('join');
                       setErrorMsg(null);
                     }}
-                    className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition-colors ${teamMode === 'join'
-                        ? 'bg-blue-600 text-white shadow-sm'
-                        : 'text-zinc-400 hover:text-zinc-200'
-                      }`}
+                    className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-sm font-semibold transition-colors ${
+                      teamMode === 'join'
+                        ? 'bg-[var(--accent)] text-black'
+                        : 'text-[color:var(--muted)] hover:text-zinc-200'
+                    }`}
                   >
                     <UserPlus className="h-3.5 w-3.5" />
                     Join with Code
@@ -801,7 +833,7 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
                 </div>
 
                 {event.team_min && event.team_max && (
-                  <p className="text-center text-[11px] text-zinc-400">
+                  <p className="text-center text-xs text-[color:var(--muted)]">
                     Teams of {event.team_min}–{event.team_max} members
                   </p>
                 )}
@@ -812,32 +844,36 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
                     required
                     minLength={3}
                     maxLength={40}
+                    aria-label="Team name"
+                    disabled={busy}
                     value={teamName}
                     onChange={(e) => setTeamName(e.target.value)}
-                    placeholder="Enter team name (3–40 chars)"
-                    className="w-full rounded-xl border border-white/15 bg-black/40 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 transition-colors focus:border-blue-500 focus:outline-none"
+                    placeholder="Team name (3–40 chars)"
+                    className="w-full rounded-xl border border-white/15 bg-black/40 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 transition-colors focus:border-[var(--edge)] focus:outline-none"
                   />
                 ) : teamPreview ? (
-                  <div className="space-y-3 rounded-xl border border-blue-500/35 bg-blue-500/10 p-3.5">
+                  <div className="space-y-3 rounded-xl border border-[var(--edge)] bg-[var(--soft)] p-3.5">
                     <div className="flex items-center gap-3">
-                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-500/20 text-sm font-bold text-blue-300">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--soft)] text-sm font-bold text-[color:var(--accent)]">
                         {(teamPreview.leaderName || 'L').trim().charAt(0).toUpperCase()}
                       </span>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-bold text-white">{teamPreview.teamName}</p>
-                        <p className="text-xs text-zinc-300">
-                          Led by <span className="font-semibold text-white">{teamPreview.leaderName}</span>
+                        <p className="text-sm text-zinc-300">
+                          Led by{' '}
+                          <span className="font-semibold text-white">{teamPreview.leaderName}</span>
                         </p>
                       </div>
-                      <span className="shrink-0 rounded-lg border border-white/10 bg-black/30 px-2 py-1 text-[11px] font-semibold text-zinc-200 tabular-nums">
+                      <span className="shrink-0 rounded-lg border border-white/10 bg-black/30 px-2 py-1 text-xs font-semibold text-zinc-200 tabular-nums">
                         {teamPreview.memberCount}
                         {teamPreview.teamMax ? ` / ${teamPreview.teamMax}` : ''}
                       </span>
                     </div>
                     <button
                       type="button"
+                      disabled={busy}
                       onClick={() => setTeamPreview(null)}
-                      className="w-full rounded-lg border border-white/10 bg-black/30 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:bg-white/10"
+                      className="w-full rounded-lg border border-white/10 bg-black/30 py-1.5 text-sm font-medium text-zinc-300 transition-colors hover:bg-white/10"
                     >
                       Use a Different Code
                     </button>
@@ -846,20 +882,24 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
                   <input
                     type="text"
                     required
+                    aria-label="Team code"
+                    autoCapitalize="characters"
+                    maxLength={12}
+                    disabled={busy}
                     value={joinCode}
                     onChange={(e) => {
                       setJoinCode(e.target.value.toUpperCase());
                       setTeamPreview(null);
                     }}
-                    placeholder="Enter 6-character code"
-                    className="w-full rounded-xl border border-white/15 bg-black/40 px-3.5 py-2.5 text-center font-mono text-sm font-bold uppercase tracking-[0.2em] text-white placeholder-zinc-500 transition-colors focus:border-blue-500 focus:outline-none"
+                    placeholder="Team code"
+                    className="w-full rounded-xl border border-white/15 bg-black/40 px-3.5 py-2.5 text-center font-mono text-sm font-bold uppercase tracking-[0.2em] text-white placeholder-zinc-500 transition-colors focus:border-[var(--edge)] focus:outline-none"
                   />
                 )}
 
                 <button
                   type="submit"
                   disabled={busy}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-blue-600/20 transition-colors hover:bg-blue-500 disabled:opacity-50"
+                  className={ui.primary + ' w-full disabled:opacity-50'}
                 >
                   {busy
                     ? 'Processing…'
@@ -876,20 +916,14 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
       </div>
 
       {authModalAction && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Sign in to register"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-          onClick={() => setAuthModalAction(null)}
-        >
+        <ParticipantDialog label="Sign in to register" onClose={() => setAuthModalAction(null)}>
           <div
-            className="w-full max-w-sm rounded-2xl border border-zinc-800 bg-zinc-900 p-6 text-zinc-100 shadow-2xl"
+            className="w-full max-w-sm rounded-2xl border border-[var(--line)] bg-[var(--panel)] p-6 text-zinc-100 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start justify-between gap-3 border-b border-zinc-800 pb-3">
+            <div className="flex items-start justify-between gap-3 border-b border-[var(--line)] pb-3">
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-blue-400">
+                <p className="text-sm font-semibold uppercase tracking-wider text-[color:var(--accent)]">
                   Tekron 3.0
                 </p>
                 <h3 className="mt-1 text-lg font-bold text-white">Sign in to register</h3>
@@ -897,14 +931,14 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
               <button
                 type="button"
                 onClick={() => setAuthModalAction(null)}
-                className="rounded-lg border border-zinc-700 px-2.5 py-1 text-xs text-zinc-300 hover:bg-zinc-800"
+                className="rounded-lg border border-[var(--tekron-border-strong)] px-2.5 py-1 text-sm text-zinc-300 hover:bg-[var(--tekron-surface-raised)]"
               >
                 Close
               </button>
             </div>
             <p className="mt-4 text-sm text-zinc-300">
-              Continue with Google to register for <strong>{event.title}</strong>. If it&apos;s
-              your first time, a quick one-time onboarding step will finish your registration.
+              Continue with Google to register for <strong>{event.title}</strong>. If it&apos;s your
+              first time, a quick one-time onboarding step will finish your registration.
             </p>
             <div className="mt-5 flex flex-col gap-2">
               <button
@@ -915,20 +949,20 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
                   setBusy(true);
                   void redirectViaIntent(action);
                 }}
-                className="w-full rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                className={ui.primary + ' w-full disabled:opacity-50'}
               >
                 {busy ? 'Redirecting…' : 'Continue with Google'}
               </button>
               <button
                 type="button"
                 onClick={() => setAuthModalAction(null)}
-                className="w-full rounded-lg border border-zinc-700 px-4 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800"
+                className="w-full rounded-lg border border-[var(--tekron-border-strong)] px-4 py-2 text-sm font-medium text-zinc-300 hover:bg-[var(--tekron-surface-raised)]"
               >
                 Cancel
               </button>
             </div>
           </div>
-        </div>
+        </ParticipantDialog>
       )}
 
       <OnboardingModal

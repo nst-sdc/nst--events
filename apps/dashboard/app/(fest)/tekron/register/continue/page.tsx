@@ -1,4 +1,5 @@
 'use client';
+import s from '../../../../../components/tekron/participant.module.css';
 
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -50,13 +51,7 @@ interface IntentPayload {
 }
 
 type PageState =
-  | 'LOADING'
-  | 'MISSING_INTENT'
-  | 'EXPIRED'
-  | 'ERROR'
-  | 'ONBOARDING_REQUIRED'
-  | 'REVIEW'
-  | 'SUBMITTED';
+  'LOADING' | 'MISSING_INTENT' | 'EXPIRED' | 'ERROR' | 'ONBOARDING_REQUIRED' | 'REVIEW' | 'SUBMITTED';
 
 function ContinueRegistrationContent() {
   const params = useSearchParams();
@@ -89,9 +84,12 @@ function ContinueRegistrationContent() {
 
     const run = async () => {
       try {
-        const claimRes = await tekronFetch(`/v1/me/registration-intents/${encodeURIComponent(intentId)}/claim`, {
-          method: 'POST',
-        });
+        const claimRes = await tekronFetch(
+          `/v1/me/registration-intents/${encodeURIComponent(intentId)}/claim`,
+          {
+            method: 'POST',
+          },
+        );
         if (!active) return;
 
         if (claimRes.status === 401) {
@@ -118,7 +116,8 @@ function ContinueRegistrationContent() {
           return;
         }
         const payload = await getRes.json().catch(() => ({}));
-        if (!getRes.ok) {
+        if (!active) return;
+        if (!getRes.ok || !payload?.event || !payload?.intent) {
           setError(payload?.detail || payload?.title || 'Could not load registration intent.');
           setState('ERROR');
           return;
@@ -138,7 +137,9 @@ function ContinueRegistrationContent() {
           return;
         }
         if (payload?.intent?.status === 'COMPLETED' && payload?.intent?.registrationId) {
-          setError('This registration request was already submitted. Check My Tekron for its current status.');
+          setError(
+            'This registration request was already submitted. Check My Tekron for its current status.',
+          );
           setState('ERROR');
           return;
         }
@@ -215,27 +216,20 @@ function ContinueRegistrationContent() {
   };
 
   if (state === 'LOADING') {
-    return (
-      <main className="mx-auto max-w-xl px-6 py-16 text-center text-sm text-zinc-400">
-        Restoring your registration context…
-      </main>
-    );
+    return <main className={s.narrow}>Restoring your registration context…</main>;
   }
 
   if (state === 'MISSING_INTENT' || state === 'EXPIRED') {
     return (
-      <main className="mx-auto max-w-xl px-6 py-16 text-center">
-        <div className="rounded-2xl border border-zinc-800 bg-[var(--tekron-surface)] p-8">
+      <main className={s.narrow}>
+        <div className={s.formCard}>
           <h1 className="text-xl font-bold text-white">
             {state === 'EXPIRED' ? 'Registration session expired' : 'No active registration intent'}
           </h1>
-          <p className="mt-2 text-sm text-zinc-400">
+          <p className="mt-2 text-sm text-[color:var(--muted)]">
             Select an event from Tekron to start a fresh registration. No seat has been reserved.
           </p>
-          <Link
-            href="/tekron"
-            className="mt-6 inline-block rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500"
-          >
+          <Link href="/tekron#events" className={s.primary + ' mt-6'}>
             Explore Events →
           </Link>
         </div>
@@ -245,15 +239,11 @@ function ContinueRegistrationContent() {
 
   if (state === 'ERROR') {
     return (
-      <main className="mx-auto max-w-xl px-6 py-16 text-center">
-        <div className="rounded-2xl border border-red-500/40 bg-red-500/10 p-8">
+      <main className={s.narrow}>
+        <div className={s.formCard}>
           <h1 className="text-xl font-bold text-white">Unable to resume registration</h1>
           <p className="mt-2 text-sm text-red-200">{error}</p>
-          <button
-            type="button"
-            onClick={reload}
-            className="mt-5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500"
-          >
+          <button type="button" onClick={reload} className={s.primary + ' mt-5'}>
             Retry
           </button>
         </div>
@@ -263,16 +253,17 @@ function ContinueRegistrationContent() {
 
   if (state === 'ONBOARDING_REQUIRED' && data) {
     return (
-      <main className="mx-auto max-w-xl px-6 py-16">
-        <div className="rounded-2xl border border-zinc-800 bg-[var(--tekron-surface)] p-6 text-center">
-          <p className="text-xs font-semibold uppercase tracking-widest text-blue-400">
+      <main className={s.narrow}>
+        <div className={s.formCard}>
+          <p className="text-sm font-semibold uppercase tracking-widest text-[color:var(--accent)]">
             Step 2 of 3 · {data.event.title}
           </p>
           <h1 className="mt-2 text-xl font-bold text-white">
             Complete your participant profile to continue
           </h1>
-          <p className="mt-2 text-sm text-zinc-400">
-            Your registration choice is saved. Finish onboarding and we will return you straight to review.
+          <p className="mt-2 text-sm text-[color:var(--muted)]">
+            Your registration choice is saved. Finish onboarding and we will return you straight to
+            review.
           </p>
         </div>
         <OnboardingModal
@@ -288,8 +279,8 @@ function ContinueRegistrationContent() {
   if (state === 'SUBMITTED' && data && resultInfo) {
     const priceINR = Math.round(data.event.pricePaise / 100);
     return (
-      <main className="mx-auto max-w-xl px-6 py-16">
-        <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-8 text-zinc-100">
+      <main className={s.narrow}>
+        <div className={s.formCard}>
           <h1 className="text-2xl font-extrabold text-white">
             {resultInfo.status === 'PENDING_PAYMENT'
               ? 'Seat held — complete payment'
@@ -299,12 +290,12 @@ function ContinueRegistrationContent() {
           </h1>
           <p className="mt-2 text-sm text-emerald-200">{data.event.title}</p>
           {resultInfo.ticketCode && (
-            <p className="mt-3 font-mono text-xs text-zinc-200">
+            <p className="mt-3 font-mono text-sm text-zinc-200">
               Ticket Code: <strong>{resultInfo.ticketCode}</strong>
             </p>
           )}
           {resultInfo.joinCode && resultInfo.status === 'REGISTERED' && (
-            <p className="mt-1 font-mono text-xs text-blue-300">
+            <p className="mt-1 font-mono text-sm text-[color:var(--accent)]">
               Team Join Code: <strong>{resultInfo.joinCode}</strong>
             </p>
           )}
@@ -323,18 +314,15 @@ function ContinueRegistrationContent() {
             </div>
           )}
 
-          {error && <p className="mt-3 text-xs text-red-300">{error}</p>}
+          {error && <p className="mt-3 text-sm text-red-300">{error}</p>}
 
           <div className="mt-6 flex flex-wrap gap-3">
-            <Link
-              href="/tekron/me"
-              className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
-            >
+            <Link href="/tekron/me#registrations" className={s.primary}>
               Go to My Tekron →
             </Link>
             <Link
               href={`/tekron/${data.event.slug}`}
-              className="rounded-lg border border-zinc-700 px-4 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-900"
+              className="rounded-lg border border-[var(--tekron-border-strong)] px-4 py-2 text-sm font-semibold text-zinc-200 hover:bg-[var(--panel)]"
             >
               Back to Event
             </Link>
@@ -348,34 +336,31 @@ function ContinueRegistrationContent() {
   const priceINR = Math.round(data.event.pricePaise / 100);
 
   return (
-    <main className="mx-auto max-w-xl px-6 py-12">
-      <form
-        onSubmit={(e) => void handleConfirmRegistration(e)}
-        className="rounded-2xl border border-zinc-800 bg-[var(--tekron-surface)] p-8 shadow-2xl"
-      >
-        <p className="text-xs font-semibold uppercase tracking-widest text-blue-400">
+    <main className={s.narrow}>
+      <form onSubmit={(e) => void handleConfirmRegistration(e)} className={s.formCard}>
+        <p className="text-sm font-semibold uppercase tracking-widest text-[color:var(--accent)]">
           Step 3 of 3 · Review &amp; Confirm
         </p>
         <h1 className="mt-2 text-2xl font-extrabold text-white">{data.event.title}</h1>
-        <p className="mt-1 text-xs text-zinc-400">
+        <p className="mt-1 text-sm text-[color:var(--muted)]">
           {data.event.locationName || 'NST Campus'} ·{' '}
           {new Date(data.event.startTime).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST
         </p>
 
-        <dl className="mt-6 space-y-2 border-y border-zinc-800 py-4 text-sm">
+        <dl className="mt-6 space-y-2 border-y border-[var(--line)] py-4 text-sm">
           <div className="flex justify-between">
-            <dt className="text-zinc-400">Registration Mode</dt>
+            <dt className="text-[color:var(--muted)]">Registration Mode</dt>
             <dd className="font-semibold text-white">{data.intent.action.replace('_', ' ')}</dd>
           </div>
           <div className="flex justify-between">
-            <dt className="text-zinc-400">Entry Fee</dt>
-            <dd className="font-semibold text-blue-400">
+            <dt className="text-[color:var(--muted)]">Entry Fee</dt>
+            <dd className="font-semibold text-[color:var(--accent)]">
               {data.event.isPaid ? `₹${priceINR}` : 'Free'}
             </dd>
           </div>
           {data.event.seatsLeft !== null && data.event.seatsLeft !== undefined && (
             <div className="flex justify-between">
-              <dt className="text-zinc-400">
+              <dt className="text-[color:var(--muted)]">
                 {data.event.registrationType === 'TEAM' ? 'Team Slots Remaining' : 'Seats Remaining'}
               </dt>
               <dd className="font-semibold text-zinc-200">{data.event.seatsLeft}</dd>
@@ -385,14 +370,14 @@ function ContinueRegistrationContent() {
             data.event.participantsLeft !== null &&
             data.event.participantsLeft !== undefined && (
               <div className="flex justify-between">
-                <dt className="text-zinc-400">Participant Slots Remaining</dt>
+                <dt className="text-[color:var(--muted)]">Participant Slots Remaining</dt>
                 <dd className="font-semibold text-zinc-200">{data.event.participantsLeft}</dd>
               </div>
             )}
         </dl>
 
         {data.event.seatsLeft === 0 && (
-          <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+          <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-200">
             {data.event.waitlistEnabled
               ? 'This event is currently full. Confirming will add you to the FIFO waitlist.'
               : 'This event is currently full and waitlisting is disabled.'}
@@ -400,7 +385,7 @@ function ContinueRegistrationContent() {
         )}
 
         {data.intent.action === 'CREATE_TEAM' && (
-          <label className="mt-5 block text-xs font-semibold text-zinc-300">
+          <label className="mt-5 block text-sm font-semibold text-zinc-300">
             Team Name (3–40 chars)
             <input
               type="text"
@@ -410,13 +395,13 @@ function ContinueRegistrationContent() {
               value={teamName}
               onChange={(e) => setTeamName(e.target.value)}
               placeholder="Enter team name"
-              className="mt-1.5 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
+              className="mt-1.5 w-full rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--ink)] px-3 py-2 text-sm text-white"
             />
           </label>
         )}
 
         {data.intent.action === 'JOIN_TEAM' && (
-          <label className="mt-5 block text-xs font-semibold text-zinc-300">
+          <label className="mt-5 block text-sm font-semibold text-zinc-300">
             6-Character Team Join Code
             <input
               type="text"
@@ -424,13 +409,13 @@ function ContinueRegistrationContent() {
               value={joinCode}
               onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
               placeholder="ABC123"
-              className="mt-1.5 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-sm uppercase text-white"
+              className="mt-1.5 w-full rounded-lg border border-[var(--tekron-border-strong)] bg-[var(--ink)] px-3 py-2 font-mono text-sm uppercase text-white"
             />
           </label>
         )}
 
         {error && (
-          <div className="mt-4 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+          <div className="mt-4 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-200">
             {error}
           </div>
         )}
@@ -438,7 +423,7 @@ function ContinueRegistrationContent() {
         <button
           type="submit"
           disabled={submitting || (data.event.seatsLeft === 0 && !data.event.waitlistEnabled)}
-          className="mt-6 w-full rounded-lg bg-blue-600 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+          className={s.primary + ' mt-6 w-full disabled:opacity-50'}
         >
           {submitting
             ? 'Submitting Registration…'
@@ -455,13 +440,7 @@ function ContinueRegistrationContent() {
 
 export default function TekronContinueRegistrationPage() {
   return (
-    <Suspense
-      fallback={
-        <main className="mx-auto max-w-xl px-6 py-16 text-center text-sm text-zinc-400">
-          Loading…
-        </main>
-      }
-    >
+    <Suspense fallback={<main className={s.narrow}>Loading…</main>}>
       <ContinueRegistrationContent />
     </Suspense>
   );

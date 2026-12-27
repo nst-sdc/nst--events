@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import s from '../../../../components/tekron/participant.module.css';
 import React, { useEffect, useState } from 'react';
 import { API_BASE_URL } from '../../../../lib/api';
 
@@ -21,138 +21,127 @@ interface CollegeRow {
 
 export default function TekronLeaderboardsPage() {
   const [tab, setTab] = useState<'people' | 'colleges'>('people');
-  const [people, setPeople] = useState<PersonRow[]>([]);
-  const [colleges, setColleges] = useState<CollegeRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
+  const [query, setQuery] = useState('');
+  const [retry, setRetry] = useState(0);
+  const [result, setResult] = useState<{
+    tab: string;
+    retry: number;
+    rows: { name: string; detail: string; points: number }[] | null;
+  } | null>(null);
   useEffect(() => {
-    let active = true;
-    const headers = { 'X-Client-Platform': 'web', 'X-App-Version': '1.0.0' };
-    Promise.all([
-      fetch(`${API_BASE_URL}/v1/fests/tekron/leaderboard/people`, { cache: 'no-store', headers }),
-      fetch(`${API_BASE_URL}/v1/fests/tekron/leaderboard/colleges`, { cache: 'no-store', headers }),
-    ])
-      .then(async ([pRes, cRes]) => {
-        if (!active) return;
-        let failed = false;
-        if (pRes.ok) {
-          const pj = await pRes.json();
-          setPeople(Array.isArray(pj?.people) ? pj.people : []);
-        } else {
-          failed = true;
-        }
-        if (cRes.ok) {
-          const cj = await cRes.json();
-          setColleges(Array.isArray(cj?.colleges) ? cj.colleges : []);
-        } else {
-          failed = true;
-        }
-        if (failed) {
-          setError('Unable to load leaderboards right now.');
-        }
-      })
-      .catch(() => {
-        if (active) setError('Unable to load leaderboards right now.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
+    const controller = new AbortController();
+    const load = async () => {
+      try {
+        const response = await fetch(`${API_BASE_URL}/v1/fests/tekron/leaderboard/${tab}`, {
+          cache: 'no-store',
+          signal: controller.signal,
+          headers: { 'X-Client-Platform': 'web', 'X-App-Version': '1.0.0' },
+        });
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        const rows =
+          tab === 'people'
+            ? (data.people ?? []).map((item: PersonRow) => ({
+                name: item.full_name,
+                detail: item.organisation_name || item.organisation_raw || 'Independent',
+                points: item.total_points,
+              }))
+            : (data.colleges ?? []).map((item: CollegeRow) => ({
+                name: item.organisationName,
+                detail: `${item.participants} participant${item.participants === 1 ? '' : 's'}`,
+                points: item.totalPoints,
+              }));
+        if (!controller.signal.aborted) setResult({ tab, retry, rows });
+      } catch {
+        if (!controller.signal.aborted) setResult({ tab, retry, rows: null });
+      }
     };
-  }, []);
-
+    void load();
+    return () => controller.abort();
+  }, [tab, retry]);
+  const rows = result?.tab === tab && result.retry === retry ? result.rows : undefined;
+  const filtered = rows
+    ?.map((item, i) => ({ ...item, rank: i + 1 }))
+    .filter((item) =>
+      [item.name, item.detail].join(' ').toLowerCase().includes(query.toLowerCase().trim()),
+    );
   return (
-    <main className="min-h-screen bg-zinc-950 px-6 py-10 text-zinc-100">
-      <div className="mx-auto max-w-4xl space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800 pb-5">
-          <div>
-            <Link href="/tekron" className="text-xs font-medium text-blue-400 hover:underline">
-              ← Back to Tekron 3.0
-            </Link>
-            <h1 className="mt-1 text-3xl font-extrabold text-white">Tekron 3.0 Leaderboards</h1>
-          </div>
-          <div className="flex rounded-lg bg-zinc-900 p-1">
-            {(['people', 'colleges'] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setTab(t)}
-                className={`rounded-md px-4 py-1.5 text-xs font-semibold capitalize ${
-                  tab === t ? 'bg-blue-600 text-white' : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
+    <main>
+      <div className={s.heading}>
+        <div>
+          <span className={s.kicker}>Tekron 3.0</span>
+          <h1>Leaderboards</h1>
+          <p className={s.sub}>Standings by total points across festival events.</p>
         </div>
-
-        {error && (
-          <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">{error}</div>
-        )}
-
-        {loading ? (
-          <p className="text-sm text-zinc-400">Loading leaderboards…</p>
-        ) : tab === 'people' ? (
-          people.length === 0 ? (
-            <p className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6 text-sm text-zinc-400">
-              No points recorded yet. Check in to events and place in finals to appear here.
-            </p>
-          ) : (
-            <div className="overflow-x-auto rounded-xl border border-zinc-800 bg-zinc-900/70">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-zinc-800 bg-zinc-900 text-xs text-zinc-400">
-                  <tr>
-                    <th className="px-4 py-3">Rank</th>
-                    <th className="px-4 py-3">Participant</th>
-                    <th className="px-4 py-3">College</th>
-                    <th className="px-4 py-3 text-right">Points</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-zinc-800">
-                  {people.map((p, idx) => (
-                    <tr key={p.user_id ?? `${p.full_name}-${idx}`}>
-                      <td className="px-4 py-3 font-mono text-zinc-400">#{idx + 1}</td>
-                      <td className="px-4 py-3 font-semibold text-white">{p.full_name}</td>
-                      <td className="px-4 py-3 text-zinc-400">{p.organisation_name || p.organisation_raw || 'Independent'}</td>
-                      <td className="px-4 py-3 text-right font-bold text-blue-400">{p.total_points}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )
-        ) : colleges.length === 0 ? (
-          <p className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6 text-sm text-zinc-400">
-            No college rankings yet.
-          </p>
-        ) : (
-          <div className="overflow-x-auto rounded-xl border border-zinc-800 bg-zinc-900/70">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-zinc-800 bg-zinc-900 text-xs text-zinc-400">
-                <tr>
-                  <th className="px-4 py-3">Rank</th>
-                  <th className="px-4 py-3">College / Organisation</th>
-                  <th className="px-4 py-3 text-right">Participants</th>
-                  <th className="px-4 py-3 text-right">Points</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-800">
-                {colleges.map((c, idx) => (
-                  <tr key={c.organisationName}>
-                    <td className="px-4 py-3 font-mono text-zinc-400">#{idx + 1}</td>
-                    <td className="px-4 py-3 font-semibold text-white">{c.organisationName}</td>
-                    <td className="px-4 py-3 text-right text-zinc-300">{c.participants}</td>
-                    <td className="px-4 py-3 text-right font-bold text-blue-400">{c.totalPoints}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <button
+          className={s.secondary}
+          disabled={rows === undefined}
+          onClick={() => setRetry((n) => n + 1)}
+        >
+          Refresh standings
+        </button>
       </div>
+      <div className={s.tools}>
+        <div role="group" aria-label="Rankings" className={s.tabs}>
+          {(['people', 'colleges'] as const).map((t) => (
+            <button
+              className="capitalize"
+              type="button"
+              key={t}
+              aria-pressed={tab === t}
+              onClick={() => {
+                setTab(t);
+                setQuery('');
+              }}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+        <input
+          type="search"
+          placeholder={tab === 'people' ? 'Search participants or colleges' : 'Search colleges'}
+          aria-label="Search standings"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      </div>
+      {rows === undefined ? (
+        <p role="status" className={s.notice}>
+          Loading standings…
+        </p>
+      ) : rows === null ? (
+        <p role="alert" className={s.notice}>
+          Couldn’t load these standings. Refresh to try again.
+        </p>
+      ) : !rows.length ? (
+        <p className={s.notice}>No points recorded yet.</p>
+      ) : !filtered?.length ? (
+        <p role="status" className={s.notice}>
+          No matches found.
+          <button className={s.secondary} onClick={() => setQuery('')}>
+            Clear search
+          </button>
+        </p>
+      ) : (
+        <ol
+          className={s.rowList}
+          aria-label={tab === 'people' ? 'Participant rankings' : 'College rankings'}
+        >
+          {filtered.map((item) => (
+            <li value={item.rank} key={item.rank} className={s.row}>
+              <span className={s.rank}>#{item.rank}</span>
+              <div>
+                <strong>{item.name}</strong>
+                <small>{item.detail}</small>
+              </div>
+              <strong>
+                <span>{item.points}</span> pts
+              </strong>
+            </li>
+          ))}
+        </ol>
+      )}
     </main>
   );
 }

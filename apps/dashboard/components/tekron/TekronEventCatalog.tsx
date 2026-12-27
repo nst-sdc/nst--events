@@ -1,5 +1,7 @@
 'use client';
 
+import s from './landing.module.css';
+import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import React, { useMemo, useState } from 'react';
 import { ArrowUpRight, Calendar, MapPin, Search, User, Users } from 'lucide-react';
@@ -17,6 +19,22 @@ export interface FestEventCard {
   registration_state?: string | null;
 }
 
+const date = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata',
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+});
+const time = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata',
+  hour: 'numeric',
+  minute: '2-digit',
+});
+function dayOf(event: FestEventCard) {
+  const v = Date.parse(event.start_time ?? '');
+  return Number.isFinite(v) ? date.format(v) : '';
+}
+
 type FormatFilter = 'ALL' | 'INDIVIDUAL' | 'TEAM';
 type PriceFilter = 'ALL' | 'FREE' | 'PAID';
 
@@ -25,9 +43,12 @@ export function TekronEventCatalog({ events }: { events: FestEventCard[] }) {
   const [format, setFormat] = useState<FormatFilter>('ALL');
   const [price, setPrice] = useState<PriceFilter>('ALL');
 
+  const [day, setDay] = useState('');
+  const days = useMemo(() => [...new Set(events.map(dayOf).filter(Boolean))], [events]);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return events.filter((ev) => {
+      if (day && dayOf(ev) !== day) return false;
       if (format === 'INDIVIDUAL' && ev.registration_type === 'TEAM') return false;
       if (format === 'TEAM' && ev.registration_type !== 'TEAM') return false;
       if (price === 'FREE' && ev.is_paid) return false;
@@ -38,177 +59,127 @@ export function TekronEventCatalog({ events }: { events: FestEventCard[] }) {
       }
       return true;
     });
-  }, [events, query, format, price]);
+  }, [events, query, format, price, day]);
 
+  const reset = (
+    <button
+      type="button"
+      className={s.reset}
+      onClick={() => {
+        setQuery('');
+        setFormat('ALL');
+        setPrice('ALL');
+        setDay('');
+      }}
+    >
+      Reset Filters
+    </button>
+  );
+  if (!events.length)
+    return <p className={s.notice}>Events will appear here as soon as the lineup is announced.</p>;
   return (
-    <section id="events" className="mt-14 scroll-mt-24">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--tekron-accent-hover)]">
-            Event Lineup
-          </p>
-          <h2 className="mt-1 text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
-            Explore Events
-          </h2>
-          <p className="mt-1 text-sm text-[var(--tekron-text-muted)]">
-            Browse openly as a guest. Sign in only when you are ready to register.
-          </p>
+    <>
+      <div className={s.tools}>
+        <label className={s.search}>
+          <Search aria-hidden="true" />
+          <input
+            type="search"
+            placeholder="Search events or venues"
+            aria-label="Search Tekron events"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+        {days.length > 1 && (
+          <select aria-label="Event day" value={day} onChange={(e) => setDay(e.target.value)}>
+            <option value="">All dates</option>
+            {days.map((d) => (
+              <option key={d}>{d}</option>
+            ))}
+          </select>
+        )}
+        <div role="group" aria-label="Registration type" className={s.filter}>
+          {(['ALL', 'INDIVIDUAL', 'TEAM'] as const).map((v, i) => (
+            <button key={v} aria-pressed={format === v} type="button" onClick={() => setFormat(v)}>
+              {['All', 'Solo', 'Team'][i]}
+            </button>
+          ))}
         </div>
-        <span className="rounded-full border border-[var(--tekron-border)] bg-white/[0.03] px-3 py-1 text-xs font-medium tabular-nums text-[var(--tekron-text-secondary)]">
-          {filtered.length} of {events.length} events
-        </span>
+        <div role="group" aria-label="Registration fee" className={s.filter}>
+          {(['ALL', 'FREE', 'PAID'] as const).map((v, i) => (
+            <button key={v} aria-pressed={price === v} type="button" onClick={() => setPrice(v)}>
+              {['Any fee', 'Free', 'Paid'][i]}
+            </button>
+          ))}
+        </div>
       </div>
-
-      {events.length > 0 && (
-        <div className="mt-6 flex flex-wrap items-center gap-3 rounded-2xl border border-[var(--tekron-border)] bg-[var(--tekron-surface)]/80 p-2.5 backdrop-blur-md">
-          <div className="relative min-w-[220px] flex-1">
-            <Search
-              aria-hidden="true"
-              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--tekron-text-muted)]"
-            />
-            <input
-              type="search"
-              aria-label="Search Tekron events"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search events, hackathons, workshops…"
-              className="w-full rounded-xl border border-[var(--tekron-border)] bg-[var(--tekron-canvas)] py-2.5 pl-10 pr-3.5 text-sm text-white placeholder:text-[var(--tekron-text-muted)] transition-colors focus:border-[var(--tekron-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tekron-accent)]/40 motion-reduce:transition-none"
-            />
-          </div>
-          <div className="flex rounded-xl border border-[var(--tekron-border)] bg-[var(--tekron-canvas)] p-1 text-xs">
-            {(['ALL', 'INDIVIDUAL', 'TEAM'] as const).map((f) => (
-              <button
-                key={f}
-                type="button"
-                aria-pressed={format === f}
-                onClick={() => setFormat(f)}
-                className={`rounded-lg px-3.5 py-1.5 font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tekron-accent)] motion-reduce:transition-none ${
-                  format === f
-                    ? 'bg-[var(--tekron-accent)] text-white shadow-sm'
-                    : 'text-[var(--tekron-text-muted)] hover:text-white'
-                }`}
-              >
-                {f === 'ALL' ? 'All' : f === 'INDIVIDUAL' ? 'Solo' : 'Team'}
-              </button>
-            ))}
-          </div>
-          <div className="flex rounded-xl border border-[var(--tekron-border)] bg-[var(--tekron-canvas)] p-1 text-xs">
-            {(['ALL', 'FREE', 'PAID'] as const).map((p) => (
-              <button
-                key={p}
-                type="button"
-                aria-pressed={price === p}
-                onClick={() => setPrice(p)}
-                className={`rounded-lg px-3.5 py-1.5 font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tekron-accent)] motion-reduce:transition-none ${
-                  price === p
-                    ? 'bg-[var(--tekron-accent)] text-white shadow-sm'
-                    : 'text-[var(--tekron-text-muted)] hover:text-white'
-                }`}
-              >
-                {p === 'ALL' ? 'Any Fee' : p === 'FREE' ? 'Free' : 'Paid'}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {events.length === 0 ? (
-        <div className="mt-6 flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--tekron-border-strong)] bg-[var(--tekron-surface)]/60 p-12 text-center">
-          <Calendar className="h-8 w-8 text-[var(--tekron-text-muted)]" aria-hidden="true" />
-          <p className="mt-3 text-sm font-semibold text-white">Lineup dropping soon</p>
-          <p className="mt-1 max-w-sm text-xs text-[var(--tekron-text-muted)]">
-            Events are being finalized and will appear here as soon as they are published.
-          </p>
-        </div>
-      ) : filtered.length === 0 ? (
-        <div className="mt-6 flex flex-col items-center justify-center rounded-2xl border border-[var(--tekron-border)] bg-[var(--tekron-surface)] p-12 text-center">
-          <Search className="h-7 w-7 text-[var(--tekron-text-muted)]" aria-hidden="true" />
-          <p className="mt-3 text-sm font-semibold text-white">No matching events</p>
-          <p className="mt-1 text-xs text-[var(--tekron-text-muted)]">
-            No events match your current search or filters.
-          </p>
-          <button
-            type="button"
-            onClick={() => {
-              setQuery('');
-              setFormat('ALL');
-              setPrice('ALL');
-            }}
-            className="mt-4 rounded-xl border border-[var(--tekron-border-strong)] bg-white/[0.04] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/[0.09] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tekron-accent)] motion-reduce:transition-none"
-          >
-            Reset Filters
-          </button>
+      {filtered.length === 0 ? (
+        <div className={s.notice} role="status">
+          <p>No events match your search and filters.</p>
+          {reset}
         </div>
       ) : (
-        <div className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {filtered.map((ev) => {
-            const isTeam = ev.registration_type === 'TEAM';
-            return (
-              <Link
-                key={ev.id}
-                href={`/tekron/${ev.slug}`}
-                className="group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-[var(--tekron-border)] bg-[var(--tekron-surface)] p-5 shadow-[var(--tekron-shadow-card)] transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--tekron-accent)]/50 hover:bg-[var(--tekron-surface-raised)] active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tekron-accent)] motion-reduce:transform-none motion-reduce:transition-none"
-              >
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-blue-400/50 to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100 motion-reduce:transition-none"
-                />
-                <div>
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-400/25 bg-blue-500/10 px-2.5 py-0.5 font-semibold text-blue-300">
-                      {isTeam ? <Users className="h-3 w-3" aria-hidden="true" /> : <User className="h-3 w-3" aria-hidden="true" />}
-                      {isTeam ? 'Team Event' : 'Solo Event'}
+        <>
+          <div className={s.result}>
+            <span role="status">
+              {filtered.length} of {events.length} events
+            </span>
+            {(query || day || format !== 'ALL' || price !== 'ALL') && reset}
+          </div>
+          <div className={s.cards}>
+            {filtered.map((ev) => {
+              const team = ev.registration_type === 'TEAM';
+              const dayLabel = dayOf(ev);
+              return (
+                <Link className={s.event} key={ev.id} href={`/tekron/${ev.slug}`}>
+                  <div className={s.cardTop}>
+                    <span>
+                      {team ? <Users /> : <User />}
+                      {team ? 'Team' : 'Solo'}
                     </span>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 font-semibold tabular-nums ${
-                        ev.is_paid
-                          ? 'border border-amber-400/25 bg-amber-500/10 text-amber-300'
-                          : 'border border-emerald-400/25 bg-emerald-500/10 text-emerald-300'
-                      }`}
-                    >
-                      {ev.is_paid ? `₹${Math.round((ev.price_paise || 0) / 100)}` : 'Free'}
+                    <strong>
+                      {!ev.is_paid
+                        ? 'Free'
+                        : ev.price_paise
+                          ? `₹${(ev.price_paise / 100).toLocaleString('en-IN')}`
+                          : 'Paid'}
+                    </strong>
+                  </div>
+                  <h3>{ev.title}</h3>
+                  {ev.description && <p>{ev.description}</p>}
+                  <div className={s.eventInfo}>
+                    <span>
+                      <Calendar />
+                      {dayLabel && ev.start_time
+                        ? `${dayLabel} · ${time.format(new Date(ev.start_time))} IST`
+                        : 'Time to be announced'}
+                    </span>
+                    <span>
+                      <MapPin />
+                      {ev.location_name?.trim() || 'Venue to be announced'}
                     </span>
                   </div>
-                  <h3 className="mt-4 text-lg font-bold leading-snug tracking-tight text-white transition-colors group-hover:text-[var(--tekron-accent-hover)] motion-reduce:transition-none">
-                    {ev.title}
-                  </h3>
-                  {ev.description && (
-                    <p className="mt-2 line-clamp-2 text-sm leading-relaxed text-[var(--tekron-text-muted)]">
-                      {ev.description}
-                    </p>
-                  )}
-                  {ev.start_time && (
-                    <p className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-[var(--tekron-text-secondary)]">
-                      <Calendar className="h-3.5 w-3.5 text-[var(--tekron-text-muted)]" aria-hidden="true" />
-                      {new Date(ev.start_time).toLocaleString('en-IN', {
-                        day: 'numeric',
-                        month: 'short',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                        timeZone: 'Asia/Kolkata',
-                      })}{' '}
-                      IST
-                    </p>
-                  )}
-                </div>
-                <div className="mt-5 flex items-center justify-between border-t border-[var(--tekron-border)] pt-3.5 text-xs">
-                  <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-[var(--tekron-text-muted)]">
-                    <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span className="truncate">
-                      {ev.location_name || 'NST Campus'}
-                      {ev.registration_state && ev.registration_state !== 'OPEN' ? ` · ${ev.registration_state}` : ''}
-                    </span>
-                  </span>
-                  <span className="inline-flex shrink-0 items-center gap-1 font-semibold text-white transition-colors group-hover:text-[var(--tekron-accent-hover)] motion-reduce:transition-none">
-                    View Details
-                    <ArrowUpRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 motion-reduce:transform-none motion-reduce:transition-none" aria-hidden="true" />
-                  </span>
-                </div>
-              </Link>
-            );
-          })}
-        </div>
+                  <div className={s.cardBottom}>
+                    <span>{ev.registration_state?.toLowerCase().replaceAll('_', ' ')}</span>
+                    <strong>
+                      View event <ArrowUpRight />
+                    </strong>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </>
       )}
-    </section>
+    </>
+  );
+}
+
+export function RetryLineup() {
+  const router = useRouter();
+  return (
+    <button type="button" className={s.reset} onClick={() => router.refresh()}>
+      Try again
+    </button>
   );
 }

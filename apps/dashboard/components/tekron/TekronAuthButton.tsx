@@ -1,4 +1,5 @@
 'use client';
+import { tekronSignInUrl } from '../../lib/tekron-sign-in';
 
 import Link from 'next/link';
 import React, { useEffect, useState } from 'react';
@@ -14,7 +15,13 @@ interface MeUser {
   email: string;
 }
 
-export function TekronAuthButton({ returnTo }: { returnTo?: string }) {
+export function TekronAuthButton({
+  returnTo,
+  compactClassName,
+}: {
+  returnTo?: string;
+  compactClassName?: string;
+}) {
   const [user, setUser] = useState<MeUser | null>(null);
   const [loaded, setLoaded] = useState(false);
 
@@ -46,15 +53,15 @@ export function TekronAuthButton({ returnTo }: { returnTo?: string }) {
     };
   }, []);
 
-  const handleSignIn = () => {
+  const signInUrl = () => {
     const dest =
       returnTo ||
       (typeof window !== 'undefined' && window.location.pathname === '/tekron'
         ? '/tekron/me'
         : typeof window !== 'undefined'
-          ? `${window.location.pathname}${window.location.search}`
+          ? `${window.location.pathname}${window.location.search}${window.location.hash}`
           : '/tekron/me');
-    window.location.assign(`${API_BASE_URL}/auth/google?returnTo=${encodeURIComponent(dest)}`);
+    return tekronSignInUrl(dest);
   };
 
   const handleSignOut = async () => {
@@ -68,6 +75,29 @@ export function TekronAuthButton({ returnTo }: { returnTo?: string }) {
     authStore.logout('/tekron');
     setUser(null);
   };
+
+  if (compactClassName) {
+    if (!loaded)
+      return (
+        <span className={compactClassName} aria-label="Checking session">
+          …
+        </span>
+      );
+    return user ? (
+      <button
+        type="button"
+        className={compactClassName}
+        onClick={handleSignOut}
+        title={user.fullName || user.full_name || user.email}
+      >
+        Sign out
+      </button>
+    ) : (
+      <a className={compactClassName} href={signInUrl()} aria-label="Sign in with Google">
+        Sign in
+      </a>
+    );
+  }
 
   if (!loaded) {
     return (
@@ -101,7 +131,7 @@ export function TekronAuthButton({ returnTo }: { returnTo?: string }) {
   return (
     <button
       type="button"
-      onClick={handleSignIn}
+      onClick={() => window.location.assign(signInUrl())}
       className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500"
     >
       Sign in with Google

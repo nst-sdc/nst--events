@@ -1,3 +1,4 @@
+import s from '../../../../../components/tekron/participant.module.css';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import React from 'react';
@@ -43,16 +44,13 @@ function getInitials(name: string): string {
 async function loadPublicProfile(token: string): Promise<PublicProfile | null> {
   if (!TOKEN_PATTERN.test(token)) return null;
   try {
-    const res = await fetch(
-      `${getServerApiBase()}/v1/profiles/public/${encodeURIComponent(token)}`,
-      {
-        cache: 'no-store',
-        headers: {
-          'X-Client-Platform': 'web',
-          'X-App-Version': '1.0.0',
-        },
-      }
-    );
+    const res = await fetch(`${getServerApiBase()}/v1/profiles/public/${encodeURIComponent(token)}`, {
+      cache: 'no-store',
+      headers: {
+        'X-Client-Platform': 'web',
+        'X-App-Version': '1.0.0',
+      },
+    });
     if (!res.ok) return null;
     return (await res.json()) as PublicProfile;
   } catch {
@@ -73,100 +71,90 @@ export default async function TekronPublicProfilePage({
 
   const photo = safeExternalUrl(profile.photoUrl, true);
   const socialLinks = [
-    { label: 'Instagram', href: safeExternalUrl(profile.instagramUrl, true, ['instagram.com', 'www.instagram.com']) },
-    { label: 'LinkedIn', href: safeExternalUrl(profile.linkedinUrl, true, ['linkedin.com', 'www.linkedin.com', 'in.linkedin.com']) },
-    { label: 'GitHub', href: safeExternalUrl(profile.githubUrl, true, ['github.com', 'www.github.com']) },
+    {
+      label: 'Instagram',
+      href: safeExternalUrl(profile.instagramUrl, true, ['instagram.com', 'www.instagram.com']),
+    },
+    {
+      label: 'LinkedIn',
+      href: safeExternalUrl(profile.linkedinUrl, true, [
+        'linkedin.com',
+        'www.linkedin.com',
+        'in.linkedin.com',
+      ]),
+    },
+    {
+      label: 'GitHub',
+      href: safeExternalUrl(profile.githubUrl, true, ['github.com', 'www.github.com']),
+    },
     { label: 'Portfolio', href: safeExternalUrl(profile.portfolioUrl, false) },
   ].filter((item): item is { label: string; href: string } => Boolean(item.href));
 
   const academicLine = [profile.branch, profile.academicYear].filter(Boolean).join(' • ');
 
   return (
-    <main className="mx-auto max-w-2xl px-4 py-12 sm:px-6">
-      <article className="rounded-2xl border border-zinc-800 bg-[var(--tekron-surface)] p-6 text-zinc-100 shadow-xl sm:p-8">
-        <div className="flex flex-col items-center gap-4 border-b border-zinc-800 pb-6 text-center sm:flex-row sm:items-start sm:text-left">
+    <main>
+      <article>
+        <div className={s.identity}>
           <ProfileAvatar
             src={photo}
             alt={`${profile.fullName}'s profile photo`}
             initials={getInitials(profile.fullName)}
           />
-
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <p className="text-xs font-semibold uppercase tracking-widest text-blue-400">
-              Tekron Participant Profile
-            </p>
-            <h1 className="break-words text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
-              {profile.fullName}
-            </h1>
-            {profile.college && (
-              <p className="break-words text-sm font-medium text-zinc-300">{profile.college}</p>
-            )}
-            {academicLine && (
-              <p className="break-words text-xs text-zinc-400">{academicLine}</p>
-            )}
+          <div>
+            <span className={s.kicker}>Tekron Participant Profile</span>
+            <h1>{profile.fullName}</h1>
+            {profile.college && <p className={s.sub}>{profile.college}</p>}
+            {academicLine && <p className={s.sub}>{academicLine}</p>}
           </div>
         </div>
-
-        {profile.bio && (
-          <section className="mt-6">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">About</h2>
-            <p className="mt-2 whitespace-pre-line break-words text-sm leading-relaxed text-zinc-200">
-              {profile.bio}
-            </p>
-          </section>
-        )}
-
-        {profile.skills.length > 0 && (
-          <section className="mt-6">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Skills</h2>
-            <ul className="mt-2.5 flex flex-wrap gap-2">
-              {profile.skills.map((skill) => (
-                <li
-                  key={skill}
-                  className="rounded-full border border-blue-500/30 bg-blue-500/10 px-3 py-1 text-xs font-medium text-blue-200"
-                >
-                  {skill}
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-
-        {profile.interests.length > 0 && (
-          <section className="mt-6">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              Interests
-            </h2>
-            <ul className="mt-2.5 flex flex-wrap gap-2">
-              {profile.interests.map((interest) => (
-                <li
-                  key={interest}
-                  className="rounded-full border border-zinc-700 bg-zinc-900 px-3 py-1 text-xs font-medium text-zinc-200"
-                >
-                  {interest}
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-
-        {socialLinks.length > 0 && (
-          <section className="mt-6 border-t border-zinc-800 pt-5">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Links</h2>
-            <div className="mt-3 flex flex-wrap gap-2.5">
-              {socialLinks.map((link) => (
-                <a
-                  key={link.label}
-                  href={link.href}
-                  target="_blank"
-                  rel="noopener noreferrer nofollow"
-                  className="rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 transition hover:border-blue-500/60 hover:text-white"
-                >
-                  {link.label} ↗
-                </a>
-              ))}
-            </div>
-          </section>
+        {(profile.bio ||
+          profile.skills?.length > 0 ||
+          profile.interests?.length > 0 ||
+          socialLinks.length > 0) && (
+          <div className={s.panel}>
+            {profile.bio && (
+              <section className={s.article}>
+                <h2>About</h2>
+                <p>{profile.bio}</p>
+              </section>
+            )}
+            {(
+              [
+                ['Skills', profile.skills],
+                ['Interests', profile.interests],
+              ] as const
+            ).map(([title, items]) =>
+              items?.length ? (
+                <section key={title} className={s.article}>
+                  <h2>{title}</h2>
+                  <ul className={s.chips}>
+                    {items.map((item) => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null,
+            )}
+            {socialLinks.length > 0 && (
+              <section className={s.article}>
+                <h2>Links</h2>
+                <div className={s.actions}>
+                  {socialLinks.map((link) => (
+                    <a
+                      key={link.label}
+                      href={link.href}
+                      target="_blank"
+                      rel="noopener noreferrer nofollow"
+                      className={s.secondary}
+                    >
+                      {link.label} ↗
+                    </a>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
         )}
       </article>
     </main>
