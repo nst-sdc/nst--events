@@ -37,6 +37,8 @@
       "compression": ">=1.8.2",
       "source-map-js": ">=1.2.2",
       "vite": "8.3.8",
+      "parse5": ">=8.1.1",
+      "es-toolkit": ">=1.53.1",
       "semver": ">=7.8.6",
       "body-parser@1": "1.20.9",
       "body-parser@2": "2.4.0",

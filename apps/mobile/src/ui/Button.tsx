@@ -35,7 +35,6 @@ export const Button = ({
       StyleSheet.create({
         base: {
           minHeight: 50,
-          height: 50,
           flexDirection: 'row',
           justifyContent: 'center',
           alignItems: 'center',
