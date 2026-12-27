@@ -8335,6 +8335,18 @@ CREATE TABLE public.tekron_auth_tokens (
     CONSTRAINT tekron_auth_tokens_kind_check CHECK ((kind = ANY (ARRAY['sign_in_link'::text, 'session'::text])))
 );
 
+    CONSTRAINT tekron_registrations_status_check CHECK ((status = ANY (ARRAY['registered'::text, 'interested'::text])))
+-- Name: tekron_desk_actions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tekron_desk_actions (
+    registration_id uuid NOT NULL,
+    action text NOT NULL,
+    actor_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT tekron_desk_actions_action_check CHECK ((action = ANY (ARRAY['MEAL'::text, 'EXIT'::text, 'RESEND'::text, 'PROMOTE'::text])))
+);
+
 --
 -- Name: tekron_email_logs; Type: TABLE; Schema: public; Owner: -
 --
@@ -8352,6 +8364,20 @@ CREATE TABLE public.tekron_email_logs (
     created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     attempts integer DEFAULT 0 NOT NULL,
     CONSTRAINT tekron_email_logs_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'sending'::text, 'sent'::text, 'failed'::text])))
+);
+
+--
+-- Name: tekron_entry_reviews; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tekron_entry_reviews (
+    event_id uuid NOT NULL,
+    participant uuid NOT NULL,
+    requested_by uuid NOT NULL,
+    reason text NOT NULL,
+    status text NOT NULL,
+    CONSTRAINT tekron_entry_reviews_reason_check CHECK (((char_length(btrim(reason)) >= 5) AND (char_length(btrim(reason)) <= 400))),
+    CONSTRAINT tekron_entry_reviews_status_check CHECK ((status = ANY (ARRAY['PENDING'::text, 'BLOCKED'::text])))
 );
 
 --
@@ -8413,32 +8439,6 @@ CREATE TABLE public.tekron_registrations (
     created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT tekron_registrations_email_check CHECK ((email = lower(email))),
     CONSTRAINT tekron_registrations_source_check CHECK ((source = ANY (ARRAY['unstop_csv'::text, 'direct'::text]))),
-    CONSTRAINT tekron_registrations_status_check CHECK ((status = ANY (ARRAY['registered'::text, 'interested'::text])))
--- Name: tekron_desk_actions; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.tekron_desk_actions (
-    registration_id uuid NOT NULL,
-    action text NOT NULL,
-    actor_id uuid NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT tekron_desk_actions_action_check CHECK ((action = ANY (ARRAY['MEAL'::text, 'EXIT'::text, 'RESEND'::text, 'PROMOTE'::text])))
-);
-
---
--- Name: tekron_entry_reviews; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.tekron_entry_reviews (
-    event_id uuid NOT NULL,
-    participant uuid NOT NULL,
-    requested_by uuid NOT NULL,
-    reason text NOT NULL,
-    status text NOT NULL,
-    CONSTRAINT tekron_entry_reviews_reason_check CHECK (((char_length(btrim(reason)) >= 5) AND (char_length(btrim(reason)) <= 400))),
-    CONSTRAINT tekron_entry_reviews_status_check CHECK ((status = ANY (ARRAY['PENDING'::text, 'BLOCKED'::text])))
-);
-
 --
 -- Name: audit_logs id; Type: DEFAULT; Schema: public; Owner: -
 --
@@ -9173,12 +9173,26 @@ ALTER TABLE ONLY public.teams
 ALTER TABLE ONLY public.tekron_auth_tokens
     ADD CONSTRAINT tekron_auth_tokens_pkey PRIMARY KEY (token_hash);
 
+    ADD CONSTRAINT tekron_registrations_pkey PRIMARY KEY (id);
+-- Name: tekron_desk_actions tekron_desk_actions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tekron_desk_actions
+    ADD CONSTRAINT tekron_desk_actions_pkey PRIMARY KEY (registration_id, action);
+
 --
 -- Name: tekron_email_logs tekron_email_logs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.tekron_email_logs
     ADD CONSTRAINT tekron_email_logs_pkey PRIMARY KEY (id);
+
+--
+-- Name: tekron_entry_reviews tekron_entry_reviews_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tekron_entry_reviews
+    ADD CONSTRAINT tekron_entry_reviews_pkey PRIMARY KEY (event_id, participant);
 
 --
 -- Name: tekron_events tekron_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
@@ -9199,20 +9213,6 @@ ALTER TABLE ONLY public.tekron_profiles
 --
 
 ALTER TABLE ONLY public.tekron_registrations
-    ADD CONSTRAINT tekron_registrations_pkey PRIMARY KEY (id);
--- Name: tekron_desk_actions tekron_desk_actions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.tekron_desk_actions
-    ADD CONSTRAINT tekron_desk_actions_pkey PRIMARY KEY (registration_id, action);
-
---
--- Name: tekron_entry_reviews tekron_entry_reviews_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.tekron_entry_reviews
-    ADD CONSTRAINT tekron_entry_reviews_pkey PRIMARY KEY (event_id, participant);
-
 --
 -- Name: user_academic_profiles user_academic_profiles_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
@@ -11787,11 +11787,6 @@ ALTER TABLE ONLY public.teams
 ALTER TABLE ONLY public.teams
     ADD CONSTRAINT teams_leader_id_fkey FOREIGN KEY (leader_id) REFERENCES public.users(id) ON UPDATE CASCADE ON DELETE RESTRICT;
 
---
--- Name: tekron_registrations tekron_registrations_tekron_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.tekron_registrations
     ADD CONSTRAINT tekron_registrations_tekron_event_id_fkey FOREIGN KEY (tekron_event_id) REFERENCES public.tekron_events(id) ON UPDATE CASCADE ON DELETE RESTRICT;
 -- Name: tekron_desk_actions tekron_desk_actions_actor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
@@ -11827,6 +11822,11 @@ ALTER TABLE ONLY public.tekron_entry_reviews
 ALTER TABLE ONLY public.tekron_entry_reviews
     ADD CONSTRAINT tekron_entry_reviews_requested_by_fkey FOREIGN KEY (requested_by) REFERENCES public.users(id);
 
+--
+-- Name: tekron_registrations tekron_registrations_tekron_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tekron_registrations
 --
 -- Name: user_academic_profiles user_academic_profiles_assigned_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --

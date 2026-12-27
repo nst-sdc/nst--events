@@ -3515,6 +3515,13 @@ type TekronAuthToken struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+type TekronDeskAction struct {
+	RegistrationID uuid.UUID `json:"registration_id"`
+	Action         string    `json:"action"`
+	ActorID        uuid.UUID `json:"actor_id"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
 type TekronEmailLog struct {
 	ID             uuid.UUID          `json:"id"`
 	RecipientEmail string             `json:"recipient_email"`
@@ -3527,6 +3534,14 @@ type TekronEmailLog struct {
 	ErrorMessage   pgtype.Text        `json:"error_message"`
 	CreatedAt      time.Time          `json:"created_at"`
 	Attempts       int32              `json:"attempts"`
+}
+
+type TekronEntryReview struct {
+	EventID     uuid.UUID `json:"event_id"`
+	Participant uuid.UUID `json:"participant"`
+	RequestedBy uuid.UUID `json:"requested_by"`
+	Reason      string    `json:"reason"`
+	Status      string    `json:"status"`
 }
 
 type TekronEvent struct {
@@ -3568,21 +3583,6 @@ type TekronRegistration struct {
 	Status               string             `json:"status"`
 	ImportedAt           pgtype.Timestamptz `json:"imported_at"`
 	CreatedAt            time.Time          `json:"created_at"`
-}
-
-type TekronDeskAction struct {
-	RegistrationID uuid.UUID `json:"registration_id"`
-	Action         string    `json:"action"`
-	ActorID        uuid.UUID `json:"actor_id"`
-	CreatedAt      time.Time `json:"created_at"`
-}
-
-type TekronEntryReview struct {
-	EventID     uuid.UUID `json:"event_id"`
-	Participant uuid.UUID `json:"participant"`
-	RequestedBy uuid.UUID `json:"requested_by"`
-	Reason      string    `json:"reason"`
-	Status      string    `json:"status"`
 }
 
 type User struct {
