@@ -12717,11 +12717,9 @@ CREATE POLICY "Allow members UPDATE for Admins" ON public.club_memberships FOR U
 -- Name: club_memberships Allow members and admins to SELECT club_memberships; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY "Allow members and admins to SELECT club_memberships" ON public.club_memberships FOR SELECT USING (((EXISTS ( SELECT 1
+CREATE POLICY "Allow members and admins to SELECT club_memberships" ON public.club_memberships FOR SELECT USING (((deleted_at IS NULL) OR (EXISTS ( SELECT 1
    FROM public.users u
-  WHERE ((u.id = public.current_user_id()) AND (u.global_role = ANY (ARRAY['PLATFORM_ADMIN'::public."GlobalRole", 'FACULTY_ADMIN'::public."GlobalRole"]))))) OR ((public.current_user_id() IS NOT NULL) AND public.is_active_club_member(club_id, public.current_user_id())) OR (EXISTS ( SELECT 1
-   FROM public.student_profiles sp
-  WHERE ((sp.user_id = club_memberships.user_id) AND (((sp.section_visibility ->> 'clubs'::text))::boolean = true))))));
+  WHERE ((u.id = public.current_user_id()) AND (u.global_role = ANY (ARRAY['PLATFORM_ADMIN'::public."GlobalRole", 'FACULTY_ADMIN'::public."GlobalRole"])))))));
 
 --
 -- Name: mobile_auth_codes Allow nst_app ALL on mobile_auth_codes; Type: POLICY; Schema: public; Owner: -

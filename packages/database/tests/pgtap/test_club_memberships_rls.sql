@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(6);
+SELECT plan(7);
 
 -- 1. Setup Data
 \set mentor_id '11111111-1111-1111-1111-111111111111'
@@ -31,6 +31,25 @@ SELECT results_eq(
     ARRAY[2],
     'Faculty Mentor can SELECT club_memberships'
 );
+
+-- Test 1b: Non-member student can SELECT active club_memberships (public club roster)
+SET ROLE postgres;
+SELECT set_config('app.user_id', '', true);
+\set viewer_id '66666666-6666-6666-6666-666666666666'
+INSERT INTO users (id, email, google_sub, full_name, global_role) VALUES
+(:'viewer_id'::uuid, 'viewer@test.com', 'g_sub_viewer', 'Viewer', 'STUDENT');
+SELECT set_config('app.user_id', :'viewer_id', true);
+SET ROLE authenticated;
+SELECT results_eq(
+    $$ SELECT COUNT(*)::int FROM club_memberships WHERE club_id = '33333333-3333-3333-3333-333333333333' $$,
+    ARRAY[2],
+    'Non-member student can SELECT active club_memberships publicly'
+);
+
+-- Switch back to mentor for mutation negative tests
+SET ROLE postgres;
+SELECT set_config('app.user_id', :'mentor_id', true);
+SET ROLE authenticated;
 
 -- Test 2: INSERT should fail with RLS violation
 SELECT throws_matching(

@@ -1371,6 +1371,16 @@ func scanEventSummary(r rowScanner) (map[string]any, error) {
 	if isLocked {
 		lockState = "MANUALLY_LOCKED"
 	}
+	now := time.Now().UTC()
+	regStatus := "OPEN"
+	switch {
+	case regStart.Valid && now.Before(regStart.Time):
+		regStatus = "UPCOMING"
+	case regEnd.Valid && !now.Before(regEnd.Time):
+		regStatus = "CLOSED"
+	case regEnd.Valid && regEnd.Time.Sub(now) <= 24*time.Hour:
+		regStatus = "CLOSING_SOON"
+	}
 	startStr := st.UTC().Format(time.RFC3339Nano)
 	endStr := et.UTC().Format(time.RFC3339Nano)
 	return map[string]any{
@@ -1379,6 +1389,7 @@ func scanEventSummary(r rowScanner) (map[string]any, error) {
 		"slug":                  nullableText(slug),
 		"description":           nullableText(desc),
 		"registrationStartTime": nullableTime(regStart), "registrationEndTime": nullableTime(regEnd),
+		"registrationStatus": regStatus, "registration_status": regStatus,
 		"attendanceType": attendance, "audience": audience, "maxParticipants": participants,
 		"registration_start_time": nullableTime(regStart), "registration_end_time": nullableTime(regEnd), "attendance_type": attendance, "max_participants": participants,
 		"startTime":          startStr,

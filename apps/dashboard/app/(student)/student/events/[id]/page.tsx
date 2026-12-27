@@ -4,7 +4,7 @@
 import { use, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEventDetail, useMyRegistration } from '../../../../../hooks/useEventDetail';
+import { useEventDetail, useMyRegistration, type EventDetail } from '../../../../../hooks/useEventDetail';
 import { useRegisterForEvent, useCancelRegistration } from '../../../../../hooks/useRegisterForEvent';
 import { useTeamLookup } from '../../../../../hooks/useTeams';
 import { ArrowLeft, Clock, MapPin, Users, Info, Calendar, Lock, AlertCircle } from 'lucide-react';
@@ -363,6 +363,19 @@ const eventDetailStyles = `
   }
 `;
 
+function getEffectiveRegistrationStatus(event: EventDetail): 'UPCOMING' | 'OPEN' | 'CLOSING_SOON' | 'CLOSED' {
+  const nowMs = Date.now();
+  const regStartMs = event.registrationStartTime ? new Date(event.registrationStartTime).getTime() : NaN;
+  const regEndMs = event.registrationEndTime ? new Date(event.registrationEndTime).getTime() : NaN;
+  if (event.registrationStatus === 'CLOSED' || (Number.isFinite(regEndMs) && nowMs >= regEndMs)) {
+    return 'CLOSED';
+  }
+  if (event.registrationStatus === 'UPCOMING' || (Number.isFinite(regStartMs) && nowMs < regStartMs)) {
+    return 'UPCOMING';
+  }
+  return event.registrationStatus ?? 'OPEN';
+}
+
 export default function StudentEventDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: eventId } = use(params);
   const router = useRouter();
@@ -584,8 +597,9 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
 
     const isUnregistered = !registration || registration.status === 'NOT_REGISTERED' || registration.status === 'CANCELLED';
     
+    const regStatus = getEffectiveRegistrationStatus(event);
     if (isUnregistered) {
-      if (event.registrationStatus === 'UPCOMING') {
+      if (regStatus === 'UPCOMING') {
         const openTime = event.registrationStartTime 
           ? new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(event.registrationStartTime)) 
           : 'SOON';
@@ -596,7 +610,7 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
         );
       }
 
-      if (event.registrationStatus === 'CLOSED') {
+      if (regStatus === 'CLOSED') {
         return (
           <div className="ed-status-badge">
             SYSTEM NOTICE // REGISTRATION CLOSED
@@ -1383,12 +1397,17 @@ export default function StudentEventDetailPage({ params }: { params: Promise<{ i
                         {' '}&rarr;{' '}
                         {event.registrationEndTime ? dateTimeFormatter.format(new Date(event.registrationEndTime)) : 'NO DEADLINE'}
                       </div>
-                      <div
-                        className="ed-micro"
-                        style={{ marginTop: '4px', color: event.registrationStatus === 'CLOSED' ? 'var(--warm-red)' : event.registrationStatus === 'OPEN' ? '#16a34a' : 'var(--warm-amber)' }}
-                      >
-                        {event.registrationStatus === 'CLOSED' ? 'REGISTRATION CLOSED' : event.registrationStatus === 'UPCOMING' ? 'OPENS SOON' : 'OPEN'}
-                      </div>
+                      {(() => {
+                        const regStatus = getEffectiveRegistrationStatus(event);
+                        return (
+                          <div
+                            className="ed-micro"
+                            style={{ marginTop: '4px', color: regStatus === 'CLOSED' ? 'var(--warm-red)' : regStatus === 'OPEN' ? '#16a34a' : 'var(--warm-amber)' }}
+                          >
+                            {regStatus === 'CLOSED' ? 'REGISTRATION CLOSED' : regStatus === 'UPCOMING' ? 'OPENS SOON' : regStatus === 'CLOSING_SOON' ? 'CLOSING SOON' : 'OPEN'}
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
 
