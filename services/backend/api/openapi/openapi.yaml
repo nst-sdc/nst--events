@@ -5892,10 +5892,112 @@ paths:
                 $ref: '#/components/schemas/GenericObject'
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /v1/staff/operations:
+    get:
+      operationId: getV1StaffOperations
+      summary: Get Tekron staff Operations
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffOpsBoard' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Conflict or ineligible action }
+    post:
+      operationId: postV1StaffOperations
+      summary: Post Tekron staff Operations
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StaffOpsPost' }
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffOpsReceipt' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Conflict or ineligible action }
+  /v1/staff/operations/{id}:
+    patch:
+      operationId: patchV1StaffOperation
+      summary: Patch Tekron staff Operation
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StaffOpsChange' }
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffOpsReceipt' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Conflict or ineligible action }
+  /v1/staff/events/{id}/desk:
+    get:
+      operationId: getV1StaffEventDesk
+      summary: Get Tekron staff EventDesk
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/StaffDeskRow' } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Conflict or ineligible action }
+    post:
+      operationId: postV1StaffEventDesk
+      summary: Post Tekron staff EventDesk
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StaffDeskAction' }
+      responses:
+        '204': { description: Success }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Conflict or ineligible action }
+  /v1/staff/sessions:
+    get:
+      operationId: getV1StaffSessions
+      summary: Get Tekron staff Sessions
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/StaffDevice' } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Conflict or ineligible action }
+  /v1/staff/sessions/{id}:
+    delete:
+      operationId: deleteV1StaffSession
+      summary: Delete Tekron staff Session
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Success }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Conflict or ineligible action }
   /v1/staff/me/roles:
     get:
       operationId: getV1StaffMeRoles
       summary: List current user's fest roles
+      parameters:
+        - name: festId
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
       responses:
         '200':
           description: Fest roles
@@ -5933,6 +6035,10 @@ paths:
       parameters:
         - name: id
           in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: festId
+          in: query
           required: true
           schema: { type: string, format: uuid }
       responses:
@@ -6211,6 +6317,11 @@ paths:
           required: true
           schema:
             type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StaffGateGrant' }
       responses:
         '200':
           description: Assignment
@@ -7222,6 +7333,100 @@ components:
             $ref: '#/components/schemas/ProblemDetails'
 
   schemas:
+    StaffGateGrant:
+      type: object
+      required: [userId, canCheckin]
+      properties:
+        userId: { type: string, format: uuid }
+        canCheckin: { type: boolean }
+        canSwag: { type: boolean }
+        expiresAt: { type: [string, 'null'], format: date-time }
+    StaffOpsPost:
+      type: object
+      required: [title, detail, departmentId, quantity, kind]
+      properties:
+        title: { type: string }
+        detail: { type: string }
+        departmentId: { type: [string, 'null'], format: uuid }
+        quantity: { type: integer }
+        kind: { type: string, enum: [NOTICE, URGENT, CHECKLIST, INVENTORY, HANDOVER, HELP, BREAK, APPROVAL, REPLACEMENT] }
+    StaffOpsRow:
+      type: object
+      required: [title, detail, departmentId, quantity, kind, id, version, author, createdAt, updatedAt, state, mine, read, reads]
+      properties:
+        title: { type: string }
+        detail: { type: string }
+        departmentId: { type: [string, 'null'], format: uuid }
+        quantity: { type: integer }
+        kind: { type: string, enum: [NOTICE, URGENT, CHECKLIST, INVENTORY, HANDOVER, HELP, BREAK, APPROVAL, REPLACEMENT] }
+        id: { type: string, format: uuid }
+        version: { type: integer }
+        author: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        state: { type: string, enum: [OPEN, DONE, APPROVED, DECLINED] }
+        mine: { type: boolean }
+        read: { type: boolean }
+        reads: { type: integer }
+    StaffOpsScope:
+      type: object
+      required: [id, name, manager]
+      properties:
+        id: { type: [string, 'null'], format: uuid }
+        name: { type: string }
+        manager: { type: boolean }
+    StaffOpsBoard:
+      type: object
+      required: [scopes, entries]
+      properties:
+        scopes: { type: array, items: { $ref: '#/components/schemas/StaffOpsScope' } }
+        entries: { type: array, items: { $ref: '#/components/schemas/StaffOpsRow' } }
+    StaffOpsChange:
+      type: object
+      required: [action, version, quantity]
+      properties:
+        action: { type: string, enum: [READ, DONE, STOCK, APPROVED, DECLINED] }
+        version: { type: integer }
+        quantity: { type: integer }
+    StaffOpsReceipt:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+    StaffDeskAction:
+      type: object
+      required: [id, action]
+      properties:
+        id: { type: string, format: uuid }
+        action: { type: string, enum: [MEAL, RESEND, PROMOTE, EXIT, REQUEST_BLOCK, APPROVE_BLOCK, CLEAR_BLOCK] }
+        reason: { type: string, maxLength: 400 }
+    StaffDeskRow:
+      type: object
+      required: [id, name, ticket, status, team, checked, gate, meal, exited, position, capacity, canPromote, review, reason, requestedByMe]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        ticket: { type: string }
+        status: { type: string }
+        team: { type: string }
+        checked: { type: [string, 'null'], format: date-time }
+        gate: { type: string }
+        meal: { type: boolean }
+        exited: { type: boolean }
+        position: { type: [integer, 'null'] }
+        capacity: { type: [integer, 'null'] }
+        canPromote: { type: boolean }
+        review: { type: string }
+        reason: { type: string }
+        requestedByMe: { type: boolean }
+    StaffDevice:
+      type: object
+      required: [id, device, started, expires]
+      properties:
+        id: { type: string, format: uuid }
+        device: { type: string }
+        started: { type: string, format: date-time }
+        expires: { type: string, format: date-time }
     TekronAppConfig:
       type: object
       additionalProperties: true

@@ -104,6 +104,11 @@ model User {
   staffTaskActivity StaffTaskActivity[]
   assignedTasks StaffTask[] @relation("TaskAssignee")
   createdTasks StaffTask[] @relation("TaskCreator")
+  staffOperations     StaffOperation[]
+  operationReads      StaffOperationRead[]
+  deskActions         TekronDeskAction[]
+  entryReviews        TekronEntryReview[] @relation("EntryParticipant")
+  requestedReviews    TekronEntryReview[] @relation("EntryRequester")
 
   @@index([email])
   @@index([googleSub])
@@ -250,6 +255,7 @@ model Event {
   staffIncidents StaffIncident[]
   staffShifts StaffShift[]
   staffTasks StaffTask[]
+  entryReviews TekronEntryReview[]
 
   @@index([festId])
   @@index([departmentId])
@@ -329,6 +335,7 @@ model EventRegistration {
 
   emailDeliveries EmailDelivery[]
   registrationIntents RegistrationIntent[]
+  deskActions TekronDeskAction[]
 
   @@index([eventId, userId])
   @@index([userId])
@@ -1847,6 +1854,7 @@ model Fest {
   staffShiftAttendance StaffShiftAttendance[]
   staffShifts StaffShift[]
   staffTasks StaffTask[]
+  staffOperations StaffOperation[]
 
   @@map("fests")
 }
@@ -1868,6 +1876,7 @@ model Department {
   staffIncidents StaffIncident[]
   staffShifts StaffShift[]
   staffTasks StaffTask[]
+  staffOperations StaffOperation[]
 
   @@unique([festId, slug])
   @@map("departments")
@@ -1913,6 +1922,7 @@ model EventStaff {
   event       Event @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   user        User  @relation("EventStaffUser", fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   addedByUser User  @relation("EventStaffAddedBy", fields: [addedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  expiresAt  DateTime? @map("expires_at") @db.Timestamptz(6)
 
   @@unique([eventId, userId])
   @@index([userId])
@@ -2516,4 +2526,63 @@ model StaffTask {
   @@index([festId, assignedTo, status], map: "staff_tasks_fest_assigned_status_idx")
   @@index([festId, departmentId, status], map: "staff_tasks_fest_dept_status_idx")
   @@map("staff_tasks")
+}
+
+model StaffOperation {
+  id           String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  festId       String               @map("fest_id") @db.Uuid
+  departmentId String?              @map("department_id") @db.Uuid
+  authorId     String               @map("author_id") @db.Uuid
+  kind         String
+  title        String
+  detail       String
+  quantity     Int                  @default(0)
+  state        String               @default("OPEN")
+  version      Int                  @default(1)
+  createdAt    DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime             @default(now()) @map("updated_at") @db.Timestamptz(6)
+  fest         Fest                 @relation(fields: [festId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  department   Department?          @relation(fields: [departmentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  author       User                 @relation(fields: [authorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  reads        StaffOperationRead[]
+
+  @@index([festId, updatedAt(sort: Desc)], map: "staff_operations_fest_time")
+  @@map("staff_operations")
+}
+
+model StaffOperationRead {
+  operationId String         @map("operation_id") @db.Uuid
+  userId      String         @map("user_id") @db.Uuid
+  readAt      DateTime       @default(now()) @map("read_at") @db.Timestamptz(6)
+  operation   StaffOperation @relation(fields: [operationId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  user        User           @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([operationId, userId])
+  @@map("staff_operation_reads")
+}
+
+model TekronDeskAction {
+  registrationId String            @map("registration_id") @db.Uuid
+  action         String
+  actorId        String            @map("actor_id") @db.Uuid
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  registration   EventRegistration @relation(fields: [registrationId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  actor          User              @relation(fields: [actorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([registrationId, action])
+  @@map("tekron_desk_actions")
+}
+
+model TekronEntryReview {
+  eventId      String @map("event_id") @db.Uuid
+  participant  String @db.Uuid
+  requestedBy  String @map("requested_by") @db.Uuid
+  reason       String
+  status       String
+  event        Event  @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  attendee     User   @relation("EntryParticipant", fields: [participant], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  requester    User   @relation("EntryRequester", fields: [requestedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([eventId, participant])
+  @@map("tekron_entry_reviews")
 }

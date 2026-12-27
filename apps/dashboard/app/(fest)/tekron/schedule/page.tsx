@@ -112,7 +112,7 @@ export default async function TekronSchedulePage() {
       </div>
 
       {items.length === 0 ? (
-        <div className="mt-8 rounded-xl border border-zinc-800 bg-[#0b0f19] p-8 text-center">
+        <div className="mt-8 rounded-xl border border-zinc-800 bg-[var(--tekron-surface)] p-8 text-center">
           <p className="text-sm text-zinc-300">
             The published schedule will appear here once finalized by the Tekron team.
           </p>
@@ -128,7 +128,7 @@ export default async function TekronSchedulePage() {
           {Array.from(byDay.entries()).map(([day, dayItems]) => (
             <section key={day}>
               <h2 className="text-lg font-bold text-blue-400">{day}</h2>
-              <div className="mt-3 divide-y divide-zinc-800 rounded-xl border border-zinc-800 bg-[#0b0f19]">
+              <div className="mt-3 divide-y divide-zinc-800 rounded-xl border border-zinc-800 bg-[var(--tekron-surface)]">
                 {dayItems.map((item) => {
                   const start = item.startsAt || item.starts_at;
                   const end = item.endsAt || item.ends_at;

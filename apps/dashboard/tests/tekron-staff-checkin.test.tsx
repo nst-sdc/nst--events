@@ -37,6 +37,7 @@ describe('Tekron Staff Check-In Dashboard', () => {
       if (url.endsWith('/v1/fests/tekron')) {
         return new Response(JSON.stringify({ fest: { id: 'fest-1' } }), { status: 200 });
       }
+      if (url.includes('/v1/staff/me/roles')) return Response.json({ roles: [{ fest_role: 'SRC_2YR' }] });
       if (url.includes('/v1/staff/events')) {
         return new Response(
           JSON.stringify({
@@ -98,6 +99,7 @@ describe('Tekron Staff Check-In Dashboard', () => {
       if (url.endsWith('/v1/fests/tekron')) {
         return new Response(JSON.stringify({ fest: { id: 'fest-1' } }), { status: 200 });
       }
+      if (url.includes('/v1/staff/me/roles')) return Response.json({ roles: [{ fest_role: 'SRC_2YR' }] });
       if (url.includes('/v1/staff/events')) {
         return new Response(
           JSON.stringify({
@@ -178,6 +180,7 @@ describe('Tekron Staff Check-In Dashboard', () => {
         if (url.endsWith('/v1/fests/tekron')) {
           return new Response(JSON.stringify({ fest: { id: 'fest-1' } }), { status: 200 });
         }
+        if (url.includes('/v1/staff/me/roles')) return Response.json({ roles: [{ fest_role: 'SRC_2YR' }] });
         if (url.includes('/v1/staff/events')) {
           return new Response(JSON.stringify({ detail: 'Forbidden' }), { status: 403 });
         }
@@ -243,6 +246,7 @@ describe('Tekron Staff Check-In Dashboard', () => {
       if (url.endsWith('/v1/fests/tekron')) {
         return new Response(JSON.stringify({ fest: { id: 'fest-1' } }), { status: 200 });
       }
+      if (url.includes('/v1/staff/me/roles')) return Response.json({ roles: [{ fest_role: 'SRC_2YR' }] });
       if (url.includes('/v1/staff/events')) {
         return new Response(
           JSON.stringify({
@@ -318,6 +322,7 @@ describe('Tekron Staff Check-In Dashboard', () => {
         if (url.endsWith('/v1/fests/tekron')) {
           return new Response(JSON.stringify({ fest: { id: 'fest-1' } }), { status: 200 });
         }
+        if (url.includes('/v1/staff/me/roles')) return Response.json({ roles: [{ fest_role: 'SRC_2YR' }] });
         if (url.includes('/v1/staff/events')) {
           return new Response(
             JSON.stringify({ events: [{ id: 'ev-1', title: 'Hackathon', start_time: '2027-01-29T09:00:00Z' }] }),

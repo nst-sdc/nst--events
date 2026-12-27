@@ -4,7 +4,8 @@ import React from 'react';
 import { render, screen, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import AdminTrafficSecurityPage, { sanitizeCsvField } from '../app/(app)/admin/traffic-security/page';
+import AdminTrafficSecurityPage from '../app/(app)/admin/traffic-security/page';
+import { sanitizeCsvField } from '../app/(app)/admin/traffic-security/csv';
 import * as currentUserHook from '../hooks/useCurrentUser';
 import * as trafficSecurityHook from '../hooks/useAdminTrafficSecurity';
 

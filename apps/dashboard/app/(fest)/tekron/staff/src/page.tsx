@@ -1,5 +1,6 @@
 'use client';
 
+import {downloadReport} from '@/lib/tekron-csv';
 import Link from 'next/link';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { TekronAuthButton } from '../../../../../components/tekron/TekronAuthButton';
@@ -159,7 +160,7 @@ export default function SRCCommandCentrePage() {
       setState('ready');
 
       const [audRes, supRes] = await Promise.all([
-        tekronFetch('/v1/staff/audit-logs'),
+        tekronFetch(`/v1/staff/audit-logs?festId=${encodeURIComponent(json.festId)}`),
         tekronFetch(`/v1/staff/support/tickets?festId=${json.festId}`),
       ]);
       if (audRes.ok) {
@@ -184,6 +185,12 @@ export default function SRCCommandCentrePage() {
     }, 0);
     return () => window.clearTimeout(id);
   }, [loadOverview]);
+
+  useEffect(() => {
+    if(state!=='ready'||refreshing||editingEvent)return;
+    const timer=setInterval(()=>{if(!document.hidden && navigator.onLine)void loadOverview(true)},30000);
+    return ()=>clearInterval(timer);
+  },[state,refreshing,editingEvent,loadOverview]);
 
   const filteredEvents = useMemo(() => {
     const list = data?.events || [];
@@ -227,7 +234,13 @@ export default function SRCCommandCentrePage() {
 
   const handleSaveTimings = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingEvent) return;
+    if (!editingEvent || savingTiming) return;
+    const startTime = toISOOrNull(newStart);
+    const endTime = toISOOrNull(newEnd);
+    if (!startTime || !endTime || endTime <= startTime || reason.trim().length < 3) {
+      setTimingMsg('Choose an end time after the start and enter a reason of at least three characters.');
+      return;
+    }
     setSavingTiming(true);
     setTimingMsg(null);
     try {
@@ -235,8 +248,8 @@ export default function SRCCommandCentrePage() {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          startTime: toISOOrNull(newStart),
-          endTime: toISOOrNull(newEnd),
+          startTime,
+          endTime,
           reason: reason.trim(),
         }),
       });
@@ -247,6 +260,8 @@ export default function SRCCommandCentrePage() {
       }
       setEditingEvent(null);
       await loadOverview(true);
+    } catch {
+      setTimingMsg('Unable to confirm the timing change. Refresh the schedule before retrying.');
     } finally {
       setSavingTiming(false);
     }
@@ -254,7 +269,7 @@ export default function SRCCommandCentrePage() {
 
   if (state === 'loading') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-12 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-12 text-slate-100">
         <div className="mx-auto max-w-7xl space-y-4">
           <div className="h-10 w-64 animate-pulse rounded bg-slate-800/80" />
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -269,7 +284,7 @@ export default function SRCCommandCentrePage() {
 
   if (state === 'unauthenticated') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-lg space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-8 text-center">
           <h1 className="text-2xl font-bold">SRC Command Centre</h1>
           <p className="text-sm text-slate-400">Sign in with your Google account to access fest-wide operations.</p>
@@ -281,7 +296,7 @@ export default function SRCCommandCentrePage() {
 
   if (state === 'forbidden') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-lg space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-8 text-center">
           <h1 className="text-xl font-bold text-amber-200">SRC Access Required</h1>
           <p className="text-sm text-slate-300">
@@ -298,7 +313,7 @@ export default function SRCCommandCentrePage() {
 
   if (state === 'error' || !data) {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-lg space-y-3 rounded-2xl border border-red-500/40 bg-red-500/10 p-8 text-center">
           <h1 className="text-xl font-bold text-red-200">Unable to Load Command Centre</h1>
           <p className="text-sm text-slate-300">{error || 'Unexpected error occurred.'}</p>
@@ -327,7 +342,7 @@ export default function SRCCommandCentrePage() {
   ];
 
   return (
-    <main className="min-h-screen bg-[#060b16] px-4 py-8 text-slate-100 sm:px-6 lg:px-8">
+    <main className="bg-[var(--tekron-canvas)] px-4 py-8 text-slate-100 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-7xl space-y-8">
         {/* Header */}
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-6">
@@ -337,7 +352,7 @@ export default function SRCCommandCentrePage() {
             </Link>
             <h1 className="mt-1 text-3xl font-extrabold tracking-tight text-white">SRC Command Centre</h1>
             <p className="mt-1 text-xs text-slate-400">
-              {data.festName} • Last refreshed {formatDateTime(data.refreshedAt)}
+              {data.festName} • Auto-refresh every 30s • Last refreshed {formatDateTime(data.refreshedAt)}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -466,6 +481,10 @@ export default function SRCCommandCentrePage() {
         <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-lg font-bold text-white">Live Event Operations</h2>
+            <button className="rounded-lg border border-slate-600 p-2 text-sm" onClick={()=>downloadReport('attendance',[
+              ['Event','Department','Registered','Checked in','Capacity','Start'],
+              ...filteredEvents.map(e=>[e.title,e.departmentName,e.registrationCount,e.checkedInCount,e.maxCapacity,e.startTime])
+            ])}>Export filtered CSV</button>
             <div className="flex flex-wrap gap-2">
               <input
                 type="search"
@@ -563,6 +582,7 @@ export default function SRCCommandCentrePage() {
                       <td className="px-4 py-3 text-slate-200">
                         {ev.registrationCount}
                         {ev.maxCapacity ? ` / ${ev.maxCapacity}` : ''}
+                        {ev.maxCapacity && ev.registrationCount >= ev.maxCapacity * 0.9 ? <span className="block text-xs text-amber-300">{ev.registrationCount>=ev.maxCapacity?'Registration capacity reached':'Over 90% registered'}</span> : null}
                       </td>
                       <td className="px-4 py-3 text-slate-200">
                         {ev.checkedInCount} ({ev.attendancePercent}%)
@@ -730,7 +750,7 @@ export default function SRCCommandCentrePage() {
 
       {/* Restricted Timing-Change Modal */}
       {editingEvent && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+        <div role="dialog" aria-modal="true" aria-label="Change Event Timings" className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <form
             onSubmit={handleSaveTimings}
             className="w-full max-w-md space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-6"

@@ -121,6 +121,11 @@ func TestSupportTicketConversationAuthOrderingAndAudit(t *testing.T) {
 	}
 	ticketID = created.ID
 
+	inbox := doReq(&staffA, http.MethodGet, "/staff/support/tickets?festId="+festA.String(), "")
+	if inbox.Code != http.StatusOK || !strings.Contains(inbox.Body.String(), `"body":"Initial issue"`) {
+		t.Fatalf("missing original message in staff inbox: %d %s", inbox.Code, inbox.Body.String())
+	}
+
 	// 2. Empty & oversized replies are rejected with 400.
 	if rec := doReq(nil, http.MethodPost, "/support/tickets/"+created.AccessToken+"/messages", `{"body":"   "}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for empty participant reply, got %d", rec.Code)

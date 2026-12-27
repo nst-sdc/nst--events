@@ -416,7 +416,7 @@ export default function TekronParticipantDashboardPage() {
         </div>
 
         {loading ? (
-          <div className="rounded-xl border border-zinc-800 bg-[#0b0f19] p-10 text-center text-sm text-zinc-400">
+          <div className="rounded-xl border border-zinc-800 bg-[var(--tekron-surface)] p-10 text-center text-sm text-zinc-400">
             {viewState === 'AUTHENTICATION_CHECKING'
               ? 'Verifying your Google session…'
               : 'Loading your participant profile, registrations, tickets, points, and certificates…'}
@@ -434,7 +434,7 @@ export default function TekronParticipantDashboardPage() {
             </button>
           </div>
         ) : unauthenticated ? (
-          <div className="rounded-2xl border border-zinc-800 bg-[#0b0f19] p-10 text-center">
+          <div className="rounded-2xl border border-zinc-800 bg-[var(--tekron-surface)] p-10 text-center">
             <h2 className="text-xl font-bold text-white">Sign in to view your Tekron pass</h2>
             <p className="mt-2 text-sm text-zinc-400">
               Sign in with Google to access your profile, event QR passes, team join codes,
@@ -457,17 +457,17 @@ export default function TekronParticipantDashboardPage() {
 
             {/* KPI Summary Row */}
             <div className="grid gap-4 sm:grid-cols-3">
-              <div className="rounded-xl border border-zinc-800 bg-[#0b0f19] p-4">
+              <div className="rounded-xl border border-zinc-800 bg-[var(--tekron-surface)] p-4">
                 <p className="text-xs text-zinc-400">Confirmed Passes</p>
                 <p className="mt-1 text-2xl font-extrabold text-white">{confirmedRegs.length}</p>
               </div>
-              <div className="rounded-xl border border-zinc-800 bg-[#0b0f19] p-4">
+              <div className="rounded-xl border border-zinc-800 bg-[var(--tekron-surface)] p-4">
                 <p className="text-xs text-zinc-400">Needs Attention</p>
                 <p className="mt-1 text-2xl font-extrabold text-amber-400">
                   {pendingPayments.length + waitlistedRegs.length + (needsProfile ? 1 : 0) + (needsTerms ? 1 : 0)}
                 </p>
               </div>
-              <div className="rounded-xl border border-zinc-800 bg-[#0b0f19] p-4">
+              <div className="rounded-xl border border-zinc-800 bg-[var(--tekron-surface)] p-4">
                 <p className="text-xs text-zinc-400">Total Tekron Points</p>
                 <p className="mt-1 text-2xl font-extrabold text-blue-400">{totalPoints} pts</p>
               </div>
@@ -530,7 +530,7 @@ export default function TekronParticipantDashboardPage() {
             {/* Tab Content */}
             {activeTab === 'overview' && (
               <div className="grid gap-6 md:grid-cols-2">
-                <section className="rounded-xl border border-zinc-800 bg-[#0b0f19] p-5">
+                <section className="rounded-xl border border-zinc-800 bg-[var(--tekron-surface)] p-5">
                   <h2 className="text-base font-bold text-white">Next Upcoming Event</h2>
                   {nextUpcoming ? (
                     <div className="mt-3 space-y-2 text-sm">
@@ -574,7 +574,7 @@ export default function TekronParticipantDashboardPage() {
                   )}
                 </section>
 
-                <section className="rounded-xl border border-zinc-800 bg-[#0b0f19] p-5">
+                <section className="rounded-xl border border-zinc-800 bg-[var(--tekron-surface)] p-5">
                   <h2 className="text-base font-bold text-white">Quick Access</h2>
                   <div className="mt-3 grid gap-2 sm:grid-cols-2 text-xs">
                     <button
@@ -628,7 +628,7 @@ export default function TekronParticipantDashboardPage() {
                   </div>
                 )}
                 {registrations.length === 0 ? (
-                  <div className="rounded-xl border border-zinc-800 bg-[#0b0f19] p-8 text-center text-sm text-zinc-400">
+                  <div className="rounded-xl border border-zinc-800 bg-[var(--tekron-surface)] p-8 text-center text-sm text-zinc-400">
                     No registrations yet.{' '}
                     <Link href="/tekron" className="text-blue-400 hover:underline">
                       Explore Events →
@@ -639,7 +639,7 @@ export default function TekronParticipantDashboardPage() {
                     {registrations.map((reg) => (
                       <div
                         key={reg.id}
-                        className="flex flex-col justify-between rounded-xl border border-zinc-800 bg-[#0b0f19] p-5"
+                        className="flex flex-col justify-between rounded-xl border border-zinc-800 bg-[var(--tekron-surface)] p-5"
                       >
                         <div>
                           <div className="flex items-start justify-between gap-2">
@@ -846,13 +846,13 @@ export default function TekronParticipantDashboardPage() {
             {activeTab === 'tickets' && (
               <section>
                 {confirmedRegs.length === 0 ? (
-                  <div className="rounded-xl border border-zinc-800 bg-[#0b0f19] p-8 text-center text-sm text-zinc-400">
+                  <div className="rounded-xl border border-zinc-800 bg-[var(--tekron-surface)] p-8 text-center text-sm text-zinc-400">
                     Confirmed digital passes will appear here once your registration is confirmed.
                   </div>
                 ) : (
                   <div className="grid gap-4 md:grid-cols-2">
                     {confirmedRegs.map((reg) => (
-                      <div key={reg.id} className="rounded-xl border border-blue-500/30 bg-[#0b0f19] p-5">
+                      <div key={reg.id} className="rounded-xl border border-blue-500/30 bg-[var(--tekron-surface)] p-5">
                         <p className="text-xs font-semibold uppercase tracking-wider text-blue-400">
                           {reg.checkedInAt ? 'Attended' : 'Active Pass'}
                         </p>
@@ -884,7 +884,7 @@ export default function TekronParticipantDashboardPage() {
             {activeTab === 'schedule' && (
               <section className="space-y-6">
                 {scheduleByDay.size === 0 ? (
-                  <div className="rounded-xl border border-zinc-800 bg-[#0b0f19] p-8 text-center text-sm text-zinc-400">
+                  <div className="rounded-xl border border-zinc-800 bg-[var(--tekron-surface)] p-8 text-center text-sm text-zinc-400">
                     Your personal event schedule will appear here after you register for events.
                   </div>
                 ) : (
@@ -911,7 +911,7 @@ export default function TekronParticipantDashboardPage() {
                     {Array.from(scheduleByDay.entries()).map(([day, items]) => (
                       <div key={day}>
                         <h3 className="text-sm font-bold text-blue-400">{day}</h3>
-                        <div className="mt-2 divide-y divide-zinc-800 rounded-xl border border-zinc-800 bg-[#0b0f19]">
+                        <div className="mt-2 divide-y divide-zinc-800 rounded-xl border border-zinc-800 bg-[var(--tekron-surface)]">
                           {items.map((item) => {
                             const overlaps = scheduleConflicts[item.id] ?? [];
                             return (
@@ -969,7 +969,7 @@ export default function TekronParticipantDashboardPage() {
 
             {activeTab === 'achievements' && (
               <div className="grid gap-6 md:grid-cols-2">
-                <section className="rounded-xl border border-zinc-800 bg-[#0b0f19] p-5">
+                <section className="rounded-xl border border-zinc-800 bg-[var(--tekron-surface)] p-5">
                   <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
                     <h2 className="text-lg font-bold text-white">My Points</h2>
                     <div className="flex items-center gap-2">
@@ -1003,7 +1003,7 @@ export default function TekronParticipantDashboardPage() {
                   )}
                 </section>
 
-                <section className="rounded-xl border border-zinc-800 bg-[#0b0f19] p-5">
+                <section className="rounded-xl border border-zinc-800 bg-[var(--tekron-surface)] p-5">
                   <h2 className="border-b border-zinc-800 pb-3 text-lg font-bold text-white">
                     My Certificates ({certificates.length})
                   </h2>
@@ -1066,7 +1066,7 @@ export default function TekronParticipantDashboardPage() {
                   }
                 />
               ) : (
-                <section className="rounded-xl border border-zinc-800 bg-[#0b0f19] p-6 text-center">
+                <section className="rounded-xl border border-zinc-800 bg-[var(--tekron-surface)] p-6 text-center">
                   <p className="text-sm text-zinc-300">
                     Complete onboarding first to create your permanent Tekron profile.
                   </p>

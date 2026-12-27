@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { tekronFetch } from '@/lib/tekron-fetch';
 
@@ -104,6 +104,7 @@ export default function StaffIncidentsPage() {
   const [showReport, setShowReport] = useState(false);
   const [selected, setSelected] = useState<Incident | null>(null);
   const [timeline, setTimeline] = useState<ActivityEntry[]>([]);
+  const [creating, setCreating] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [roster, setRoster] = useState<StaffRosterMember[]>([]);
   const [eventOptions, setEventOptions] = useState<EventOption[]>([]);
@@ -119,15 +120,20 @@ export default function StaffIncidentsPage() {
     departmentId: '', eventId: '', location: '',
   });
 
+  const loadVersion = useRef(0);
+  const detailVersion = useRef(0);
   const loadData = useCallback(async (nextTab: 'all' | 'mine'): Promise<Incident[]> => {
+    const version = ++loadVersion.current;
     setError(null);
     let nextIncidents: Incident[] = [];
     try {
       const ovRes = await tekronFetch('/v1/staff/incidents/overview?festSlug=tekron');
+      if (version !== loadVersion.current) return nextIncidents;
       if (ovRes.status === 401) { setState('unauthenticated'); return nextIncidents; }
       if (ovRes.status === 403) { setState('forbidden'); return nextIncidents; }
       if (!ovRes.ok) { setState('error'); setError('Unable to load incidents.'); return nextIncidents; }
       const ov: IncidentOverview = await ovRes.json();
+      if (version !== loadVersion.current) return nextIncidents;
       setOverview(ov);
 
       const effectiveTab = ov.canManage ? nextTab : 'mine';
@@ -139,11 +145,18 @@ export default function StaffIncidentsPage() {
       if (deptF.trim()) p.set('departmentId', deptF.trim());
 
       const listRes = await tekronFetch(`/v1/staff/incidents?${p.toString()}`);
-      if (listRes.ok) {
-        const j = await listRes.json();
-        nextIncidents = Array.isArray(j?.incidents) ? j.incidents : [];
-        setIncidents(nextIncidents);
+      if (version !== loadVersion.current) return nextIncidents;
+      if (!listRes.ok) {
+        const problem = await listRes.json().catch(() => null);
+        if (version !== loadVersion.current) return nextIncidents;
+        setState(listRes.status === 401 ? 'unauthenticated' : listRes.status === 403 ? 'forbidden' : 'error');
+        setError(problem?.detail || 'Unable to load incidents.');
+        return nextIncidents;
       }
+      const list = await listRes.json();
+      if (version !== loadVersion.current) return nextIncidents;
+      nextIncidents = Array.isArray(list?.incidents) ? list.incidents : [];
+      setIncidents(nextIncidents);
 
       if (ov.canManage && ov.festId) {
         setRosterState('loading');
@@ -216,8 +229,10 @@ export default function StaffIncidentsPage() {
         }
       }
 
+      if (version !== loadVersion.current) return nextIncidents;
       setState('ready');
     } catch {
+      if (version !== loadVersion.current) return nextIncidents;
       setState('error');
       setError('Network error while loading incidents.');
     }
@@ -232,10 +247,14 @@ export default function StaffIncidentsPage() {
   const openTimeline = async (inc: Incident) => {
     setSelected(inc);
     setTimeline([]);
-    const res = await tekronFetch(`/v1/staff/incidents/${inc.id}/activity`);
-    if (res.ok) {
-      const j = await res.json();
-      setTimeline(Array.isArray(j?.activity) ? j.activity : []);
+    const version = ++detailVersion.current;
+    try {
+      const res = await tekronFetch(`/v1/staff/incidents/${inc.id}/activity`);
+      if (!res.ok) throw new Error('History unavailable');
+      const data = await res.json();
+      if (version === detailVersion.current) setTimeline(Array.isArray(data?.activity) ? data.activity : []);
+    } catch {
+      if (version === detailVersion.current) setError('Unable to load incident history.');
     }
   };
 
@@ -283,10 +302,19 @@ export default function StaffIncidentsPage() {
       const res = await tekronFetch(`/v1/staff/incidents/${inc.id}/assign`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ assignedTo: selectedUserId }),
+        body: JSON.stringify({ assignedTo: selectedUserId, version: inc.version }),
       });
       if (!res.ok) {
         const b = await res.json().catch(() => ({}));
+        if (res.status === 409 && b?.code === 'VERSION_CONFLICT') {
+          setSelected(null);
+          await loadData(tab);
+          setAssignDrafts((prev) => {
+            const next = { ...prev };
+            delete next[inc.id];
+            return next;
+          });
+        }
         setError(b?.detail || 'Failed to assign incident.');
         return;
       }
@@ -297,7 +325,7 @@ export default function StaffIncidentsPage() {
         await openTimeline(fresh ?? inc);
       }
     } catch {
-      setError('Network error while assigning incident.');
+      setError('Network error while updating the incident. Please refresh before retrying.');
     } finally {
       setBusyId(null);
     }
@@ -311,29 +339,37 @@ export default function StaffIncidentsPage() {
       setError('Please select a department before submitting the incident.');
       return;
     }
-    const res = await tekronFetch('/v1/staff/incidents', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        festSlug: 'tekron',
-        title: form.title.trim(),
-        description: form.description.trim(),
-        category: form.category,
-        severity: form.severity,
-        departmentId: form.departmentId.trim(),
-        eventId: form.eventId.trim() || null,
-        location: form.location.trim() || null,
-      }),
-    });
-    if (!res.ok) {
-      const b = await res.json().catch(() => ({}));
-      setError(b?.detail || 'Failed to report incident.');
-      return;
+    if (creating) return;
+    setCreating(true);
+    try {
+      const res = await tekronFetch('/v1/staff/incidents', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          festSlug: 'tekron',
+          title: form.title.trim(),
+          description: form.description.trim(),
+          category: form.category,
+          severity: form.severity,
+          departmentId: form.departmentId.trim(),
+          eventId: form.eventId.trim() || null,
+          location: form.location.trim() || null,
+        }),
+      });
+      if (!res.ok) {
+        const b = await res.json().catch(() => ({}));
+        setError(b?.detail || 'Failed to report incident.');
+        return;
+      }
+      setNotice('Incident reported.');
+      setShowReport(false);
+      setForm({ title: '', description: '', category: 'TECHNICAL', severity: 'MEDIUM', departmentId: '', eventId: '', location: '' });
+      await loadData(tab);
+    } catch {
+      setError('Network error. Check the list before submitting again.');
+    } finally {
+      setCreating(false);
     }
-    setNotice('Incident reported.');
-    setShowReport(false);
-    setForm({ title: '', description: '', category: 'TECHNICAL', severity: 'MEDIUM', departmentId: '', eventId: '', location: '' });
-    await loadData(tab);
   };
 
   const handleUpdate = async (inc: Incident, patch: Record<string, unknown>) => {
@@ -357,6 +393,8 @@ export default function StaffIncidentsPage() {
         const fresh = refreshed.find((item) => item.id === inc.id);
         await openTimeline(fresh ?? inc);
       }
+    } catch {
+      setError('Network error while updating the incident. Please refresh before retrying.');
     } finally {
       setBusyId(null);
     }
@@ -364,7 +402,7 @@ export default function StaffIncidentsPage() {
 
   if (state === 'loading') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-12 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-12 text-slate-100">
         <div className="mx-auto max-w-6xl space-y-4">
           <div className="h-9 w-64 animate-pulse rounded bg-slate-800/80" />
           <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -377,7 +415,7 @@ export default function StaffIncidentsPage() {
 
   if (state === 'unauthenticated') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-md space-y-4 rounded-2xl border border-slate-800 bg-slate-900/80 p-8 text-center">
           <h1 className="text-xl font-bold text-white">Sign in required</h1>
           <Link href="/tekron/sign-in?returnTo=/tekron/staff/incidents" className="inline-block rounded-lg bg-rose-500 px-5 py-2.5 text-sm font-bold text-white">
@@ -390,7 +428,7 @@ export default function StaffIncidentsPage() {
 
   if (state === 'forbidden') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-md space-y-4 rounded-2xl border border-rose-500/30 bg-slate-900/80 p-8 text-center">
           <h1 className="text-xl font-bold text-white">Staff Access Required</h1>
           <p className="text-sm text-slate-400">You are not an active Tekron staff member for this fest.</p>
@@ -399,8 +437,17 @@ export default function StaffIncidentsPage() {
     );
   }
 
+  if (state === 'error') {
+    return (
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-center text-slate-100">
+        <p role="alert">{error}</p>
+        <button type="button" onClick={() => void loadData(tab)} className="mt-4 rounded-lg bg-blue-600 px-4 py-2">Retry</button>
+      </main>
+    );
+  }
+
   return (
-    <main className="min-h-screen bg-[#060b16] px-4 py-8 text-slate-100 sm:px-6">
+    <main className="bg-[var(--tekron-canvas)] px-4 py-8 text-slate-100 sm:px-6">
       <div className="mx-auto max-w-6xl space-y-5">
         <header className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -461,7 +508,7 @@ export default function StaffIncidentsPage() {
                 aria-label="Department"
                 value={form.departmentId}
                 disabled={overview?.canManage && (rosterState === 'loading' || (departments.length === 0 && rosterState === 'error'))}
-                onChange={(e) => setForm({ ...form, departmentId: e.target.value })}
+                onChange={(e) => setForm({ ...form, departmentId: e.target.value, eventId: '' })}
                 className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white disabled:opacity-60"
               >
                 <option value="">
@@ -515,7 +562,7 @@ export default function StaffIncidentsPage() {
               onChange={(e) => setForm({ ...form, description: e.target.value })}
               className="sm:col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" rows={3} />
             <div className="sm:col-span-2 flex justify-end">
-              <button type="submit" className="rounded-lg bg-rose-600 px-5 py-2 text-sm font-bold text-white hover:bg-rose-500">
+              <button type="submit" disabled={creating} className="rounded-lg bg-rose-600 px-5 py-2 text-sm font-bold text-white hover:bg-rose-500">
                 Submit Report
               </button>
             </div>
@@ -616,7 +663,7 @@ export default function StaffIncidentsPage() {
                     <select
                       aria-label={`Assign staff for ${inc.title}`}
                       value={assignDrafts[inc.id] ?? inc.assignedTo ?? ''}
-                      disabled={busyId === inc.id || rosterState === 'loading' || rosterState === 'error' || eligibleMembers.length === 0}
+                      disabled={Boolean(busyId) || rosterState === 'loading' || rosterState === 'error' || eligibleMembers.length === 0}
                       onChange={(e) => setAssignDrafts((prev) => ({ ...prev, [inc.id]: e.target.value }))}
                       className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-100 disabled:opacity-60"
                     >
@@ -636,7 +683,7 @@ export default function StaffIncidentsPage() {
                       ))}
                     </select>
                     <button
-                      disabled={busyId === inc.id || rosterState !== 'ready' || eligibleMembers.length === 0}
+                      disabled={Boolean(busyId) || rosterState !== 'ready' || eligibleMembers.length === 0}
                       type="button"
                       onClick={() => void handleAssign(inc)}
                       className="rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1 text-xs font-bold text-violet-200 disabled:opacity-50"
@@ -644,13 +691,13 @@ export default function StaffIncidentsPage() {
                       Assign
                     </button>
                     {inc.status === 'OPEN' && (
-                      <button disabled={busyId === inc.id} type="button" onClick={() => void handleUpdate(inc, { status: 'ACKNOWLEDGED' })}
+                      <button disabled={Boolean(busyId)} type="button" onClick={() => void handleUpdate(inc, { status: 'ACKNOWLEDGED' })}
                         className="rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-xs font-bold text-cyan-200 disabled:opacity-50">
                         Acknowledge
                       </button>
                     )}
                     {(inc.status === 'OPEN' || inc.status === 'ACKNOWLEDGED') && (
-                      <button disabled={busyId === inc.id} type="button" onClick={() => void handleUpdate(inc, { status: 'IN_PROGRESS' })}
+                      <button disabled={Boolean(busyId)} type="button" onClick={() => void handleUpdate(inc, { status: 'IN_PROGRESS' })}
                         className="rounded-lg border border-blue-500/40 bg-blue-500/15 px-2.5 py-1 text-xs font-bold text-blue-200 disabled:opacity-50">
                         Start
                       </button>
@@ -659,7 +706,7 @@ export default function StaffIncidentsPage() {
                       <select
                         aria-label={`Severity for ${inc.title}`}
                         value={severityDrafts[inc.id] ?? inc.severity}
-                        disabled={busyId === inc.id}
+                        disabled={Boolean(busyId)}
                         onChange={(e) => {
                           const nextSev = e.target.value;
                           setSeverityDrafts((prev) => ({ ...prev, [inc.id]: nextSev }));
@@ -683,7 +730,7 @@ export default function StaffIncidentsPage() {
                           className="w-36 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100"
                         />
                         <button
-                          disabled={busyId === inc.id}
+                          disabled={Boolean(busyId)}
                           type="button"
                           onClick={() => {
                             const note = (resolutionDrafts[inc.id] || '').trim();
@@ -700,14 +747,14 @@ export default function StaffIncidentsPage() {
                       </>
                     )}
                     {inc.status === 'RESOLVED' && (
-                      <button disabled={busyId === inc.id} type="button" onClick={() => void handleUpdate(inc, { status: 'CLOSED' })}
+                      <button disabled={Boolean(busyId)} type="button" onClick={() => void handleUpdate(inc, { status: 'CLOSED' })}
                         className="rounded-lg border border-slate-600 bg-slate-800 px-2.5 py-1 text-xs font-bold text-slate-200 disabled:opacity-50">
                         Close
                       </button>
                     )}
                     {inc.status !== 'RESOLVED' && inc.status !== 'CLOSED' && inc.escalatedToRole !== 'SRC' && (
                       <button
-                        disabled={busyId === inc.id}
+                        disabled={Boolean(busyId)}
                         type="button"
                         onClick={() => void handleUpdate(inc, { escalatedToRole: 'SRC' })}
                         className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-xs font-bold text-rose-200 disabled:opacity-50"
@@ -723,8 +770,8 @@ export default function StaffIncidentsPage() {
         </div>
 
         {selected && (
-          <div className="fixed inset-0 z-50 flex justify-end bg-black/60">
-            <div className="h-full w-full max-w-md overflow-y-auto border-l border-slate-800 bg-[#0b1222] p-6 space-y-4">
+          <div role="dialog" aria-modal="true" aria-label={selected.title} className="fixed inset-0 z-50 flex justify-end bg-black/60">
+            <div className="h-full w-full max-w-md overflow-y-auto border-l border-slate-800 bg-[var(--tekron-surface)] p-6 space-y-4">
               <div className="flex items-start justify-between">
                 <div>
                   <h2 className="text-lg font-bold text-white">{selected.title}</h2>

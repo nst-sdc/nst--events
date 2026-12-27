@@ -1,5 +1,6 @@
 'use client';
 
+import {downloadReport} from '@/lib/tekron-csv';
 import Link from 'next/link';
 import React, { useCallback, useEffect, useState } from 'react';
 import { API_BASE_URL } from '../../../../../lib/api';
@@ -36,12 +37,14 @@ export default function TekronStaffPaymentsPage() {
   const [forbidden, setForbidden] = useState(false);
   const [unauthenticated, setUnauthenticated] = useState(false);
 
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(() => typeof window==='undefined'?'':new URLSearchParams(window.location.search).get('q')??'');
   const [statusFilter, setStatusFilter] = useState('');
   const [reloadTick, setReloadTick] = useState(0);
 
   const loadPayments = useCallback(() => {
     setLoading(true);
+    setPayments([]);
+    setError(null);
     setReloadTick((t) => t + 1);
   }, []);
 
@@ -55,10 +58,12 @@ export default function TekronStaffPaymentsPage() {
       .then(async (res) => {
         if (!active) return;
         if (res.status === 401) {
+          setForbidden(false);
           setUnauthenticated(true);
           return;
         }
         if (res.status === 403) {
+          setUnauthenticated(false);
           setForbidden(true);
           return;
         }
@@ -90,7 +95,7 @@ export default function TekronStaffPaymentsPage() {
   const pendingRefundCount = payments.filter((p) => p.status === 'REFUND_PENDING').length;
 
   return (
-    <main className="min-h-screen bg-zinc-950 px-6 py-10 text-zinc-100">
+    <main className="bg-[var(--tekron-canvas)] px-6 py-10 text-zinc-100">
       <div className="mx-auto max-w-6xl space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800 pb-5">
           <div>
@@ -152,17 +157,21 @@ export default function TekronStaffPaymentsPage() {
             </div>
 
             <div className="flex flex-wrap gap-3">
+              <button disabled={loading||!!error||!payments.length} className="rounded-lg border border-zinc-700 px-3 py-2 text-sm" onClick={()=>downloadReport('transactions',[
+                ['Event','Transaction','Order','Payment','Gateway','Status','Amount (paise)','Test','Created'],
+                ...payments.map(p=>[p.eventTitle,p.id,p.gatewayOrderId,p.gatewayPaymentId??'',p.gateway,p.status,p.amountPaise,p.isTest?'Yes':'No',p.createdAt])
+              ])}>Export visible CSV</button>
               <input
                 type="search"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => { setSearch(e.target.value); loadPayments(); }}
                 placeholder="Search participant name, email, or order ID…"
                 className="min-w-[240px] flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm text-white"
               />
               <select
                 aria-label="Filter by payment status"
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
+                onChange={(e) => { setStatusFilter(e.target.value); loadPayments(); }}
                 className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm text-white"
               >
                 <option value="">All Statuses</option>
@@ -178,7 +187,7 @@ export default function TekronStaffPaymentsPage() {
               <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-8 text-center text-sm text-zinc-400">
                 Loading payments…
               </div>
-            ) : payments.length === 0 ? (
+            ) : error ? null : payments.length === 0 ? (
               <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-8 text-center text-sm text-zinc-400">
                 No payment records match the current filters.
               </div>

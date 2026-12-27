@@ -973,7 +973,7 @@ CREATE FUNCTION public.can_checkin(p_event_id uuid) RETURNS boolean
       WHERE es.event_id = p_event_id
         AND es.user_id = NULLIF(current_setting('app.user_id', true), '')::uuid
         AND es.can_checkin = true
-        AND es.active = true
+        AND es.active = true AND (es.expires_at IS NULL OR es.expires_at>now())
     );
 $$;
 
@@ -1001,7 +1001,7 @@ CREATE FUNCTION public.can_manage_staff_incident(p_fest_id uuid, p_dept_id uuid,
       p_event_id IS NOT NULL
       AND EXISTS (
         SELECT 1 FROM public.fest_members fm
-        JOIN public.event_staff es ON es.user_id = fm.user_id AND es.event_id = p_event_id AND es.active = true
+        JOIN public.event_staff es ON es.user_id = fm.user_id AND es.event_id = p_event_id AND es.active = true AND (es.expires_at IS NULL OR es.expires_at>now())
         WHERE fm.fest_id = p_fest_id
           AND fm.user_id = NULLIF(current_setting('app.user_id', true), '')::uuid
           AND fm.active = true
@@ -1048,7 +1048,7 @@ CREATE FUNCTION public.can_report_staff_incident(p_fest_id uuid, p_dept_id uuid,
       p_event_id IS NOT NULL
       AND EXISTS (
         SELECT 1 FROM public.fest_members fm
-        JOIN public.event_staff es ON es.user_id = fm.user_id AND es.event_id = p_event_id AND es.active = true
+        JOIN public.event_staff es ON es.user_id = fm.user_id AND es.event_id = p_event_id AND es.active = true AND (es.expires_at IS NULL OR es.expires_at>now())
         WHERE fm.fest_id = p_fest_id
           AND fm.user_id = NULLIF(current_setting('app.user_id', true), '')::uuid
           AND fm.active = true
@@ -5003,6 +5003,21 @@ END;
 $$;
 
 --
+-- Name: tekron_check_entry_review(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_check_entry_review() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+ IF EXISTS(SELECT FROM public.tekron_entry_reviews WHERE event_id=NEW.event_id AND participant=NEW.user_id AND status='BLOCKED') THEN
+   RAISE EXCEPTION 'Entry restricted' USING ERRCODE='P1002';
+ END IF;
+ RETURN NEW;
+END $$;
+
+--
 -- Name: tekron_cleanup_expired_payment_reservations(integer, integer); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -5100,6 +5115,94 @@ CREATE FUNCTION public.tekron_clock_notice(starts timestamp with time zone, ends
 $$;
 
 --
+-- Name: tekron_desk_manager(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_desk_manager(ev uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT EXISTS (SELECT FROM public.events e JOIN public.fests f ON f.id=e.fest_id
+ JOIN public.fest_members m ON m.fest_id=e.fest_id
+ WHERE e.id=ev AND e.deleted_at IS NULL AND f.slug='tekron'
+ AND m.active AND m.user_id=public.current_user_id() AND
+ (m.fest_role IN ('SRC','SRC_1YR','SRC_2YR') OR (m.fest_role='HEAD' AND m.department_id=e.department_id)))
+$$;
+
+--
+-- Name: tekron_desk_record(uuid, uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_desk_record(ev uuid, reg uuid, op text) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE actor uuid:=public.current_user_id(); attendee public.event_registrations%ROWTYPE;
+ event_row public.events%ROWTYPE; category text;
+BEGIN
+ IF NOT public.tekron_desk_manager(ev) OR op NOT IN ('RESEND','EXIT','MEAL','PROMOTE') THEN RETURN false; END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended(ev::text,0));
+ SELECT * INTO event_row FROM public.events WHERE id=ev AND deleted_at IS NULL FOR NO KEY UPDATE;
+ IF NOT FOUND THEN RETURN false; END IF;
+ SELECT * INTO attendee FROM public.event_registrations WHERE id=reg AND event_id=ev AND deleted_at IS NULL AND user_id<>actor FOR UPDATE;
+ IF NOT FOUND THEN RETURN false; END IF;
+ IF op='PROMOTE' THEN
+  IF attendee.registration_status<>'WAITLISTED' OR attendee.team_id IS NOT NULL OR event_row.is_paid
+    OR event_row.registration_type<>'INDIVIDUAL' OR event_row.end_time<=now()
+    OR event_row.fest_visibility IS DISTINCT FROM 'PUBLISHED' OR event_row.state<>'PUBLISHED'
+    OR public.tekron_event_active_seat_count(ev)>=least(event_row.max_capacity,event_row.max_participants)
+    OR reg IS DISTINCT FROM (SELECT r.id FROM public.event_registrations r WHERE r.event_id=ev
+     AND r.registration_status='WAITLISTED' AND r.deleted_at IS NULL ORDER BY r.waitlist_position,r.registered_at,r.id LIMIT 1)
+  THEN RETURN false; END IF;
+  UPDATE public.event_registrations SET registration_status='REGISTERED',waitlist_position=NULL WHERE id=reg;
+  UPDATE public.events SET registration_count=(SELECT count(*) FROM public.event_registrations WHERE event_id=ev AND registration_status='REGISTERED' AND deleted_at IS NULL) WHERE id=ev;
+  category:='WAITLIST_PROMOTED';
+ ELSIF attendee.registration_status<>'REGISTERED' THEN RETURN false;
+ ELSIF op='RESEND' THEN category:='BOOKING_CONFIRMED';
+ ELSIF EXISTS(SELECT FROM public.tekron_desk_actions WHERE registration_id=reg AND action='EXIT' AND created_at>=attendee.checked_in_at) THEN RETURN false;
+ ELSIF attendee.checked_in_at IS NULL OR NOT EXISTS (SELECT FROM public.check_ins WHERE registration_id=reg AND event_id=ev) THEN RETURN false;
+ END IF;
+ INSERT INTO public.tekron_desk_actions(registration_id,action,actor_id) VALUES(reg,op,actor)
+ ON CONFLICT(registration_id,action) DO UPDATE SET created_at=now(),actor_id=excluded.actor_id
+ WHERE (excluded.action='RESEND' AND public.tekron_desk_actions.created_at<now()-interval '10 minutes')
+    OR (excluded.action='EXIT' AND public.tekron_desk_actions.created_at<attendee.checked_in_at);
+ IF NOT FOUND THEN
+  IF op='PROMOTE' THEN RAISE EXCEPTION 'Duplicate promotion'; END IF;
+  RETURN false;
+ END IF;
+ IF category IS NOT NULL THEN
+  INSERT INTO public.jobs(kind,payload) VALUES('email.send',jsonb_build_object('category',category,'registrationId',reg,'eventId',ev,'idempotencyKey',category||':'||reg||':'||gen_random_uuid()));
+ END IF;
+ INSERT INTO public.audit_logs(actor_id,action,entity_type,entity_id,new_state)
+ VALUES(actor,'STAFF_'||op,'EVENT_REGISTRATION',reg,jsonb_build_object('eventId',ev,'festId',event_row.fest_id));
+ RETURN true;
+END $$;
+
+--
+-- Name: tekron_desk_rows(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_desk_rows(ev uuid) RETURNS TABLE(reg uuid, participant text, ticket text, team text, status text, checked timestamp with time zone, gate text, meal boolean, departed boolean, position_no integer, capacity integer, can_promote boolean, review text, reason text, requested_by_me boolean)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT r.id,coalesce(u.full_name,'Participant'),coalesce(r.ticket_code,''),coalesce(t.name,''),
+ r.registration_status::text,r.checked_in_at,coalesce(c.device_id,''),a.registration_id IS NOT NULL,
+ x.registration_id IS NOT NULL,r.waitlist_position,least(e.max_capacity,e.max_participants),
+ NOT e.is_paid AND e.registration_type='INDIVIDUAL' AND r.team_id IS NULL,
+ coalesce(v.status,''),coalesce(v.reason,''),coalesce(v.requested_by=public.current_user_id(),false)
+ FROM public.event_registrations r JOIN public.events e ON e.id=r.event_id
+ JOIN public.users u ON u.id=r.user_id AND u.deleted_at IS NULL
+ LEFT JOIN public.tekron_entry_reviews v ON v.event_id=ev AND v.participant=r.user_id
+ LEFT JOIN public.teams t ON t.id=r.team_id AND t.event_id=ev
+ LEFT JOIN public.check_ins c ON c.registration_id=r.id AND c.event_id=ev
+ LEFT JOIN public.tekron_desk_actions a ON a.registration_id=r.id AND a.action='MEAL'
+ LEFT JOIN public.tekron_desk_actions x ON x.registration_id=r.id AND x.action='EXIT' AND x.created_at>=r.checked_in_at
+ WHERE r.event_id=ev AND r.deleted_at IS NULL AND public.tekron_desk_manager(ev)
+ ORDER BY r.waitlist_position NULLS LAST,r.registered_at,r.id
+$$;
+
+--
 -- Name: tekron_effective_state(public."TekronRegState", public."TekronEventVisibility", timestamp with time zone, timestamp with time zone, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -5114,6 +5217,22 @@ CREATE FUNCTION public.tekron_effective_state(configured public."TekronRegState"
     ELSE configured
   END
 $$;
+
+--
+-- Name: tekron_end_assignments(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_end_assignments() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+ IF OLD.active AND NOT EXISTS(SELECT FROM public.fest_members WHERE user_id=OLD.user_id AND fest_id=OLD.fest_id AND active) THEN
+   UPDATE public.event_staff s SET active=false,can_checkin=false,can_swag=false,updated_at=now()
+   FROM public.events e WHERE e.id=s.event_id AND e.fest_id=OLD.fest_id AND s.user_id=OLD.user_id AND s.active;
+ END IF;
+ RETURN NULL;
+END $$;
 
 --
 -- Name: tekron_event_active_seat_count(uuid); Type: FUNCTION; Schema: public; Owner: -
@@ -5323,7 +5442,7 @@ CREATE FUNCTION public.tekron_gate_allowed(ev uuid, op text) RETURNS boolean
   SELECT EXISTS (
     SELECT FROM public.events e JOIN public.users u ON u.id = public.current_user_id()
     LEFT JOIN public.fest_members m ON m.fest_id=e.fest_id AND m.user_id=u.id AND m.active
-    LEFT JOIN public.event_staff a ON a.event_id=e.id AND a.user_id=u.id AND a.active
+    LEFT JOIN public.event_staff a ON a.event_id=e.id AND a.user_id=u.id AND a.active AND (a.expires_at IS NULL OR a.expires_at>now())
     WHERE e.id=ev AND e.deleted_at IS NULL AND e.fest_id IS NOT NULL AND u.deleted_at IS NULL
       AND op IN ('scan','undo','swag') AND (
         u.global_role='PLATFORM_ADMIN' OR m.fest_role IN ('SRC','SRC_1YR','SRC_2YR')
@@ -5887,6 +6006,68 @@ CREATE FUNCTION public.tekron_notice_current(reg uuid, category text, source_id 
 $$;
 
 --
+-- Name: tekron_ops_notify(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_ops_notify() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE recipient uuid; heading text; destination text; managers boolean:=false;
+BEGIN
+ IF NOT EXISTS(SELECT FROM public.fests WHERE id=NEW.fest_id AND slug='tekron') THEN RETURN NEW; END IF;
+ IF TG_TABLE_NAME='staff_operations' THEN
+   destination:='/tekron/staff/operations';
+   IF TG_OP='UPDATE' THEN
+     IF NEW.state=OLD.state THEN RETURN NEW; END IF;
+     recipient:=NEW.author_id;
+     heading:='Request updated · '||NEW.state;
+   ELSE
+     managers:=NEW.kind IN ('HELP','BREAK','APPROVAL','REPLACEMENT');
+     IF NOT managers AND NEW.kind NOT IN ('NOTICE','URGENT') THEN RETURN NEW; END IF;
+     heading:='Staff · '||NEW.kind;
+   END IF;
+ ELSE
+   IF TG_OP='UPDATE' AND NEW.assigned_to IS NOT DISTINCT FROM OLD.assigned_to THEN RETURN NEW; END IF;
+   recipient:=NEW.assigned_to;
+   destination:=CASE WHEN TG_TABLE_NAME='staff_tasks' THEN '/tekron/staff/tasks' ELSE '/tekron/staff/shifts' END;
+   heading:=CASE WHEN TG_TABLE_NAME='staff_tasks' THEN 'Task assigned' ELSE 'Shift assigned' END;
+ END IF;
+ WITH audience AS (
+  SELECT DISTINCT m.user_id FROM public.fest_members m
+  WHERE m.active AND m.user_id IS NOT NULL AND m.fest_id=NEW.fest_id
+  AND ((recipient IS NOT NULL AND m.user_id=recipient) OR
+    (recipient IS NULL AND (m.fest_role IN ('SRC','SRC_1YR','SRC_2YR') OR
+     ((NEW.department_id IS NULL OR NEW.department_id=m.department_id)
+      AND (NOT managers OR (NEW.department_id IS NOT NULL AND m.fest_role IN ('HEAD','SUBHEAD')))))))
+ ), inserted AS (
+  INSERT INTO public.notifications(id,user_id,title,body,type,metadata,idempotency_key)
+  SELECT gen_random_uuid(),user_id,heading,CASE WHEN managers THEN 'Open staff operations to review.' ELSE NEW.title END,'TEKRON_STAFF',
+   jsonb_build_object('schema_version',1,'routing',jsonb_build_object('target',destination,'fallback','/tekron/staff')),
+   'ops:'||NEW.id||':'||NEW.version||':'||user_id FROM audience
+  ON CONFLICT (idempotency_key) DO NOTHING RETURNING id,user_id,idempotency_key
+ )
+ INSERT INTO public.notification_jobs(id,payload,idempotency_key)
+ SELECT gen_random_uuid(),jsonb_build_object('notification_id',i.id,'user_id',i.user_id),'job:'||i.idempotency_key
+ FROM inserted i WHERE NOT EXISTS(SELECT FROM public.notification_preferences p WHERE p.user_id=i.user_id AND NOT p.push_enabled)
+ ON CONFLICT (idempotency_key) DO NOTHING;
+ RETURN NEW;
+END $$;
+
+--
+-- Name: tekron_ops_scope(uuid, uuid, boolean); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_ops_scope(f uuid, d uuid, manager boolean) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT EXISTS (SELECT FROM public.fest_members m WHERE m.user_id=public.current_user_id()
+ AND m.fest_id=f AND m.active AND (m.fest_role IN ('SRC','SRC_1YR','SRC_2YR')
+ OR (NOT manager AND d IS NULL) OR (d=m.department_id AND (NOT manager OR m.fest_role IN ('HEAD','SUBHEAD')))))
+$$;
+
+--
 -- Name: tekron_payment_report(text, text, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -6017,6 +6198,35 @@ CREATE FUNCTION public.tekron_result_attendees(ev uuid) RETURNS TABLE(user_id uu
 $$;
 
 --
+-- Name: tekron_review_entry(uuid, uuid, text, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_review_entry(ev uuid, reg uuid, decision text, reason_text text) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE actor uuid:=public.current_user_id(); target uuid; previous public.tekron_entry_reviews%ROWTYPE;
+BEGIN
+ IF NOT public.tekron_desk_manager(ev) THEN RETURN false; END IF;
+ SELECT r.user_id INTO target FROM public.event_registrations r WHERE r.id=reg AND r.event_id=ev
+ AND r.user_id<>actor AND r.deleted_at IS NULL AND r.registration_status='REGISTERED' AND r.checked_in_at IS NULL FOR UPDATE;
+ IF NOT FOUND THEN RETURN false; END IF;
+ SELECT * INTO previous FROM public.tekron_entry_reviews WHERE event_id=ev AND participant=target FOR UPDATE;
+ IF decision='REQUEST_BLOCK' AND previous.status IS NULL AND char_length(btrim(reason_text)) BETWEEN 5 AND 400 THEN
+   INSERT INTO public.tekron_entry_reviews VALUES(ev,target,actor,btrim(reason_text),'PENDING');
+ ELSIF decision='APPROVE_BLOCK' AND previous.status='PENDING' AND previous.requested_by<>actor THEN
+   UPDATE public.tekron_entry_reviews SET status='BLOCKED' WHERE event_id=ev AND participant=target;
+ ELSIF decision='CLEAR_BLOCK' AND previous.status IS NOT NULL THEN
+   DELETE FROM public.tekron_entry_reviews WHERE event_id=ev AND participant=target;
+ ELSE RETURN false;
+ END IF;
+ INSERT INTO public.audit_logs(actor_id,action,entity_type,entity_id,previous_state,new_state)
+ VALUES(actor,'STAFF_'||decision,'EVENT_REGISTRATION',reg,jsonb_build_object('status',previous.status),
+ jsonb_build_object('eventId',ev,'reason',coalesce(previous.reason,reason_text)));
+ RETURN true;
+END $$;
+
+--
 -- Name: tekron_roster_phone(uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -6031,6 +6241,26 @@ CREATE FUNCTION public.tekron_roster_phone(member uuid) RETURNS text
         (a.fest_role IN ('HEAD','SUBHEAD') AND a.department_id=m.department_id AND m.active
           AND m.fest_role IN ('HEAD','SUBHEAD','VOLUNTEER'))));
 $$;
+
+--
+-- Name: tekron_set_gate_access(uuid, uuid, boolean, boolean, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_set_gate_access(ev uuid, target uuid, scan boolean, kit boolean, until_at timestamp with time zone) RETURNS TABLE(id uuid, can_checkin boolean, active boolean)
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE assignment uuid;
+BEGIN
+ IF scan IS NULL OR until_at<=now() THEN RETURN; END IF;
+ SELECT a.id INTO assignment FROM public.tekron_assign_gate(ev,target,scan) a;
+ IF NOT FOUND THEN RETURN; END IF;
+ RETURN QUERY UPDATE public.event_staff s SET can_swag=coalesce(kit,s.can_swag),expires_at=until_at
+ WHERE s.id=assignment RETURNING s.id,s.can_checkin,s.active;
+ INSERT INTO public.audit_logs(actor_id,action,entity_type,entity_id,new_state)
+ VALUES(public.current_user_id(),'STAFF_GATE_ACCESS','EVENT',ev,
+ jsonb_build_object('userId',target,'expiresAt',until_at,'canSwag',kit,'canCheckin',scan));
+END $$;
 
 --
 -- Name: tekron_sync_registration_count(uuid); Type: FUNCTION; Schema: public; Owner: -
@@ -6986,7 +7216,8 @@ CREATE TABLE public.event_staff (
     active boolean DEFAULT true NOT NULL,
     created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    can_swag boolean DEFAULT false NOT NULL
+    can_swag boolean DEFAULT false NOT NULL,
+    expires_at timestamp with time zone
 );
 
 --
@@ -7804,6 +8035,44 @@ CREATE TABLE public.staff_incidents (
 );
 
 --
+-- Name: staff_operation_reads; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.staff_operation_reads (
+    operation_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    read_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+ALTER TABLE ONLY public.staff_operation_reads FORCE ROW LEVEL SECURITY;
+
+--
+-- Name: staff_operations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.staff_operations (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    fest_id uuid NOT NULL,
+    department_id uuid,
+    author_id uuid NOT NULL,
+    kind text NOT NULL,
+    title text NOT NULL,
+    detail text NOT NULL,
+    quantity integer DEFAULT 0 NOT NULL,
+    state text DEFAULT 'OPEN'::text NOT NULL,
+    version integer DEFAULT 1 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT staff_operations_detail_check CHECK ((char_length(detail) <= 1200)),
+    CONSTRAINT staff_operations_kind_check CHECK ((kind = ANY (ARRAY['NOTICE'::text, 'URGENT'::text, 'CHECKLIST'::text, 'INVENTORY'::text, 'HANDOVER'::text, 'BREAK'::text, 'HELP'::text, 'APPROVAL'::text, 'REPLACEMENT'::text]))),
+    CONSTRAINT staff_operations_quantity_check CHECK (((quantity >= 0) AND (quantity <= 1000000))),
+    CONSTRAINT staff_operations_state_check CHECK ((state = ANY (ARRAY['OPEN'::text, 'DONE'::text, 'APPROVED'::text, 'DECLINED'::text]))),
+    CONSTRAINT staff_operations_title_check CHECK (((char_length(btrim(title)) >= 3) AND (char_length(btrim(title)) <= 160)))
+);
+
+ALTER TABLE ONLY public.staff_operations FORCE ROW LEVEL SECURITY;
+
+--
 -- Name: staff_shift_attendance; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -8145,6 +8414,29 @@ CREATE TABLE public.tekron_registrations (
     CONSTRAINT tekron_registrations_email_check CHECK ((email = lower(email))),
     CONSTRAINT tekron_registrations_source_check CHECK ((source = ANY (ARRAY['unstop_csv'::text, 'direct'::text]))),
     CONSTRAINT tekron_registrations_status_check CHECK ((status = ANY (ARRAY['registered'::text, 'interested'::text])))
+-- Name: tekron_desk_actions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tekron_desk_actions (
+    registration_id uuid NOT NULL,
+    action text NOT NULL,
+    actor_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT tekron_desk_actions_action_check CHECK ((action = ANY (ARRAY['MEAL'::text, 'EXIT'::text, 'RESEND'::text, 'PROMOTE'::text])))
+);
+
+--
+-- Name: tekron_entry_reviews; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tekron_entry_reviews (
+    event_id uuid NOT NULL,
+    participant uuid NOT NULL,
+    requested_by uuid NOT NULL,
+    reason text NOT NULL,
+    status text NOT NULL,
+    CONSTRAINT tekron_entry_reviews_reason_check CHECK (((char_length(btrim(reason)) >= 5) AND (char_length(btrim(reason)) <= 400))),
+    CONSTRAINT tekron_entry_reviews_status_check CHECK ((status = ANY (ARRAY['PENDING'::text, 'BLOCKED'::text])))
 );
 
 --
@@ -8742,6 +9034,20 @@ ALTER TABLE ONLY public.staff_incidents
     ADD CONSTRAINT staff_incidents_pkey PRIMARY KEY (id);
 
 --
+-- Name: staff_operation_reads staff_operation_reads_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_operation_reads
+    ADD CONSTRAINT staff_operation_reads_pkey PRIMARY KEY (operation_id, user_id);
+
+--
+-- Name: staff_operations staff_operations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_operations
+    ADD CONSTRAINT staff_operations_pkey PRIMARY KEY (id);
+
+--
 -- Name: staff_shift_attendance staff_shift_attendance_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -8894,6 +9200,18 @@ ALTER TABLE ONLY public.tekron_profiles
 
 ALTER TABLE ONLY public.tekron_registrations
     ADD CONSTRAINT tekron_registrations_pkey PRIMARY KEY (id);
+-- Name: tekron_desk_actions tekron_desk_actions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tekron_desk_actions
+    ADD CONSTRAINT tekron_desk_actions_pkey PRIMARY KEY (registration_id, action);
+
+--
+-- Name: tekron_entry_reviews tekron_entry_reviews_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tekron_entry_reviews
+    ADD CONSTRAINT tekron_entry_reviews_pkey PRIMARY KEY (event_id, participant);
 
 --
 -- Name: user_academic_profiles user_academic_profiles_pkey; Type: CONSTRAINT; Schema: public; Owner: -
@@ -9768,6 +10086,12 @@ CREATE INDEX staff_incidents_fest_status_sev_idx ON public.staff_incidents USING
 CREATE INDEX staff_incidents_reporter_idx ON public.staff_incidents USING btree (fest_id, reported_by);
 
 --
+-- Name: staff_operations_fest_time; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX staff_operations_fest_time ON public.staff_operations USING btree (fest_id, updated_at DESC);
+
+--
 -- Name: staff_shift_attendance_fest_staff_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -10038,16 +10362,46 @@ CREATE TRIGGER club_membership_sessions AFTER INSERT OR UPDATE OF role, deleted_
 CREATE TRIGGER enforce_global_role_protection BEFORE UPDATE ON public.users FOR EACH ROW EXECUTE FUNCTION public.prevent_global_role_escalation();
 
 --
+-- Name: staff_operations staff_operations_notify; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER staff_operations_notify AFTER INSERT OR UPDATE OF state ON public.staff_operations FOR EACH ROW EXECUTE FUNCTION public.tekron_ops_notify();
+
+--
+-- Name: staff_shifts staff_shift_notify; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER staff_shift_notify AFTER INSERT OR UPDATE OF assigned_to ON public.staff_shifts FOR EACH ROW EXECUTE FUNCTION public.tekron_ops_notify();
+
+--
+-- Name: staff_tasks staff_task_notify; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER staff_task_notify AFTER INSERT OR UPDATE OF assigned_to ON public.staff_tasks FOR EACH ROW EXECUTE FUNCTION public.tekron_ops_notify();
+
+--
 -- Name: certificates tekron_certificate_notice; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER tekron_certificate_notice AFTER INSERT OR UPDATE OF issued_at, revoked_at ON public.certificates FOR EACH ROW EXECUTE FUNCTION public.tekron_lifecycle_transition();
 
 --
+-- Name: check_ins tekron_entry_review; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER tekron_entry_review BEFORE INSERT ON public.check_ins FOR EACH ROW EXECUTE FUNCTION public.tekron_check_entry_review();
+
+--
 -- Name: events tekron_event_notice; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER tekron_event_notice AFTER UPDATE OF fest_visibility, location_name ON public.events FOR EACH ROW EXECUTE FUNCTION public.tekron_lifecycle_transition();
+
+--
+-- Name: fest_members tekron_membership_revoked; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER tekron_membership_revoked AFTER DELETE OR UPDATE OF active, user_id ON public.fest_members FOR EACH ROW EXECUTE FUNCTION public.tekron_end_assignments();
 
 --
 -- Name: fest_results tekron_result_notice; Type: TRIGGER; Schema: public; Owner: -
@@ -11112,6 +11466,41 @@ ALTER TABLE ONLY public.staff_incidents
     ADD CONSTRAINT staff_incidents_reported_by_fkey FOREIGN KEY (reported_by) REFERENCES public.users(id) ON DELETE RESTRICT;
 
 --
+-- Name: staff_operation_reads staff_operation_reads_operation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_operation_reads
+    ADD CONSTRAINT staff_operation_reads_operation_id_fkey FOREIGN KEY (operation_id) REFERENCES public.staff_operations(id) ON DELETE CASCADE;
+
+--
+-- Name: staff_operation_reads staff_operation_reads_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_operation_reads
+    ADD CONSTRAINT staff_operation_reads_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
+
+--
+-- Name: staff_operations staff_operations_author_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_operations
+    ADD CONSTRAINT staff_operations_author_id_fkey FOREIGN KEY (author_id) REFERENCES public.users(id);
+
+--
+-- Name: staff_operations staff_operations_department_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_operations
+    ADD CONSTRAINT staff_operations_department_id_fkey FOREIGN KEY (department_id) REFERENCES public.departments(id);
+
+--
+-- Name: staff_operations staff_operations_fest_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_operations
+    ADD CONSTRAINT staff_operations_fest_id_fkey FOREIGN KEY (fest_id) REFERENCES public.fests(id);
+
+--
 -- Name: staff_shift_attendance staff_shift_attendance_fest_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -11404,6 +11793,39 @@ ALTER TABLE ONLY public.teams
 
 ALTER TABLE ONLY public.tekron_registrations
     ADD CONSTRAINT tekron_registrations_tekron_event_id_fkey FOREIGN KEY (tekron_event_id) REFERENCES public.tekron_events(id) ON UPDATE CASCADE ON DELETE RESTRICT;
+-- Name: tekron_desk_actions tekron_desk_actions_actor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tekron_desk_actions
+    ADD CONSTRAINT tekron_desk_actions_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES public.users(id);
+
+--
+-- Name: tekron_desk_actions tekron_desk_actions_registration_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tekron_desk_actions
+    ADD CONSTRAINT tekron_desk_actions_registration_id_fkey FOREIGN KEY (registration_id) REFERENCES public.event_registrations(id) ON DELETE CASCADE;
+
+--
+-- Name: tekron_entry_reviews tekron_entry_reviews_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tekron_entry_reviews
+    ADD CONSTRAINT tekron_entry_reviews_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.events(id) ON DELETE CASCADE;
+
+--
+-- Name: tekron_entry_reviews tekron_entry_reviews_participant_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tekron_entry_reviews
+    ADD CONSTRAINT tekron_entry_reviews_participant_fkey FOREIGN KEY (participant) REFERENCES public.users(id);
+
+--
+-- Name: tekron_entry_reviews tekron_entry_reviews_requested_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tekron_entry_reviews
+    ADD CONSTRAINT tekron_entry_reviews_requested_by_fkey FOREIGN KEY (requested_by) REFERENCES public.users(id);
 
 --
 -- Name: user_academic_profiles user_academic_profiles_assigned_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -13468,6 +13890,40 @@ ALTER TABLE public.notification_preferences ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: staff_operations ops_create; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY ops_create ON public.staff_operations FOR INSERT WITH CHECK (((author_id = public.current_user_id()) AND (state = 'OPEN'::text) AND (version = 1) AND public.tekron_ops_scope(fest_id, department_id, ((kind = ANY (ARRAY['NOTICE'::text, 'URGENT'::text, 'INVENTORY'::text, 'CHECKLIST'::text])) OR ((kind = 'HANDOVER'::text) AND (department_id IS NULL))))));
+
+--
+-- Name: staff_operations ops_manage; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY ops_manage ON public.staff_operations FOR UPDATE USING ((public.tekron_ops_scope(fest_id, department_id, true) AND ((kind <> ALL (ARRAY['BREAK'::text, 'APPROVAL'::text, 'REPLACEMENT'::text])) OR (author_id <> public.current_user_id()))));
+
+--
+-- Name: staff_operations ops_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY ops_read ON public.staff_operations FOR SELECT USING ((public.tekron_ops_scope(fest_id, department_id, false) AND ((kind <> ALL (ARRAY['BREAK'::text, 'APPROVAL'::text, 'HELP'::text, 'REPLACEMENT'::text])) OR (author_id = public.current_user_id()) OR public.tekron_ops_scope(fest_id, department_id, true))));
+
+--
+-- Name: staff_operation_reads ops_receipt_create; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY ops_receipt_create ON public.staff_operation_reads FOR INSERT WITH CHECK (((user_id = public.current_user_id()) AND (EXISTS ( SELECT
+   FROM public.staff_operations o
+  WHERE ((o.id = staff_operation_reads.operation_id) AND (o.kind = ANY (ARRAY['NOTICE'::text, 'URGENT'::text])))))));
+
+--
+-- Name: staff_operation_reads ops_receipt_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY ops_receipt_read ON public.staff_operation_reads FOR SELECT USING (((user_id = public.current_user_id()) OR (EXISTS ( SELECT
+   FROM public.staff_operations o
+  WHERE ((o.id = staff_operation_reads.operation_id) AND public.tekron_ops_scope(o.fest_id, o.department_id, true))))));
+
+--
 -- Name: organisations; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -13867,6 +14323,18 @@ CREATE POLICY staff_incidents_select ON public.staff_incidents FOR SELECT USING 
 --
 
 CREATE POLICY staff_incidents_update ON public.staff_incidents FOR UPDATE USING (public.can_manage_staff_incident(fest_id, department_id, event_id)) WITH CHECK (public.can_manage_staff_incident(fest_id, department_id, event_id));
+
+--
+-- Name: staff_operation_reads; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.staff_operation_reads ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: staff_operations; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.staff_operations ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: staff_shift_attendance; Type: ROW SECURITY; Schema: public; Owner: -

@@ -1,5 +1,6 @@
 'use client';
 
+import { tekronFestId } from '@/lib/tekron-staff';
 import Link from 'next/link';
 import React, { useEffect, useMemo, useState } from 'react';
 import { tekronFetch } from '../../../../../lib/tekron-fetch';
@@ -23,7 +24,9 @@ export default function TekronStaffAuditPage() {
     let active = true;
     const load = async () => {
       try {
-        const res = await tekronFetch('/v1/staff/audit-logs');
+        const festId = await tekronFestId();
+        if (!active) return;
+        const res = await tekronFetch(`/v1/staff/audit-logs?festId=${encodeURIComponent(festId)}`);
         if (!active) return;
         if (res.status === 401) {
           setState('unauthenticated');
@@ -39,6 +42,7 @@ export default function TekronStaffAuditPage() {
           return;
         }
         const json = await res.json();
+        if (!active) return;
         setLogs(Array.isArray(json?.auditLogs) ? json.auditLogs : []);
         setState('ready');
       } catch {
@@ -66,7 +70,7 @@ export default function TekronStaffAuditPage() {
   }, [logs, filter]);
 
   return (
-    <main className="min-h-screen bg-zinc-950 px-6 py-10 text-zinc-100">
+    <main className="bg-zinc-950 px-6 py-10 text-zinc-100">
       <div className="mx-auto max-w-6xl space-y-6">
         <header className="border-b border-zinc-800 pb-4">
           <Link href="/tekron/staff" className="text-xs font-medium text-blue-400 hover:underline">

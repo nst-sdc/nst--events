@@ -91,6 +91,7 @@ describe('Tekron Batch 2 support & audit pages', () => {
   });
 
   it('renders and filters scoped staff audit logs', async () => {
+    mockFetch.mockResolvedValueOnce(Response.json({ fest: { id: 'f1' } }));
     mockFetch.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
@@ -105,6 +106,7 @@ describe('Tekron Batch 2 support & audit pages', () => {
     render(<TekronStaffAuditPage />);
 
     await waitFor(() => {
+      expect(mockFetch).toHaveBeenCalledWith('/v1/staff/audit-logs?festId=f1');
       expect(screen.getByText('CMS_SPONSOR_UPDATE')).toBeTruthy();
       expect(screen.getByText('REFUND_FAILED')).toBeTruthy();
     });

@@ -2738,15 +2738,16 @@ type EventSlugHistory struct {
 }
 
 type EventStaff struct {
-	ID         uuid.UUID `json:"id"`
-	EventID    uuid.UUID `json:"event_id"`
-	UserID     uuid.UUID `json:"user_id"`
-	AddedBy    uuid.UUID `json:"added_by"`
-	CanCheckin bool      `json:"can_checkin"`
-	Active     bool      `json:"active"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
-	CanSwag    bool      `json:"can_swag"`
+	ID         uuid.UUID          `json:"id"`
+	EventID    uuid.UUID          `json:"event_id"`
+	UserID     uuid.UUID          `json:"user_id"`
+	AddedBy    uuid.UUID          `json:"added_by"`
+	CanCheckin bool               `json:"can_checkin"`
+	Active     bool               `json:"active"`
+	CreatedAt  time.Time          `json:"created_at"`
+	UpdatedAt  time.Time          `json:"updated_at"`
+	CanSwag    bool               `json:"can_swag"`
+	ExpiresAt  pgtype.Timestamptz `json:"expires_at"`
 }
 
 type FaqItem struct {
@@ -3287,6 +3288,27 @@ type StaffIncidentActivity struct {
 	CreatedAt     time.Time   `json:"created_at"`
 }
 
+type StaffOperation struct {
+	ID           uuid.UUID   `json:"id"`
+	FestID       uuid.UUID   `json:"fest_id"`
+	DepartmentID pgtype.UUID `json:"department_id"`
+	AuthorID     uuid.UUID   `json:"author_id"`
+	Kind         string      `json:"kind"`
+	Title        string      `json:"title"`
+	Detail       string      `json:"detail"`
+	Quantity     int32       `json:"quantity"`
+	State        string      `json:"state"`
+	Version      int32       `json:"version"`
+	CreatedAt    time.Time   `json:"created_at"`
+	UpdatedAt    time.Time   `json:"updated_at"`
+}
+
+type StaffOperationRead struct {
+	OperationID uuid.UUID `json:"operation_id"`
+	UserID      uuid.UUID `json:"user_id"`
+	ReadAt      time.Time `json:"read_at"`
+}
+
 type StaffShift struct {
 	ID           uuid.UUID   `json:"id"`
 	FestID       uuid.UUID   `json:"fest_id"`
@@ -3546,6 +3568,21 @@ type TekronRegistration struct {
 	Status               string             `json:"status"`
 	ImportedAt           pgtype.Timestamptz `json:"imported_at"`
 	CreatedAt            time.Time          `json:"created_at"`
+}
+
+type TekronDeskAction struct {
+	RegistrationID uuid.UUID `json:"registration_id"`
+	Action         string    `json:"action"`
+	ActorID        uuid.UUID `json:"actor_id"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+type TekronEntryReview struct {
+	EventID     uuid.UUID `json:"event_id"`
+	Participant uuid.UUID `json:"participant"`
+	RequestedBy uuid.UUID `json:"requested_by"`
+	Reason      string    `json:"reason"`
+	Status      string    `json:"status"`
 }
 
 type User struct {

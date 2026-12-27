@@ -22,6 +22,8 @@ interface CheckInScannerProps {
 
 export function CheckInScanner({ disabled, processing, onScanToken }: CheckInScannerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const cameraRequest = useRef(0);
+  const [starting, setStarting] = useState(false);
   const streamRef = useRef<MediaStream | null>(null);
   const processingRef = useRef(false);
   const lastScanRef = useRef<{ token: string; at: number }>({ token: '', at: 0 });
@@ -51,6 +53,8 @@ export function CheckInScanner({ disabled, processing, onScanToken }: CheckInSca
   }, []);
 
   const stopCamera = useCallback(() => {
+    cameraRequest.current += 1;
+    setStarting(false);
     if (streamRef.current) {
       for (const track of streamRef.current.getTracks()) {
         track.stop();
@@ -92,7 +96,7 @@ export function CheckInScanner({ disabled, processing, onScanToken }: CheckInSca
         if (video && video.readyState >= 2 && !processingRef.current) {
           try {
             const results = await detector.detect(video);
-            await handleDecodedValue(results[0]?.rawValue);
+            if (!cancelled) await handleDecodedValue(results[0]?.rawValue);
           } catch {
             // Ignore single-frame decode errors
           }
@@ -123,6 +127,7 @@ export function CheckInScanner({ disabled, processing, onScanToken }: CheckInSca
               }
             }
           );
+          if (cancelled) zxingControls.stop();
         })
         .catch(() => {
           if (!cancelled) {
@@ -159,18 +164,23 @@ export function CheckInScanner({ disabled, processing, onScanToken }: CheckInSca
       setCameraError('Camera access is not supported in this browser.');
       return;
     }
+    if (starting || cameraActive) return;
+    const request = ++cameraRequest.current;
+    setStarting(true);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'environment' },
         audio: false,
       });
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play().catch(() => {});
+      if (request !== cameraRequest.current) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
       }
+      streamRef.current = stream;
+      setStarting(false);
       setCameraActive(true);
     } catch (err: unknown) {
+      if (request !== cameraRequest.current) return;
       const name = err instanceof Error ? err.name : '';
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
         setCameraError(
@@ -205,7 +215,7 @@ export function CheckInScanner({ disabled, processing, onScanToken }: CheckInSca
             {decoderMode === 'zxing' ? ' (Cross-browser ZXing decoder active)' : ''}
           </p>
         </div>
-        {!cameraActive ? (
+        {!cameraActive && !starting ? (
           <button
             type="button"
             disabled={disabled}

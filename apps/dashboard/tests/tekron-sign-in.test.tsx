@@ -2,7 +2,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import TekronSignInPage, { getAuthErrorMessage } from '../app/(fest)/tekron/sign-in/page';
+import TekronSignInPage from '../app/(fest)/tekron/sign-in/page';
+import { getAuthErrorMessage } from '../app/(fest)/tekron/sign-in/auth-error';
 
 let mockSearch = '';
 vi.mock('next/navigation', () => ({

@@ -192,7 +192,7 @@ describe('Admin Registration Guarding & Validation UI Tests', () => {
   // -------------------------------------------------------------------------
   // 1. Event Detail Page: Administrators cannot register
   // -------------------------------------------------------------------------
-  it('1a. Platform Admin sees access restricted banner and no registration button', () => {
+  it('1a. Platform Admin sees access restricted banner and no registration button', async () => {
     vi.spyOn(useCurrentUserHook, 'useCurrentUser').mockReturnValue({
       data: {
         id: 'user-plat-admin',
@@ -203,14 +203,16 @@ describe('Admin Registration Guarding & Validation UI Tests', () => {
       isLoading: false,
     } as any);
 
-    renderWithProviders(<StudentEventDetailPage params={{ id: 'evt-test-1' }} />);
+    await React.act(async () => {
+      renderWithProviders(<StudentEventDetailPage params={Promise.resolve({ id: 'evt-test-1' })} />);
+    });
 
     expect(screen.getByText(/ACCESS RESTRICTED \/\/ ADMINISTRATOR ACCOUNT/i)).toBeInTheDocument();
     expect(screen.getByText(/Administrator accounts cannot register for events/i)).toBeInTheDocument();
     expect(screen.queryByText(/CONFIRM REGISTRATION PASS/i)).not.toBeInTheDocument();
   });
 
-  it('1b. Faculty Admin sees access restricted banner and no registration button', () => {
+  it('1b. Faculty Admin sees access restricted banner and no registration button', async () => {
     vi.spyOn(useCurrentUserHook, 'useCurrentUser').mockReturnValue({
       data: {
         id: 'user-fac-admin',
@@ -221,14 +223,16 @@ describe('Admin Registration Guarding & Validation UI Tests', () => {
       isLoading: false,
     } as any);
 
-    renderWithProviders(<StudentEventDetailPage params={{ id: 'evt-test-1' }} />);
+    await React.act(async () => {
+      renderWithProviders(<StudentEventDetailPage params={Promise.resolve({ id: 'evt-test-1' })} />);
+    });
 
     expect(screen.getByText(/ACCESS RESTRICTED \/\/ ADMINISTRATOR ACCOUNT/i)).toBeInTheDocument();
     expect(screen.getByText(/Administrator accounts cannot register for events/i)).toBeInTheDocument();
     expect(screen.queryByText(/CONFIRM REGISTRATION PASS/i)).not.toBeInTheDocument();
   });
 
-  it('1c. Club Admin sees access restricted banner and no registration button', () => {
+  it('1c. Club Admin sees access restricted banner and no registration button', async () => {
     vi.spyOn(useCurrentUserHook, 'useCurrentUser').mockReturnValue({
       data: {
         id: 'user-club-admin',
@@ -239,14 +243,16 @@ describe('Admin Registration Guarding & Validation UI Tests', () => {
       isLoading: false,
     } as any);
 
-    renderWithProviders(<StudentEventDetailPage params={{ id: 'evt-test-1' }} />);
+    await React.act(async () => {
+      renderWithProviders(<StudentEventDetailPage params={Promise.resolve({ id: 'evt-test-1' })} />);
+    });
 
     expect(screen.getByText(/ACCESS RESTRICTED \/\/ ADMINISTRATOR ACCOUNT/i)).toBeInTheDocument();
     expect(screen.getByText(/Administrator accounts cannot register for events/i)).toBeInTheDocument();
     expect(screen.queryByText(/CONFIRM REGISTRATION PASS/i)).not.toBeInTheDocument();
   });
 
-  it('1d. Eligible student sees normal registration pass action and no restriction banner', () => {
+  it('1d. Eligible student sees normal registration pass action and no restriction banner', async () => {
     vi.spyOn(useCurrentUserHook, 'useCurrentUser').mockReturnValue({
       data: {
         id: 'user-student',
@@ -257,7 +263,9 @@ describe('Admin Registration Guarding & Validation UI Tests', () => {
       isLoading: false,
     } as any);
 
-    renderWithProviders(<StudentEventDetailPage params={{ id: 'evt-test-1' }} />);
+    await React.act(async () => {
+      renderWithProviders(<StudentEventDetailPage params={Promise.resolve({ id: 'evt-test-1' })} />);
+    });
 
     expect(screen.queryByText(/ACCESS RESTRICTED \/\/ ADMINISTRATOR ACCOUNT/i)).not.toBeInTheDocument();
     expect(screen.getByText(/CONFIRM REGISTRATION PASS ↗/i)).toBeInTheDocument();
@@ -266,7 +274,7 @@ describe('Admin Registration Guarding & Validation UI Tests', () => {
   // -------------------------------------------------------------------------
   // 2. Direct URL Access to Team Registration (/student/events/[id]/team)
   // -------------------------------------------------------------------------
-  it('2a. Direct URL access to team hub blocks administrator and shows return link', () => {
+  it('2a. Direct URL access to team hub blocks administrator and shows return link', async () => {
     vi.spyOn(useCurrentUserHook, 'useCurrentUser').mockReturnValue({
       data: {
         id: 'user-plat-admin',
@@ -277,7 +285,9 @@ describe('Admin Registration Guarding & Validation UI Tests', () => {
       isLoading: false,
     } as any);
 
-    renderWithProviders(<TeamHubPage params={{ id: 'evt-test-1' }} />);
+    await React.act(async () => {
+      renderWithProviders(<TeamHubPage params={Promise.resolve({ id: 'evt-test-1' })} />);
+    });
 
     expect(screen.getByText(/ACCESS RESTRICTED \/\/ ADMINISTRATOR ACCOUNT/i)).toBeInTheDocument();
     expect(screen.getByText(/Administrator accounts cannot register for events or access squad registration command/i)).toBeInTheDocument();
@@ -408,7 +418,9 @@ describe('Admin Registration Guarding & Validation UI Tests', () => {
       isLoading: false,
     } as any);
 
-    renderWithProviders(<StudentEventDetailPage params={{ id: 'evt-test-1' }} />);
+    await React.act(async () => {
+      renderWithProviders(<StudentEventDetailPage params={Promise.resolve({ id: 'evt-test-1' })} />);
+    });
 
     // Click register button to open registration modal
     const registerBtn = screen.getByRole('button', { name: /CONFIRM REGISTRATION PASS ↗/i });

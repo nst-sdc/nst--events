@@ -24,6 +24,15 @@ export function TicketQRModal({ registrationId, eventTitle, onClose }: TicketQRM
 
   useEffect(() => {
     if (!registrationId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [registrationId, onClose]);
+
+  useEffect(() => {
+    if (!registrationId) return;
     let active = true;
 
     tekronFetch(`/v1/me/tickets/${encodeURIComponent(registrationId)}/secret?format=qr`, {
@@ -73,17 +82,22 @@ export function TicketQRModal({ registrationId, eventTitle, onClose }: TicketQRM
   const ticketCode = loading ? '' : result?.ticketCode || '';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-sm rounded-2xl border border-zinc-800 bg-zinc-900 p-6 text-center text-zinc-100 shadow-2xl">
-        <div className="flex items-start justify-between gap-3 border-b border-zinc-800 pb-3 text-left">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Entry pass for ${eventTitle}`}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
+    >
+      <div className="w-full max-w-sm rounded-2xl border border-[var(--tekron-border-strong)] bg-[var(--tekron-surface)] p-6 text-center text-[var(--tekron-text-primary)] shadow-[var(--tekron-shadow-card)]">
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--tekron-border)] pb-3 text-left">
           <div>
-            <p className="text-xs uppercase tracking-wider text-blue-400">Entry Pass</p>
-            <h3 className="text-lg font-bold text-white">{eventTitle}</h3>
+            <p className="text-xs font-semibold uppercase tracking-wider text-[var(--tekron-accent-hover)]">Entry Pass</p>
+            <h3 className="text-lg font-bold tracking-tight text-white">{eventTitle}</h3>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-zinc-700 px-2.5 py-1 text-xs text-zinc-300 hover:bg-zinc-800"
+            className="rounded-xl border border-[var(--tekron-border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--tekron-text-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tekron-accent)] motion-reduce:transition-none"
           >
             Close
           </button>
@@ -91,7 +105,10 @@ export function TicketQRModal({ registrationId, eventTitle, onClose }: TicketQRM
 
         <div className="mt-5">
           {loading ? (
-            <div className="py-12 text-sm text-zinc-400">Loading entry pass…</div>
+            <div className="flex flex-col items-center gap-4 py-4" aria-label="Loading entry pass">
+              <div className="h-[232px] w-[232px] animate-pulse rounded-xl bg-white/[0.06] motion-reduce:animate-none" />
+              <div className="h-4 w-32 animate-pulse rounded bg-white/[0.06] motion-reduce:animate-none" />
+            </div>
           ) : error ? (
             <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-200">
               {error}

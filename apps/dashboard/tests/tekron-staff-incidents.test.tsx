@@ -151,7 +151,25 @@ describe('StaffIncidentsPage', () => {
     });
     const assignCall = mockFetch.mock.calls.find(([url, init]) => url === '/v1/staff/incidents/i2/assign' && init?.method === 'POST');
     expect(assignCall).toBeTruthy();
-    expect(JSON.parse(String(assignCall?.[1]?.body))).toEqual({ assignedTo: 'user-vol-1' });
+    expect(JSON.parse(String(assignCall?.[1]?.body))).toEqual({ assignedTo: 'user-vol-1', version: 1 });
+  });
+
+  it('refreshes the assignment after a version conflict', async () => {
+    let version = 1;
+    mockFetch.mockImplementation(async (url: string) => {
+      if (url.includes('/overview')) return Response.json(SRC_OVERVIEW);
+      if (url.includes('/roster')) return Response.json({ members: ROSTER_MEMBERS });
+      if (url.endsWith('/assign')) {
+        version = 2;
+        return Response.json({ code: 'VERSION_CONFLICT', detail: 'Assignment changed.' }, { status: 409 });
+      }
+      return Response.json({ incidents: [{ ...SAMPLE_INCIDENT, version, title: version === 1 ? 'Old' : 'Updated' }] });
+    });
+    render(<StaffIncidentsPage />);
+    fireEvent.change(await screen.findByLabelText('Assign staff for Old'), { target: { value: 'user-vol-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Assign' }));
+    expect(await screen.findByText('Assignment changed.')).toBeTruthy();
+    expect((screen.getByLabelText('Assign staff for Updated') as HTMLSelectElement).value).toBe('');
   });
 
   it('shows empty state when roster has no eligible active staff', async () => {

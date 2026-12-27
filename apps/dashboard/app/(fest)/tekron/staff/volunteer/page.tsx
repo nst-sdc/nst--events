@@ -83,7 +83,7 @@ export default function VolunteerWorkspacePage() {
 
   if (state === 'loading') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-4 py-8 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-4 py-8 text-slate-100">
         <div className="mx-auto max-w-2xl space-y-4">
           <div className="h-8 w-48 animate-pulse rounded bg-slate-800/80" />
           <div className="h-32 animate-pulse rounded-2xl border border-slate-800 bg-slate-900/80" />
@@ -95,7 +95,7 @@ export default function VolunteerWorkspacePage() {
 
   if (state === 'unauthenticated') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-4 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-4 py-16 text-slate-100">
         <div className="mx-auto max-w-md space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-8 text-center">
           <h1 className="text-2xl font-bold">Volunteer Workspace</h1>
           <p className="text-sm text-slate-400">Sign in with your Google account to see your assigned events.</p>
@@ -107,7 +107,7 @@ export default function VolunteerWorkspacePage() {
 
   if (state === 'forbidden') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-4 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-4 py-16 text-slate-100">
         <div className="mx-auto max-w-md space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-8 text-center">
           <h1 className="text-xl font-bold text-amber-200">Volunteer Access Only</h1>
           <p className="text-sm text-slate-300">
@@ -123,7 +123,7 @@ export default function VolunteerWorkspacePage() {
 
   if (state === 'error' || !data) {
     return (
-      <main className="min-h-screen bg-[#060b16] px-4 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-4 py-16 text-slate-100">
         <div className="mx-auto max-w-md space-y-3 rounded-2xl border border-red-500/40 bg-red-500/10 p-8 text-center">
           <h1 className="text-xl font-bold text-red-200">Unable to Load Assignments</h1>
           <p className="text-sm text-slate-300">{error || 'Unexpected error occurred.'}</p>
@@ -150,7 +150,7 @@ export default function VolunteerWorkspacePage() {
   const hasSwagCap = Boolean(data.capabilities['swag.manage']);
 
   return (
-    <main className="min-h-screen bg-[#060b16] px-4 py-6 text-slate-100 sm:px-6">
+    <main className="bg-[var(--tekron-canvas)] px-4 py-6 text-slate-100 sm:px-6">
       <div className="mx-auto max-w-2xl space-y-6">
         {/* Header */}
         <header className="flex items-start justify-between gap-3 border-b border-slate-800 pb-4">
@@ -221,7 +221,7 @@ export default function VolunteerWorkspacePage() {
             <div className="flex flex-wrap gap-2 pt-1">
               {data.nextAssignment.canCheckin && (
                 <Link
-                  href="/tekron/staff/checkin"
+                  href={`/tekron/staff/checkin?eventId=${encodeURIComponent(data.nextAssignment.eventId)}`}
                   className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-blue-600 px-4 text-sm font-bold text-white hover:bg-blue-500"
                 >
                   Open Check-In Scanner →
@@ -229,7 +229,7 @@ export default function VolunteerWorkspacePage() {
               )}
               {data.nextAssignment.canSwag && (
                 <Link
-                  href="/tekron/staff/checkin"
+                  href={`/tekron/staff/checkin?eventId=${encodeURIComponent(data.nextAssignment.eventId)}`}
                   className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-cyan-500/40 bg-cyan-600/20 px-4 text-sm font-bold text-cyan-200"
                 >
                   Swag Distribution →
@@ -290,7 +290,7 @@ export default function VolunteerWorkspacePage() {
                           <div className="flex flex-wrap gap-2 pt-1">
                             {a.canCheckin && (
                               <Link
-                                href="/tekron/staff/checkin"
+                                href={`/tekron/staff/checkin?eventId=${encodeURIComponent(a.eventId)}`}
                                 className="inline-flex min-h-[40px] items-center rounded-lg bg-blue-600/20 border border-blue-500/40 px-3 text-xs font-semibold text-blue-200"
                               >
                                 Check-In Scanner →
@@ -298,7 +298,7 @@ export default function VolunteerWorkspacePage() {
                             )}
                             {a.canSwag && (
                               <Link
-                                href="/tekron/staff/checkin"
+                                href={`/tekron/staff/checkin?eventId=${encodeURIComponent(a.eventId)}`}
                                 className="inline-flex min-h-[40px] items-center rounded-lg bg-cyan-600/20 border border-cyan-500/40 px-3 text-xs font-semibold text-cyan-200"
                               >
                                 Swag →

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { toISOOrNull, toLocalInput } from '../../../../../lib/tekron-time';
 import { tekronFetch } from '@/lib/tekron-fetch';
@@ -181,6 +181,7 @@ export default function StaffShiftsPage() {
 
   const [selected, setSelected] = useState<StaffShift | null>(null);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
+  const [creating, setCreating] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [attNotes, setAttNotes] = useState<Record<string, string>>({});
   const [reassignDrafts, setReassignDrafts] = useState<Record<string, string>>({});
@@ -215,11 +216,15 @@ export default function StaffShiftsPage() {
     overrideReason: '',
   });
 
+  const loadVersion = useRef(0);
+  const detailVersion = useRef(0);
   const loadData = useCallback(async (nextTab: 'mine' | 'manage'): Promise<StaffShift[]> => {
+    const version = ++loadVersion.current;
     setError(null);
     let nextShifts: StaffShift[] = [];
     try {
       const ovRes = await tekronFetch('/v1/staff/shifts/overview?festSlug=tekron');
+      if (version !== loadVersion.current) return nextShifts;
       if (ovRes.status === 401) {
         setState('unauthenticated');
         return nextShifts;
@@ -234,6 +239,7 @@ export default function StaffShiftsPage() {
         return nextShifts;
       }
       const ov: ShiftOverview = await ovRes.json();
+      if (version !== loadVersion.current) return nextShifts;
       setOverview(ov);
 
       const params = new URLSearchParams({ festSlug: 'tekron' });
@@ -242,11 +248,18 @@ export default function StaffShiftsPage() {
       if (deptFilter.trim()) params.set('departmentId', deptFilter.trim());
 
       const listRes = await tekronFetch(`/v1/staff/shifts?${params.toString()}`);
-      if (listRes.ok) {
-        const j = await listRes.json();
-        nextShifts = Array.isArray(j?.shifts) ? j.shifts : [];
-        setShifts(nextShifts);
+      if (version !== loadVersion.current) return nextShifts;
+      if (!listRes.ok) {
+        const problem = await listRes.json().catch(() => null);
+        if (version !== loadVersion.current) return nextShifts;
+        setState(listRes.status === 401 ? 'unauthenticated' : listRes.status === 403 ? 'forbidden' : 'error');
+        setError(problem?.detail || 'Unable to load shifts.');
+        return nextShifts;
       }
+      const list = await listRes.json();
+      if (version !== loadVersion.current) return nextShifts;
+      nextShifts = Array.isArray(list?.shifts) ? list.shifts : [];
+      setShifts(nextShifts);
 
       const myAttRes = await tekronFetch('/v1/staff/shifts/attendance/my?festSlug=tekron').catch(() => null);
       if (myAttRes && myAttRes.ok) {
@@ -260,7 +273,7 @@ export default function StaffShiftsPage() {
         try {
           const [rosRes, rolesRes, evRes] = await Promise.all([
             tekronFetch(`/v1/staff/roster?festId=${encodeURIComponent(ov.festId)}`),
-            tekronFetch('/v1/staff/me/roles').catch(() => null),
+            tekronFetch(`/v1/staff/me/roles?festId=${encodeURIComponent(ov.festId)}`).catch(() => null),
             tekronFetch(`/v1/staff/events?festId=${encodeURIComponent(ov.festId)}`).catch(() => null),
           ]);
           if (rolesRes && rolesRes.ok) {
@@ -296,8 +309,10 @@ export default function StaffShiftsPage() {
         setRosterError(null);
       }
 
+      if (version !== loadVersion.current) return nextShifts;
       setState('ready');
     } catch {
+      if (version !== loadVersion.current) return nextShifts;
       setState('error');
       setError('Network error while loading shifts.');
     }
@@ -323,10 +338,14 @@ export default function StaffShiftsPage() {
       endsAt: toLocalInput(s.endsAt),
     });
     setAudit([]);
-    const res = await tekronFetch(`/v1/staff/shifts/${s.id}/audit`);
-    if (res.ok) {
-      const j = await res.json();
-      setAudit(Array.isArray(j?.audit) ? j.audit : []);
+    const version = ++detailVersion.current;
+    try {
+      const res = await tekronFetch(`/v1/staff/shifts/${s.id}/audit`);
+      if (!res.ok) throw new Error('History unavailable');
+      const data = await res.json();
+      if (version === detailVersion.current) setAudit(Array.isArray(data?.audit) ? data.audit : []);
+    } catch {
+      if (version === detailVersion.current) setError('Unable to load shift history.');
     }
   };
 
@@ -353,6 +372,8 @@ export default function StaffShiftsPage() {
         const fresh = refreshed.find((item) => item.id === s.id);
         await openDetail(fresh ?? s);
       }
+    } catch {
+      setError('Network error while updating the shift. Please refresh before retrying.');
     } finally {
       setBusyId(null);
     }
@@ -387,6 +408,8 @@ export default function StaffShiftsPage() {
       const refreshed = await loadData(tab);
       const fresh = refreshed.find((item) => item.id === selected.id);
       await openDetail(fresh ?? selected);
+    } catch {
+      setError('Network error while updating the shift. Please refresh before retrying.');
     } finally {
       setBusyId(null);
     }
@@ -413,6 +436,8 @@ export default function StaffShiftsPage() {
       const refreshed = await loadData(tab);
       const fresh = refreshed.find((item) => item.id === s.id);
       await openDetail(fresh ?? { ...s, status: 'CANCELLED' });
+    } catch {
+      setError('Network error while updating the shift. Please refresh before retrying.');
     } finally {
       setBusyId(null);
     }
@@ -443,6 +468,15 @@ export default function StaffShiftsPage() {
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
+        if (res.status === 409 && body?.code === 'VERSION_CONFLICT') {
+          setSelected(null);
+          await loadData(tab);
+          setReassignDrafts((prev) => {
+            const next = { ...prev };
+            delete next[s.id];
+            return next;
+          });
+        }
         setError(body?.detail || 'Failed to reassign shift.');
         return;
       }
@@ -452,6 +486,8 @@ export default function StaffShiftsPage() {
         const fresh = refreshed.find((item) => item.id === s.id);
         await openDetail(fresh ?? s);
       }
+    } catch {
+      setError('Network error while updating the shift. Please refresh before retrying.');
     } finally {
       setBusyId(null);
     }
@@ -486,8 +522,8 @@ export default function StaffShiftsPage() {
       setError('Please select an eligible staff member to assign.');
       return;
     }
-    const chosen = eligibleMembers.find((m) => m.userId === form.assignedTo);
-    if (!chosen || chosen.departmentId !== form.departmentId) {
+    const chosen = eligibleMembers.find((m) => m.userId === form.assignedTo && m.departmentId === form.departmentId);
+    if (!chosen) {
       setError('Selected staff member is not eligible for this department.');
       return;
     }
@@ -504,23 +540,31 @@ export default function StaffShiftsPage() {
       overrideOverlap: form.overrideOverlap,
       overrideReason: form.overrideReason.trim(),
     };
-    const res = await tekronFetch('/v1/staff/shifts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      setError(body?.detail || 'Failed to schedule shift.');
-      return;
+    if (creating) return;
+    setCreating(true);
+    try {
+      const res = await tekronFetch('/v1/staff/shifts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        setError(body?.detail || 'Failed to schedule shift.');
+        return;
+      }
+      setNotice('Shift scheduled.');
+      setShowCreate(false);
+      setForm({
+        title: '', departmentId: '', assignedTo: '', eventId: '', venue: '',
+        instructions: '', startsAt: '', endsAt: '', overrideOverlap: false, overrideReason: '',
+      });
+      await loadData(tab);
+    } catch {
+      setError('Network error. Check the list before submitting again.');
+    } finally {
+      setCreating(false);
     }
-    setNotice('Shift scheduled.');
-    setShowCreate(false);
-    setForm({
-      title: '', departmentId: '', assignedTo: '', eventId: '', venue: '',
-      instructions: '', startsAt: '', endsAt: '', overrideOverlap: false, overrideReason: '',
-    });
-    await loadData(tab);
   };
 
   const groupedByDay = useMemo(() => {
@@ -536,7 +580,7 @@ export default function StaffShiftsPage() {
 
   if (state === 'loading') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-12 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-12 text-slate-100">
         <div className="mx-auto max-w-6xl space-y-4">
           <div className="h-9 w-64 animate-pulse rounded bg-slate-800/80" />
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -551,7 +595,7 @@ export default function StaffShiftsPage() {
 
   if (state === 'unauthenticated') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-md space-y-4 rounded-2xl border border-slate-800 bg-slate-900/80 p-8 text-center">
           <h1 className="text-xl font-bold text-white">Sign in required</h1>
           <p className="text-sm text-slate-400">Sign in with your Tekron staff account to view shifts and attendance.</p>
@@ -565,7 +609,7 @@ export default function StaffShiftsPage() {
 
   if (state === 'forbidden') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-md space-y-4 rounded-2xl border border-rose-500/30 bg-slate-900/80 p-8 text-center">
           <h1 className="text-xl font-bold text-white">Staff Access Required</h1>
           <p className="text-sm text-slate-400">You are not an active Tekron staff member for this fest.</p>
@@ -577,8 +621,17 @@ export default function StaffShiftsPage() {
     );
   }
 
+  if (state === 'error') {
+    return (
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-center text-slate-100">
+        <p role="alert">{error}</p>
+        <button type="button" onClick={() => void loadData(tab)} className="mt-4 rounded-lg bg-blue-600 px-4 py-2">Retry</button>
+      </main>
+    );
+  }
+
   return (
-    <main className="min-h-screen bg-[#060b16] px-4 py-8 text-slate-100 sm:px-6">
+    <main className="bg-[var(--tekron-canvas)] px-4 py-8 text-slate-100 sm:px-6">
       <div className="mx-auto max-w-6xl space-y-6">
         <header className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -678,7 +731,7 @@ export default function StaffShiftsPage() {
                   const currentValid = eligibleMembers.some(
                     (m) => m.userId === form.assignedTo && m.departmentId === nextDept
                   );
-                  setForm({ ...form, departmentId: nextDept, assignedTo: currentValid ? form.assignedTo : '' });
+                  setForm({ ...form, departmentId: nextDept, eventId: '', assignedTo: currentValid ? form.assignedTo : '' });
                 }}
                 className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white disabled:opacity-60"
               >
@@ -760,7 +813,7 @@ export default function StaffShiftsPage() {
             >
               <option value="">No specific event (optional)</option>
               {eventOptions
-                .filter((ev) => !form.departmentId || !ev.department_id || ev.department_id === form.departmentId)
+                .filter((ev) => !form.departmentId || ev.department_id === form.departmentId)
                 .map((ev) => (
                   <option key={ev.id} value={ev.id}>
                     {ev.title}
@@ -782,7 +835,7 @@ export default function StaffShiftsPage() {
               </div>
             )}
             <div className="sm:col-span-2 flex justify-end">
-              <button type="submit" className="rounded-lg bg-cyan-500 px-5 py-2 text-sm font-bold text-slate-950 hover:bg-cyan-400">
+              <button type="submit" disabled={creating} className="rounded-lg bg-cyan-500 px-5 py-2 text-sm font-bold text-slate-950 hover:bg-cyan-400">
                 Save Shift
               </button>
             </div>
@@ -892,23 +945,23 @@ export default function StaffShiftsPage() {
                   {overview?.canManageShifts && tab === 'manage' && (
                     <div className="flex flex-col items-end gap-2">
                       <div className="flex flex-wrap gap-2">
-                        <button disabled={busyId === s.id} type="button" onClick={() => void handleAttendance(s, 'CHECK_IN')}
+                        <button disabled={Boolean(busyId)} type="button" onClick={() => void handleAttendance(s, 'CHECK_IN')}
                           className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-200 disabled:opacity-50">
                           Check In
                         </button>
-                        <button disabled={busyId === s.id} type="button" onClick={() => void handleAttendance(s, 'CHECK_OUT')}
+                        <button disabled={Boolean(busyId)} type="button" onClick={() => void handleAttendance(s, 'CHECK_OUT')}
                           className="rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-bold text-cyan-200 disabled:opacity-50">
                           Check Out
                         </button>
-                        <button disabled={busyId === s.id} type="button" onClick={() => void handleAttendance(s, 'RECORD', 'LATE')}
+                        <button disabled={Boolean(busyId)} type="button" onClick={() => void handleAttendance(s, 'RECORD', 'LATE')}
                           className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-200 disabled:opacity-50">
                           Mark Late
                         </button>
-                        <button disabled={busyId === s.id} type="button" onClick={() => void handleAttendance(s, 'RECORD', 'EXCUSED')}
+                        <button disabled={Boolean(busyId)} type="button" onClick={() => void handleAttendance(s, 'RECORD', 'EXCUSED')}
                           className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-bold text-sky-200 disabled:opacity-50">
                           Mark Excused
                         </button>
-                        <button disabled={busyId === s.id} type="button" onClick={() => void handleAttendance(s, 'RECORD', 'ABSENT')}
+                        <button disabled={Boolean(busyId)} type="button" onClick={() => void handleAttendance(s, 'RECORD', 'ABSENT')}
                           className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-bold text-rose-200 disabled:opacity-50">
                           Mark Absent
                         </button>
@@ -930,7 +983,9 @@ export default function StaffShiftsPage() {
                         >
                           <option value="">Reassign…</option>
                           {eligibleMembers
-                            .filter((m) => m.departmentId === s.departmentId)
+                            .filter((m) => m.departmentId === s.departmentId && m.userId !== s.assignedTo &&
+                              !shifts.some(other=>other.assignedTo===m.userId && other.status==='SCHEDULED' &&
+                                Date.parse(other.startsAt)<Date.parse(s.endsAt) && Date.parse(other.endsAt)>Date.parse(s.startsAt)))
                             .map((m) => (
                               <option key={m.userId!} value={m.userId!}>
                                 {formatStaffLabel(m, false)}
@@ -939,7 +994,7 @@ export default function StaffShiftsPage() {
                         </select>
                         <button
                           type="button"
-                          disabled={busyId === s.id || !reassignDrafts[s.id]}
+                          disabled={Boolean(busyId) || !reassignDrafts[s.id]}
                           onClick={() => void handleReassignShift(s)}
                           className="rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1 text-xs font-bold text-violet-200 disabled:opacity-50"
                         >
@@ -955,8 +1010,8 @@ export default function StaffShiftsPage() {
         )}
 
         {selected && (
-          <div className="fixed inset-0 z-50 flex justify-end bg-black/60">
-            <div className="h-full w-full max-w-md overflow-y-auto border-l border-slate-800 bg-[#0b1222] p-6 space-y-4">
+          <div role="dialog" aria-modal="true" aria-label={selected.title} className="fixed inset-0 z-50 flex justify-end bg-black/60">
+            <div className="h-full w-full max-w-md overflow-y-auto border-l border-slate-800 bg-[var(--tekron-surface)] p-6 space-y-4">
               <div className="flex items-start justify-between">
                 <div>
                   <h2 className="text-lg font-bold text-white">{selected.title}</h2>

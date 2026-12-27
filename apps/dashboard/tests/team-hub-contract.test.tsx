@@ -112,7 +112,9 @@ describe('Team Hub Contract & Navigation Guard (FINDING-CONTRACT-01)', () => {
       isPending: false,
     } as any);
 
-    renderWithProviders(<TeamHubPage params={{ id: 'evt-team-1' }} />);
+    await React.act(async () => {
+      renderWithProviders(<TeamHubPage params={Promise.resolve({ id: 'evt-team-1' })} />);
+    });
 
     // Should NOT redirect
     expect(pushMock).not.toHaveBeenCalled();
@@ -157,7 +159,9 @@ describe('Team Hub Contract & Navigation Guard (FINDING-CONTRACT-01)', () => {
       isPending: false,
     } as any);
 
-    renderWithProviders(<TeamHubPage params={{ id: 'evt-indiv-1' }} />);
+    await React.act(async () => {
+      renderWithProviders(<TeamHubPage params={Promise.resolve({ id: 'evt-indiv-1' })} />);
+    });
 
     await waitFor(() => {
       // Must redirect to event dossier

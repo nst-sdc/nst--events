@@ -3525,6 +3525,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/staff/operations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Tekron staff Operations */
+        get: operations["getV1StaffOperations"];
+        put?: never;
+        /** Post Tekron staff Operations */
+        post: operations["postV1StaffOperations"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/operations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch Tekron staff Operation */
+        patch: operations["patchV1StaffOperation"];
+        trace?: never;
+    };
+    "/v1/staff/events/{id}/desk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Tekron staff EventDesk */
+        get: operations["getV1StaffEventDesk"];
+        put?: never;
+        /** Post Tekron staff EventDesk */
+        post: operations["postV1StaffEventDesk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Tekron staff Sessions */
+        get: operations["getV1StaffSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Tekron staff Session */
+        delete: operations["deleteV1StaffSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/staff/me/roles": {
         parameters: {
             query?: never;
@@ -4604,6 +4691,100 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        StaffGateGrant: {
+            /** Format: uuid */
+            userId: string;
+            canCheckin: boolean;
+            canSwag?: boolean;
+            /** Format: date-time */
+            expiresAt?: string | null;
+        };
+        StaffOpsPost: {
+            title: string;
+            detail: string;
+            /** Format: uuid */
+            departmentId: string | null;
+            quantity: number;
+            /** @enum {string} */
+            kind: "NOTICE" | "URGENT" | "CHECKLIST" | "INVENTORY" | "HANDOVER" | "HELP" | "BREAK" | "APPROVAL" | "REPLACEMENT";
+        };
+        StaffOpsRow: {
+            title: string;
+            detail: string;
+            /** Format: uuid */
+            departmentId: string | null;
+            quantity: number;
+            /** @enum {string} */
+            kind: "NOTICE" | "URGENT" | "CHECKLIST" | "INVENTORY" | "HANDOVER" | "HELP" | "BREAK" | "APPROVAL" | "REPLACEMENT";
+            /** Format: uuid */
+            id: string;
+            version: number;
+            author: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /** @enum {string} */
+            state: "OPEN" | "DONE" | "APPROVED" | "DECLINED";
+            mine: boolean;
+            read: boolean;
+            reads: number;
+        };
+        StaffOpsScope: {
+            /** Format: uuid */
+            id: string | null;
+            name: string;
+            manager: boolean;
+        };
+        StaffOpsBoard: {
+            scopes: components["schemas"]["StaffOpsScope"][];
+            entries: components["schemas"]["StaffOpsRow"][];
+        };
+        StaffOpsChange: {
+            /** @enum {string} */
+            action: "READ" | "DONE" | "STOCK" | "APPROVED" | "DECLINED";
+            version: number;
+            quantity: number;
+        };
+        StaffOpsReceipt: {
+            /** Format: uuid */
+            id: string;
+        };
+        StaffDeskAction: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            action: "MEAL" | "RESEND" | "PROMOTE" | "EXIT" | "REQUEST_BLOCK" | "APPROVE_BLOCK" | "CLEAR_BLOCK";
+            reason?: string;
+        };
+        StaffDeskRow: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            ticket: string;
+            status: string;
+            team: string;
+            /** Format: date-time */
+            checked: string | null;
+            gate: string;
+            meal: boolean;
+            exited: boolean;
+            position: number | null;
+            capacity: number | null;
+            canPromote: boolean;
+            review: string;
+            reason: string;
+            requestedByMe: boolean;
+        };
+        StaffDevice: {
+            /** Format: uuid */
+            id: string;
+            device: string;
+            /** Format: date-time */
+            started: string;
+            /** Format: date-time */
+            expires: string;
+        };
         TekronAppConfig: {
             tekronMode?: boolean;
             festSlug?: string;
@@ -11339,9 +11520,223 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
-    getV1StaffMeRoles: {
+    getV1StaffOperations: {
         parameters: {
             query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffOpsBoard"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            /** @description Conflict or ineligible action */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postV1StaffOperations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffOpsPost"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffOpsReceipt"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            /** @description Conflict or ineligible action */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    patchV1StaffOperation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffOpsChange"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffOpsReceipt"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            /** @description Conflict or ineligible action */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getV1StaffEventDesk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffDeskRow"][];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            /** @description Conflict or ineligible action */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postV1StaffEventDesk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffDeskAction"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Forbidden"];
+            /** @description Conflict or ineligible action */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getV1StaffSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffDevice"][];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            /** @description Conflict or ineligible action */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    deleteV1StaffSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Forbidden"];
+            /** @description Conflict or ineligible action */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getV1StaffMeRoles: {
+        parameters: {
+            query?: {
+                festId?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11401,7 +11796,9 @@ export interface operations {
     };
     deleteV1StaffRosterById: {
         parameters: {
-            query?: never;
+            query: {
+                festId: string;
+            };
             header?: never;
             path: {
                 id: string;
@@ -11780,7 +12177,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffGateGrant"];
+            };
+        };
         responses: {
             /** @description Assignment */
             200: {

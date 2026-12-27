@@ -167,10 +167,10 @@ export default function HeadDepartmentConsolePage() {
         tekronFetch(`/v1/staff/support/tickets?festId=${json.festId}`).then(async (r) => {
           if (r.ok) setTickets((await r.json()).tickets || []);
         }),
-        tekronFetch('/v1/staff/audit-logs').then(async (r) => {
+        tekronFetch(`/v1/staff/audit-logs?festId=${encodeURIComponent(json.festId)}`).then(async (r) => {
           if (r.ok) setAuditLogs(((await r.json()).auditLogs || []).slice(0, 20));
         }),
-        tekronFetch('/v1/staff/refunds').then(async (r) => {
+        tekronFetch(`/v1/staff/refunds?festId=${encodeURIComponent(json.festId)}`).then(async (r) => {
           if (r.ok) setRefunds(((await r.json()).refunds || []).slice(0, 20));
         }),
       ]);
@@ -214,7 +214,13 @@ export default function HeadDepartmentConsolePage() {
 
   const handleSaveTimings = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingEvent) return;
+    if (!editingEvent || savingTiming) return;
+    const startTime = toISOOrNull(newStart);
+    const endTime = toISOOrNull(newEnd);
+    if (!startTime || !endTime || endTime <= startTime || reason.trim().length < 3) {
+      setTimingMsg('Choose an end time after the start and enter a reason of at least three characters.');
+      return;
+    }
     setSavingTiming(true);
     setTimingMsg(null);
     try {
@@ -222,8 +228,8 @@ export default function HeadDepartmentConsolePage() {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          startTime: toISOOrNull(newStart),
-          endTime: toISOOrNull(newEnd),
+          startTime,
+          endTime,
           reason: reason.trim(),
         }),
       });
@@ -234,6 +240,8 @@ export default function HeadDepartmentConsolePage() {
       }
       setEditingEvent(null);
       await loadOverview(true);
+    } catch {
+      setTimingMsg('Unable to confirm the timing change. Refresh the schedule before retrying.');
     } finally {
       setSavingTiming(false);
     }
@@ -241,7 +249,7 @@ export default function HeadDepartmentConsolePage() {
 
   if (state === 'loading') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-12 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-12 text-slate-100">
         <div className="mx-auto max-w-7xl space-y-4">
           <div className="h-10 w-72 animate-pulse rounded bg-slate-800/80" />
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
@@ -256,7 +264,7 @@ export default function HeadDepartmentConsolePage() {
 
   if (state === 'unauthenticated') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-lg space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-8 text-center">
           <h1 className="text-2xl font-bold">HEAD Department Console</h1>
           <p className="text-sm text-slate-400">Sign in with your Google account to manage your department.</p>
@@ -268,7 +276,7 @@ export default function HeadDepartmentConsolePage() {
 
   if (state === 'forbidden') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-lg space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-8 text-center">
           <h1 className="text-xl font-bold text-amber-200">HEAD Access Required</h1>
           <p className="text-sm text-slate-300">
@@ -284,7 +292,7 @@ export default function HeadDepartmentConsolePage() {
 
   if (state === 'error' || !data) {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-lg space-y-3 rounded-2xl border border-red-500/40 bg-red-500/10 p-8 text-center">
           <h1 className="text-xl font-bold text-red-200">Unable to Load Console</h1>
           <p className="text-sm text-slate-300">{error || 'Unexpected error occurred.'}</p>
@@ -311,7 +319,7 @@ export default function HeadDepartmentConsolePage() {
   ];
 
   return (
-    <main className="min-h-screen bg-[#060b16] px-4 py-8 text-slate-100 sm:px-6 lg:px-8">
+    <main className="bg-[var(--tekron-canvas)] px-4 py-8 text-slate-100 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-7xl space-y-8">
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-6">
           <div>
@@ -604,7 +612,7 @@ export default function HeadDepartmentConsolePage() {
           <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-bold text-white">Global Refund History (Read-Only)</h2>
-              <Link href="/tekron/staff/payments" className="text-[11px] font-medium text-blue-400 hover:underline">
+              <Link href="/tekron/staff/refunds" className="text-[11px] font-medium text-blue-400 hover:underline">
                 View all →
               </Link>
             </div>
@@ -625,7 +633,7 @@ export default function HeadDepartmentConsolePage() {
 
       {/* Timing Change Modal */}
       {editingEvent && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+        <div role="dialog" aria-modal="true" aria-label="Change Event Timings" className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <form onSubmit={handleSaveTimings} className="w-full max-w-md space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-6">
             <h3 className="text-lg font-bold text-white">Change Event Timings</h3>
             <p className="text-xs text-slate-400">

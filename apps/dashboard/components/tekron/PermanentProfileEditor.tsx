@@ -199,7 +199,7 @@ export function PermanentProfileEditor({ profile, onSaved }: PermanentProfileEdi
   const previewPhoto = safeExternalUrl(photoUrl, true) || safeExternalUrl(profile.avatar_url, true);
 
   return (
-    <section className="space-y-6 rounded-xl border border-zinc-800 bg-[#0b0f19] p-6">
+    <section className="space-y-6 rounded-xl border border-zinc-800 bg-[var(--tekron-surface)] p-6">
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-zinc-800 pb-4">
         <div>
           <h2 className="text-lg font-bold text-white">Permanent Tekron Profile</h2>

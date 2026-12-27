@@ -70,6 +70,8 @@ export default function TekronStaffResultsPage() {
   const [draftEntries, setDraftEntries] = useState<ResultEntry[]>([]);
 
   const [loading, setLoading] = useState(true);
+  const [resultsReady, setResultsReady] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -114,6 +116,7 @@ export default function TekronStaffResultsPage() {
   const [reloadTick, setReloadTick] = useState(0);
 
   const fetchEventResults = useCallback(() => {
+    setResultsReady(false);
     setReloadTick((t) => t + 1);
   }, []);
 
@@ -154,6 +157,7 @@ export default function TekronStaffResultsPage() {
   };
 
   const changeEvent = (id: string) => {
+    setResultsReady(false);
     setSelectedEventId(id);
     setResults([]);
     setDraftEntries([]);
@@ -179,6 +183,8 @@ export default function TekronStaffResultsPage() {
         setError(null);
         const groups: ResultGroup[] = Array.isArray(data?.results) ? data.results : [];
         setResults(groups);
+        setResultsReady(true);
+        setDirty(false);
         setPeople(Array.isArray(data?.eligiblePeople) ? data.eligiblePeople : []);
         setTeams(Array.isArray(data?.eligibleTeams) ? data.eligibleTeams : []);
         const activeGroup = groups.find((g) => g.kind === kind);
@@ -210,11 +216,12 @@ export default function TekronStaffResultsPage() {
 
   const activeGroup = results.find((g) => g.kind === kind);
   const addEntry = () => {
+    setDirty(true);
     setDraftEntries((prev) => [
       ...prev,
       {
         placement: prev.length + 1,
-        label: prev.length === 0 ? '1st Place' : prev.length === 1 ? '2nd Place' : `${prev.length + 1}th Place`,
+        label: `Rank ${prev.length + 1}`,
         userId: '',
         teamId: '',
         points: kind === 'FINAL' ? Math.max(0, 100 - prev.length * 25) : 0,
@@ -224,7 +231,14 @@ export default function TekronStaffResultsPage() {
   };
 
   const handleSaveDraft = async () => {
-    if (!selectedEventId || busy) return;
+    if (!selectedEventId || !resultsReady || busy) return;
+    if (!draftEntries.length || draftEntries.some((entry) =>
+      Boolean(entry.userId) === Boolean(entry.teamId) || !Number.isInteger(entry.points) || entry.points < 0 ||
+      (entry.placement !== null && (!Number.isInteger(entry.placement) || entry.placement < 1))
+    )) {
+      setError('Choose one participant or team per row, a positive whole rank and non-negative whole points.');
+      return;
+    }
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -259,7 +273,8 @@ export default function TekronStaffResultsPage() {
   };
 
   const handlePublish = async () => {
-    if (!selectedEventId || busy) return;
+    if (dirty || activeGroup?.status !== 'DRAFT') return;
+    if (!selectedEventId || !resultsReady || busy) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -286,7 +301,7 @@ export default function TekronStaffResultsPage() {
   };
 
   const handleWithdraw = async () => {
-    if (!selectedEventId || busy) return;
+    if (!selectedEventId || !resultsReady || busy) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -313,7 +328,7 @@ export default function TekronStaffResultsPage() {
   };
 
   const handleIssueParticipationCerts = async () => {
-    if (!selectedEventId || busy) return;
+    if (!selectedEventId || !resultsReady || busy) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -335,7 +350,7 @@ export default function TekronStaffResultsPage() {
   };
 
   const toggleHandover = async (entryId: string, nextValue: boolean) => {
-    if (!selectedEventId || busy) return;
+    if (!selectedEventId || !resultsReady || busy) return;
     const note = (handoverNotes[entryId] || '').trim();
     if (nextValue && !note) {
       setError('Please enter a handover note (e.g. receipt number or desk verifier) before marking handed over.');
@@ -371,7 +386,7 @@ export default function TekronStaffResultsPage() {
   };
 
   return (
-    <main className="min-h-screen bg-zinc-950 px-6 py-10 text-zinc-100">
+    <main className="bg-zinc-950 px-6 py-10 text-zinc-100">
       <div className="mx-auto max-w-6xl space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800 pb-5">
           <div>
@@ -385,7 +400,7 @@ export default function TekronStaffResultsPage() {
           </div>
           <button
             type="button"
-            disabled={busy || !selectedEventId}
+            disabled={busy || !resultsReady || !selectedEventId}
             onClick={() => void handleIssueParticipationCerts()}
             className="rounded-lg border border-blue-500/40 bg-blue-600/15 px-3.5 py-2 text-xs font-semibold text-blue-300 hover:bg-blue-600/25 disabled:opacity-50"
           >
@@ -429,6 +444,9 @@ export default function TekronStaffResultsPage() {
                       if (kind !== tab) {
                         setDraftEntries([]);
                         setNotice(null);
+                        setConfirmWithdraw(false);
+                        setWithdrawReason('');
+                        setResultsReady(false);
                         setKind(tab);
                       }
                     }}
@@ -451,139 +469,191 @@ export default function TekronStaffResultsPage() {
               </span>
             </div>
 
-            <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-sm font-bold text-white">{kind} Result Entries</h2>
-                <button
-                  type="button"
-                  onClick={addEntry}
-                  className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
-                >
-                  + Add Row
-                </button>
-              </div>
-
-              {draftEntries.length === 0 ? (
-                <p className="text-xs text-zinc-400">No entries yet. Click “+ Add Row” to add checked-in participants or teams.</p>
-              ) : (
-                <div className="space-y-3">
-                  {draftEntries.map((entry, idx) => (
-                    <div key={entry.id ?? `new-${idx}`} className="grid gap-2 rounded-lg border border-zinc-800 bg-zinc-950 p-3 md:grid-cols-6">
-                      <input
-                        type="number"
-                        min={1}
-                        aria-label={`Rank row ${idx + 1}`}
-                        value={entry.placement ?? ''}
-                        onChange={(e) => {
-                          const val = e.target.value ? Number(e.target.value) : null;
-                          setDraftEntries((prev) => prev.map((r, i) => (i === idx ? { ...r, placement: val } : r)));
-                        }}
-                        placeholder="Rank"
-                        className="rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-white"
-                      />
-                      <input
-                        type="text"
-                        value={entry.label}
-                        onChange={(e) =>
-                          setDraftEntries((prev) => prev.map((r, i) => (i === idx ? { ...r, label: e.target.value } : r)))
-                        }
-                        placeholder="Award Label"
-                        className="rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-white"
-                      />
-                      <select
-                        aria-label={`Participant row ${idx + 1}`}
-                        value={entry.userId}
-                        onChange={(e) =>
-                          setDraftEntries((prev) => prev.map((r, i) => (i === idx ? { ...r, userId: e.target.value, teamId: '' } : r)))
-                        }
-                        className="rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-white"
+            {!selectedEventId ? (
+              <p>No events available for results.</p>
+            ) : !resultsReady ? (
+              error ? <button type="button" onClick={fetchEventResults}>Retry</button> : <p>Loading results…</p>
+            ) : (
+              <>
+                <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-5 space-y-4">
+                  <fieldset className="min-w-0 space-y-4" disabled={busy || activeGroup?.status === 'PUBLISHED'} onChange={() => setDirty(true)}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h2 className="text-sm font-bold text-white">{kind} Result Entries</h2>
+                      <button
+                        type="button"
+                        onClick={addEntry}
+                        className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
                       >
-                        <option value="">Participant (optional)</option>
-                        {people.map((p) => (
-                          <option key={p.userId} value={p.userId}>
-                            {p.fullName}
-                          </option>
-                        ))}
-                      </select>
-                      <select
-                        aria-label={`Team row ${idx + 1}`}
-                        value={entry.teamId}
-                        onChange={(e) =>
-                          setDraftEntries((prev) => prev.map((r, i) => (i === idx ? { ...r, teamId: e.target.value, userId: '' } : r)))
-                        }
-                        className="rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-white"
-                      >
-                        <option value="">Team (optional)</option>
-                        {teams.map((t) => (
-                          <option key={t.teamId} value={t.teamId}>
-                            {t.teamName} ({t.joinCode})
-                          </option>
-                        ))}
-                      </select>
-                      <input
-                        type="number"
-                        min={0}
-                        value={entry.points}
-                        onChange={(e) =>
-                          setDraftEntries((prev) => prev.map((r, i) => (i === idx ? { ...r, points: Number(e.target.value) } : r)))
-                        }
-                        placeholder="Points"
-                        className="rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-white"
-                      />
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          value={entry.prizeNote}
-                          onChange={(e) =>
-                            setDraftEntries((prev) => prev.map((r, i) => (i === idx ? { ...r, prizeNote: e.target.value } : r)))
-                          }
-                          placeholder="Prize note"
-                          className="min-w-0 flex-1 rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-white"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setDraftEntries((prev) => prev.filter((_, i) => i !== idx))}
-                          className="text-xs text-red-400 hover:underline"
-                        >
-                          Remove
-                        </button>
-                      </div>
+                        + Add Row
+                      </button>
                     </div>
-                  ))}
+
+                    {draftEntries.length === 0 ? (
+                      <p className="text-xs text-zinc-400">No entries yet. Click “+ Add Row” to add checked-in participants or teams.</p>
+                    ) : (
+                      <div className="space-y-3">
+                        {draftEntries.map((entry, idx) => (
+                          <div key={entry.id ?? `new-${idx}`} className="grid gap-2 rounded-lg border border-zinc-800 bg-zinc-950 p-3 md:grid-cols-6">
+                            <input
+                              type="number"
+                              min={1}
+                              aria-label={`Rank row ${idx + 1}`}
+                              value={entry.placement ?? ''}
+                              onChange={(e) => {
+                                const val = e.target.value ? Number(e.target.value) : null;
+                                setDraftEntries((prev) => prev.map((r, i) => (i === idx ? { ...r, placement: val } : r)));
+                              }}
+                              placeholder="Rank"
+                              className="rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-white"
+                            />
+                            <input
+                              type="text"
+                              value={entry.label}
+                              onChange={(e) =>
+                                setDraftEntries((prev) => prev.map((r, i) => (i === idx ? { ...r, label: e.target.value } : r)))
+                              }
+                              placeholder="Award Label"
+                              className="rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-white"
+                            />
+                            <select
+                              aria-label={`Participant row ${idx + 1}`}
+                              value={entry.userId}
+                              onChange={(e) =>
+                                setDraftEntries((prev) => prev.map((r, i) => (i === idx ? { ...r, userId: e.target.value, teamId: '' } : r)))
+                              }
+                              className="rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-white"
+                            >
+                              <option value="">Participant (optional)</option>
+                              {people.map((p) => (
+                                <option key={p.userId} value={p.userId}>
+                                  {p.fullName}
+                                </option>
+                              ))}
+                            </select>
+                            <select
+                              aria-label={`Team row ${idx + 1}`}
+                              value={entry.teamId}
+                              onChange={(e) =>
+                                setDraftEntries((prev) => prev.map((r, i) => (i === idx ? { ...r, teamId: e.target.value, userId: '' } : r)))
+                              }
+                              className="rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-white"
+                            >
+                              <option value="">Team (optional)</option>
+                              {teams.map((t) => (
+                                <option key={t.teamId} value={t.teamId}>
+                                  {t.teamName} ({t.joinCode})
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="number"
+                              min={0}
+                              value={entry.points}
+                              onChange={(e) =>
+                                setDraftEntries((prev) => prev.map((r, i) => (i === idx ? { ...r, points: Number(e.target.value) } : r)))
+                              }
+                              placeholder="Points"
+                              className="rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-white"
+                            />
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="text"
+                                value={entry.prizeNote}
+                                onChange={(e) =>
+                                  setDraftEntries((prev) => prev.map((r, i) => (i === idx ? { ...r, prizeNote: e.target.value } : r)))
+                                }
+                                placeholder="Prize note"
+                                className="min-w-0 flex-1 rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-white"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => { setDirty(true); setDraftEntries((prev) => prev.filter((_, i) => i !== idx)); }}
+                                className="text-xs text-red-400 hover:underline"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </fieldset>
+                  {dirty && <p role="status">Save your changes before publishing.</p>}
+                  <div className="flex flex-wrap gap-3 pt-2">
+                    <button
+                      type="button"
+                      disabled={busy || activeGroup?.status === 'PUBLISHED'}
+                      onClick={() => void handleSaveDraft()}
+                      className="rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-700 disabled:opacity-50"
+                    >
+                      Save Draft
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || dirty || activeGroup?.status !== 'DRAFT'}
+                      onClick={() => void handlePublish()}
+                      className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                    >
+                      Publish {kind}
+                    </button>
+                    {activeGroup?.status === 'PUBLISHED' && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setConfirmWithdraw(true)}
+                        className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2 text-xs font-semibold text-red-300 hover:bg-red-500/20 disabled:opacity-50"
+                      >
+                        Withdraw {kind}
+                      </button>
+                    )}
+                  </div>
                 </div>
-              )}
 
-              <div className="flex flex-wrap gap-3 pt-2">
-                <button
-                  type="button"
-                  disabled={busy || activeGroup?.status === 'PUBLISHED'}
-                  onClick={() => void handleSaveDraft()}
-                  className="rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-700 disabled:opacity-50"
-                >
-                  Save Draft
-                </button>
-                <button
-                  type="button"
-                  disabled={busy || activeGroup?.status !== 'DRAFT'}
-                  onClick={() => void handlePublish()}
-                  className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
-                >
-                  Publish {kind}
-                </button>
-                {activeGroup?.status === 'PUBLISHED' && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => setConfirmWithdraw(true)}
-                    className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2 text-xs font-semibold text-red-300 hover:bg-red-500/20 disabled:opacity-50"
-                  >
-                    Withdraw {kind}
-                  </button>
+                {activeGroup?.status === 'PUBLISHED' && activeGroup.entries.length > 0 && (
+                  <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-5">
+                    <h2 className="text-sm font-bold text-white">Prize Handover Checklist ({kind})</h2>
+                    <div className="mt-3 divide-y divide-zinc-800 text-xs">
+                      {activeGroup.entries.map((e) => (
+                        <div key={e.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                          <div>
+                            <p className="font-semibold text-white">
+                              {e.label || `Rank #${e.placement ?? '-'}`} — {e.userName || e.teamName || 'Entry'}
+                            </p>
+                            <p className="text-zinc-400">
+                              {e.prizeNote || 'No prize note'} • {e.points} pts
+                              {e.handoverNote ? ` • ${e.handoverNote}` : ''}
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {!e.prizeHandedOver && (
+                              <input
+                                type="text"
+                                aria-label={`Handover note for ${e.userName || e.teamName || 'Entry'}`}
+                                placeholder="Handover note / receipt ref"
+                                value={handoverNotes[e.id] || ''}
+                                onChange={(ev) => setHandoverNotes((prev) => ({ ...prev, [e.id]: ev.target.value }))}
+                                className="w-48 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-white"
+                              />
+                            )}
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void toggleHandover(e.id, !e.prizeHandedOver)}
+                              className={`rounded-md px-3 py-1.5 font-semibold disabled:opacity-50 ${
+                                e.prizeHandedOver
+                                  ? 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
+                                  : 'border border-zinc-700 text-zinc-200 hover:bg-zinc-800'
+                              }`}
+                            >
+                              {e.prizeHandedOver ? 'Handed Over ✓' : 'Mark Handed Over'}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 )}
-              </div>
-            </div>
-
-            {people.length > 0 && (
+                {people.length > 0 && (
               <form
                 onSubmit={handleAdjustPoints}
                 className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-5 space-y-3"
@@ -638,50 +708,7 @@ export default function TekronStaffResultsPage() {
                 </div>
               </form>
             )}
-
-            {activeGroup?.status === 'PUBLISHED' && activeGroup.entries.length > 0 && (
-              <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-5">
-                <h2 className="text-sm font-bold text-white">Prize Handover Checklist ({kind})</h2>
-                <div className="mt-3 divide-y divide-zinc-800 text-xs">
-                  {activeGroup.entries.map((e) => (
-                    <div key={e.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                      <div>
-                        <p className="font-semibold text-white">
-                          {e.label || `Rank #${e.placement ?? '-'}`} — {e.userName || e.teamName || 'Entry'}
-                        </p>
-                        <p className="text-zinc-400">
-                          {e.prizeNote || 'No prize note'} • {e.points} pts
-                          {e.handoverNote ? ` • ${e.handoverNote}` : ''}
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {!e.prizeHandedOver && (
-                          <input
-                            type="text"
-                            aria-label={`Handover note for ${e.userName || e.teamName || 'Entry'}`}
-                            placeholder="Handover note / receipt ref"
-                            value={handoverNotes[e.id] || ''}
-                            onChange={(ev) => setHandoverNotes((prev) => ({ ...prev, [e.id]: ev.target.value }))}
-                            className="w-48 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-white"
-                          />
-                        )}
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void toggleHandover(e.id, !e.prizeHandedOver)}
-                          className={`rounded-md px-3 py-1.5 font-semibold disabled:opacity-50 ${
-                            e.prizeHandedOver
-                              ? 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
-                              : 'border border-zinc-700 text-zinc-200 hover:bg-zinc-800'
-                          }`}
-                        >
-                          {e.prizeHandedOver ? 'Handed Over ✓' : 'Mark Handed Over'}
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              </>
             )}
           </>
         )}

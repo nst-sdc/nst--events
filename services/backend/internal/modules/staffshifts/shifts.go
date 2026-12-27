@@ -1004,6 +1004,7 @@ func (h *Handler) reassignShift(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
+		Version         *int   `json:"version"`
 		AssignedTo      string `json:"assignedTo"`
 		Note            string `json:"note"`
 		OverrideOverlap bool   `json:"overrideOverlap"`
@@ -1020,16 +1021,18 @@ func (h *Handler) reassignShift(w http.ResponseWriter, r *http.Request) {
 	}
 
 	errOverlap := errors.New("SHIFT_OVERLAP")
+	errConflict := errors.New("VERSION_CONFLICT")
 	var newVer int
 	err = database.WithUserContextTx(r.Context(), h.pool, userID, func(tx pgx.Tx, _ *sqlc.Queries) error { //nolint:contextcheck
+		var version int
 		var festID, deptID, prevAssignee uuid.UUID
 		var eventID *uuid.UUID
 		var startsAt, endsAt time.Time
 		var status string
 		if err := tx.QueryRow(r.Context(), `
-			SELECT fest_id, department_id, assigned_to, starts_at, ends_at, status,event_id
+			SELECT fest_id, department_id, assigned_to, starts_at, ends_at, status, event_id, version
 			FROM staff_shifts WHERE id = $1 FOR UPDATE
-		`, shiftID).Scan(&festID, &deptID, &prevAssignee, &startsAt, &endsAt, &status, &eventID); err != nil {
+		`, shiftID).Scan(&festID, &deptID, &prevAssignee, &startsAt, &endsAt, &status, &eventID, &version); err != nil {
 			return err
 		}
 		subj, err := festauthz.LoadSubject(r.Context(), tx, userID)
@@ -1038,6 +1041,9 @@ func (h *Handler) reassignShift(w http.ResponseWriter, r *http.Request) {
 		}
 		if !canManageShift(subj, festID, deptID) {
 			return errForbidden
+		}
+		if req.Version != nil && *req.Version != version {
+			return errConflict
 		}
 		targetRole, targetDeptID, err := resolveTargetMember(r.Context(), tx, festID, newAssignee)
 		if err != nil {
@@ -1099,6 +1105,10 @@ func (h *Handler) reassignShift(w http.ResponseWriter, r *http.Request) {
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		httputil.WriteProblem(w, http.StatusNotFound, "SHIFT_NOT_FOUND", "Shift not found")
+		return
+	}
+	if errors.Is(err, errConflict) {
+		httputil.WriteProblem(w, http.StatusConflict, "VERSION_CONFLICT", "Shift was modified concurrently. Review the latest assignment and try again.")
 		return
 	}
 	if errors.Is(err, errForbidden) {

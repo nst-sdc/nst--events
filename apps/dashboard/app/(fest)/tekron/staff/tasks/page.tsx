@@ -1,5 +1,6 @@
 'use client';
 
+import { tekronFestId } from '@/lib/tekron-staff';
 import Link from 'next/link';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TekronAuthButton } from '../../../../../components/tekron/TekronAuthButton';
@@ -152,10 +153,14 @@ export default function StaffTasksPage() {
   const [rosterState, setRosterState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [rosterError, setRosterError] = useState<string | null>(null);
 
+  const loadVersion = useRef(0);
+  const detailVersion = useRef(0);
   const loadTasks = useCallback(async () => {
+    const version = ++loadVersion.current;
     setError(null);
     try {
       const ovRes = await tekronFetch('/v1/staff/tasks/overview?festSlug=tekron');
+      if (version !== loadVersion.current) return;
       if (ovRes.status === 401) {
         setState('unauthenticated');
         return;
@@ -170,6 +175,7 @@ export default function StaffTasksPage() {
         return;
       }
       const ov: TaskOverview = await ovRes.json();
+      if (version !== loadVersion.current) return;
       setOverview(ov);
 
       const params = new URLSearchParams({ festSlug: 'tekron' });
@@ -178,48 +184,46 @@ export default function StaffTasksPage() {
       if (overdueOnly) params.set('overdue', 'true');
 
       const listRes = await tekronFetch(`/v1/staff/tasks?${params.toString()}`);
-      if (listRes.ok) {
-        setTasks((await listRes.json()).tasks || []);
+      if (version !== loadVersion.current) return;
+      if (!listRes.ok) {
+        const problem = await listRes.json().catch(() => null);
+        if (version !== loadVersion.current) return;
+        setState(listRes.status === 401 ? 'unauthenticated' : listRes.status === 403 ? 'forbidden' : 'error');
+        setError(problem?.detail || 'Unable to load tasks.');
+        return;
       }
+      const list = await listRes.json();
+      if (version !== loadVersion.current) return;
+      setTasks(Array.isArray(list?.tasks) ? list.tasks : []);
 
       if (ov.canCreate) {
         setRosterState('loading');
         setRosterError(null);
         try {
-          const [festRes, rolesRes] = await Promise.all([
-            tekronFetch('/v1/fests/tekron'),
-            tekronFetch('/v1/staff/me/roles'),
-          ]);
-          if (!festRes.ok || !rolesRes.ok) {
+          const resolvedFestId = await tekronFestId();
+          const rolesRes = await tekronFetch(`/v1/staff/me/roles?festId=${encodeURIComponent(resolvedFestId)}`);
+          if (!rolesRes.ok) {
             setRoster([]);
             setRosterState('error');
             setRosterError('Unable to load eligible staff members.');
           } else {
-            const festJson = await festRes.json();
             const rolesJson = await rolesRes.json();
-            const resolvedFestId: string = festJson?.fest?.id || '';
             setFestId(resolvedFestId);
             setActorRoles(Array.isArray(rolesJson?.roles) ? rolesJson.roles : []);
             setCanManageVolunteers(Boolean(rolesJson?.capabilities?.['staff.appoint_volunteer']));
-            if (!resolvedFestId) {
+            const rosRes = await tekronFetch(`/v1/staff/roster?festId=${encodeURIComponent(resolvedFestId)}`);
+            if (!rosRes.ok) {
               setRoster([]);
               setRosterState('error');
-              setRosterError('Unable to determine fest ID for staff roster.');
+              setRosterError(
+                rosRes.status === 403
+                  ? 'You are not authorized to load the staff roster.'
+                  : 'Unable to load eligible staff members.'
+              );
             } else {
-              const rosRes = await tekronFetch(`/v1/staff/roster?festId=${encodeURIComponent(resolvedFestId)}`);
-              if (!rosRes.ok) {
-                setRoster([]);
-                setRosterState('error');
-                setRosterError(
-                  rosRes.status === 403
-                    ? 'You are not authorized to load the staff roster.'
-                    : 'Unable to load eligible staff members.'
-                );
-              } else {
-                const rosJson = await rosRes.json();
-                setRoster(Array.isArray(rosJson?.members) ? rosJson.members : []);
-                setRosterState('ready');
-              }
+              const rosJson = await rosRes.json();
+              setRoster(Array.isArray(rosJson?.members) ? rosJson.members : []);
+              setRosterState('ready');
             }
           }
         } catch {
@@ -233,8 +237,10 @@ export default function StaffTasksPage() {
         setRosterError(null);
       }
 
+      if (version !== loadVersion.current) return;
       setState('ready');
     } catch {
+      if (version !== loadVersion.current) return;
       setState('error');
       setError('Network error while loading tasks.');
     }
@@ -323,9 +329,14 @@ export default function StaffTasksPage() {
       dueAt: t.dueAt ? toLocalInput(t.dueAt) : '',
     });
     setActivity([]);
-    const res = await tekronFetch(`/v1/staff/tasks/${t.id}/activity`);
-    if (res.ok) {
-      setActivity((await res.json()).activity || []);
+    const version = ++detailVersion.current;
+    try {
+      const res = await tekronFetch(`/v1/staff/tasks/${t.id}/activity`);
+      if (!res.ok) throw new Error('History unavailable');
+      const data = await res.json();
+      if (version === detailVersion.current) setActivity(Array.isArray(data?.activity) ? data.activity : []);
+    } catch {
+      if (version === detailVersion.current) setError('Unable to load task history.');
     }
   };
 
@@ -459,7 +470,7 @@ export default function StaffTasksPage() {
 
   if (state === 'loading') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-12 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-12 text-slate-100">
         <div className="mx-auto max-w-5xl space-y-4">
           <div className="h-9 w-56 animate-pulse rounded bg-slate-800/80" />
           <div className="h-28 animate-pulse rounded-xl border border-slate-800 bg-slate-900/70" />
@@ -470,7 +481,7 @@ export default function StaffTasksPage() {
 
   if (state === 'unauthenticated') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-md space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-8 text-center">
           <h1 className="text-2xl font-bold">Staff Tasks</h1>
           <p className="text-sm text-slate-400">Sign in with your Google account to view your assigned tasks.</p>
@@ -482,7 +493,7 @@ export default function StaffTasksPage() {
 
   if (state === 'forbidden') {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-md space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-8 text-center">
           <h1 className="text-xl font-bold text-amber-200">Staff Access Required</h1>
           <p className="text-sm text-slate-300">Active Tekron staff role required to access tasks.</p>
@@ -496,7 +507,7 @@ export default function StaffTasksPage() {
 
   if (state === 'error' || !overview) {
     return (
-      <main className="min-h-screen bg-[#060b16] px-6 py-16 text-slate-100">
+      <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-md space-y-3 rounded-2xl border border-red-500/40 bg-red-500/10 p-8 text-center">
           <h1 className="text-xl font-bold text-red-200">Unable to Load Tasks</h1>
           <p className="text-sm text-slate-300">{error || 'Unexpected error.'}</p>
@@ -509,7 +520,7 @@ export default function StaffTasksPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#060b16] px-4 py-8 text-slate-100 sm:px-6">
+    <main className="bg-[var(--tekron-canvas)] px-4 py-8 text-slate-100 sm:px-6">
       <div className="mx-auto max-w-6xl space-y-6">
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-5">
           <div>
@@ -746,7 +757,7 @@ export default function StaffTasksPage() {
 
       {/* Detail & Status Drawer */}
       {selectedTask && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+        <div role="dialog" aria-modal="true" aria-label={selectedTask.title} className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-6">
             <div className="flex items-start justify-between gap-2">
               <div>

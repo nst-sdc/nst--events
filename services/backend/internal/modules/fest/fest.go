@@ -62,6 +62,13 @@ func (h *Handler) MountStaffRoutes(r chi.Router, authn func(http.Handler) http.H
 	r.Route("/staff", func(sr chi.Router) {
 		sr.Use(authn)
 		sr.Get("/me/roles", h.getMyFestRoles)
+		sr.Get("/operations", h.operations)
+		sr.Get("/events/{id}/desk", h.eventDesk)
+		sr.Post("/events/{id}/desk", h.eventDesk)
+		sr.Get("/sessions", h.staffSessions)
+		sr.Delete("/sessions/{id}", h.staffSessions)
+		sr.Post("/operations", h.operations)
+		sr.Patch("/operations/{id}", h.operations)
 		sr.Get("/roster", h.listRoster)
 		sr.Post("/roster", h.upsertRosterMember)
 		sr.Delete("/roster/{id}", h.removeRosterMember)
@@ -417,10 +424,38 @@ func (h *Handler) requireSRC(ctx context.Context, tx pgx.Tx, _ *sqlc.Queries, us
 	return nil
 }
 
+// staffRoleScope keeps legacy callers unfiltered and scopes both memberships
+// and assignment-derived permissions when a festival is selected.
+func staffRoleScope(rows []sqlc.ListUserFestRolesRow, subject festauthz.Subject, requested *uuid.UUID) ([]sqlc.ListUserFestRolesRow, map[string]bool) {
+	var festID uuid.UUID
+	if requested != nil {
+		festID = *requested
+		roles := make([]sqlc.ListUserFestRolesRow, 0, len(rows))
+		for _, row := range rows {
+			if row.FestID == festID {
+				roles = append(roles, row)
+			}
+		}
+		rows = roles
+	} else if len(rows) > 0 {
+		festID = rows[0].FestID
+	}
+	return rows, festauthz.CapabilitySnapshot(subject, festID)
+}
+
 func (h *Handler) getMyFestRoles(w http.ResponseWriter, r *http.Request) {
 	uid, err := httputil.RequireUserID(r)
 	if err != nil {
 		httputil.HandleError(w, err)
+		return
+	}
+	requested, err := parseOptionalFestID(r)
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	if requested != nil && *requested == uuid.Nil {
+		httputil.HandleError(w, httputil.BadRequest("Valid festId is required"))
 		return
 	}
 	ctx := r.Context()
@@ -436,16 +471,11 @@ func (h *Handler) getMyFestRoles(w http.ResponseWriter, r *http.Request) {
 		if rErr != nil {
 			return rErr
 		}
-		roles = rows
 		subj, sErr := festauthz.LoadSubject(ctx, tx, uid)
 		if sErr != nil {
 			return sErr
 		}
-		var festID uuid.UUID
-		if len(rows) > 0 {
-			festID = rows[0].FestID
-		}
-		capabilities = festauthz.CapabilitySnapshot(subj, festID)
+		roles, capabilities = staffRoleScope(rows, subj, requested)
 		return nil
 	})
 	if err != nil {
@@ -878,7 +908,7 @@ func (h *Handler) listStaffEvents(w http.ResponseWriter, r *http.Request) {
 				FROM event_staff es
 				JOIN events e ON e.id = es.event_id
 				WHERE e.fest_id = $1 AND e.deleted_at IS NULL
-				  AND es.user_id = $2 AND es.active = true AND es.can_checkin = true
+				  AND es.user_id = $2 AND es.active = true AND (es.expires_at IS NULL OR es.expires_at > now()) AND es.can_checkin = true
 			`, festID, uid)
 			if eErr != nil {
 				return eErr
@@ -928,15 +958,17 @@ func (h *Handler) listEventStaff(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type staffRow struct {
-		ID             uuid.UUID `json:"id"`
-		UserID         uuid.UUID `json:"userId"`
-		FullName       string    `json:"fullName"`
-		Email          string    `json:"email"`
-		FestRole       string    `json:"festRole"`
-		DepartmentName *string   `json:"departmentName"`
-		CanCheckin     bool      `json:"canCheckin"`
-		Active         bool      `json:"active"`
-		UpdatedAt      time.Time `json:"updatedAt"`
+		ID             uuid.UUID  `json:"id"`
+		UserID         uuid.UUID  `json:"userId"`
+		FullName       string     `json:"fullName"`
+		Email          string     `json:"email"`
+		FestRole       string     `json:"festRole"`
+		DepartmentName *string    `json:"departmentName"`
+		CanCheckin     bool       `json:"canCheckin"`
+		Active         bool       `json:"active"`
+		CanSwag        bool       `json:"canSwag"`
+		ExpiresAt      *time.Time `json:"expiresAt"`
+		UpdatedAt      time.Time  `json:"updatedAt"`
 	}
 	type eligibleMember struct {
 		UserID         uuid.UUID `json:"userId"`
@@ -970,7 +1002,7 @@ func (h *Handler) listEventStaff(w http.ResponseWriter, r *http.Request) {
 			SELECT es.id, es.user_id, u.full_name, u.email,
 			       COALESCE((SELECT fm.fest_role::text FROM fest_members fm WHERE fm.fest_id = e.fest_id AND fm.user_id = es.user_id AND fm.active = true LIMIT 1), 'VOLUNTEER'),
 			       (SELECT d.name FROM fest_members fm JOIN departments d ON d.id = fm.department_id WHERE fm.fest_id = e.fest_id AND fm.user_id = es.user_id AND fm.active = true LIMIT 1),
-			       es.can_checkin, es.active, es.updated_at
+			       es.can_checkin, es.active AND (es.expires_at IS NULL OR es.expires_at > now()), es.can_swag, es.expires_at, es.updated_at
 			FROM event_staff es
 			JOIN events e ON e.id = es.event_id
 			JOIN users u ON u.id = es.user_id
@@ -983,7 +1015,7 @@ func (h *Handler) listEventStaff(w http.ResponseWriter, r *http.Request) {
 		defer rows.Close()
 		for rows.Next() {
 			var item staffRow
-			if sErr := rows.Scan(&item.ID, &item.UserID, &item.FullName, &item.Email, &item.FestRole, &item.DepartmentName, &item.CanCheckin, &item.Active, &item.UpdatedAt); sErr != nil {
+			if sErr := rows.Scan(&item.ID, &item.UserID, &item.FullName, &item.Email, &item.FestRole, &item.DepartmentName, &item.CanCheckin, &item.Active, &item.CanSwag, &item.ExpiresAt, &item.UpdatedAt); sErr != nil {
 				return sErr
 			}
 			staff = append(staff, item)
@@ -1062,11 +1094,17 @@ func (h *Handler) assignEventStaff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		UserID     string `json:"userId"`
-		CanCheckin bool   `json:"canCheckin"`
+		UserID     string     `json:"userId"`
+		CanCheckin bool       `json:"canCheckin"`
+		CanSwag    *bool      `json:"canSwag"`
+		ExpiresAt  *time.Time `json:"expiresAt"`
 	}
 	if dErr := httputil.DecodeJSON(r, &body); dErr != nil {
 		httputil.HandleError(w, dErr)
+		return
+	}
+	if body.ExpiresAt != nil && !body.ExpiresAt.After(time.Now()) {
+		httputil.HandleError(w, httputil.BadRequest("Expiry must be in the future"))
 		return
 	}
 	targetUserID, pErr := uuid.Parse(strings.TrimSpace(body.UserID))
@@ -1116,8 +1154,8 @@ func (h *Handler) assignEventStaff(w http.ResponseWriter, r *http.Request) {
 		var rowID uuid.UUID
 		var canCheckin, active bool
 		if qErr := tx.QueryRow(ctx, `
-			SELECT * FROM public.tekron_assign_gate($1,$2,$3)
-        `, eventID, targetUserID, body.CanCheckin).Scan(&rowID, &canCheckin, &active); qErr != nil {
+			SELECT * FROM public.tekron_set_gate_access($1,$2,$3,$4,$5)
+        `, eventID, targetUserID, body.CanCheckin, body.CanSwag, body.ExpiresAt).Scan(&rowID, &canCheckin, &active); qErr != nil {
 			if errors.Is(qErr, pgx.ErrNoRows) {
 				return httputil.Forbidden("Assignment outside your scope")
 			}

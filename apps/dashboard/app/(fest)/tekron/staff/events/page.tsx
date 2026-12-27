@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { staffVisibility, type StaffVisibility } from '@/lib/tekron-staff';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   type DepartmentOption,
@@ -19,7 +20,7 @@ interface StaffEventSummary {
   title: string;
   slug?: string | null;
   department_id?: string | null;
-  fest_visibility?: string | null;
+  fest_visibility?: StaffVisibility;
   registration_state: string;
   registration_type: string;
   is_paid: boolean;
@@ -99,62 +100,66 @@ export default function TekronStaffEventsPage() {
 
   const openEditor = async (eventId: string) => {
     setError(null);
-    const res = await tekronFetch(`/v1/staff/events/${eventId}`);
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      setError(err.detail || 'Failed to load event configuration.');
-      return;
+    try {
+      const res = await tekronFetch(`/v1/staff/events/${eventId}`);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        setError(err.detail || 'Failed to load event configuration.');
+        return;
+      }
+      const data = await res.json();
+      const ev = data.event;
+      const pts = ev.pointsConfig || {};
+      const cnt = ev.content || {};
+      setEditingStats(data.stats || null);
+      setEditingEvent({
+        id: ev.id,
+        festId: ev.festId || festId,
+        departmentId: ev.departmentId || '',
+        title: ev.title || '',
+        slug: ev.slug || '',
+        description: ev.description || '',
+        eventType: ev.eventType || 'COMPETITION',
+        locationName: ev.locationName || '',
+        startTime: toLocalInput(ev.startTime),
+        endTime: toLocalInput(ev.endTime),
+        festVisibility: ev.festVisibility || 'HIDDEN',
+        isPaid: Boolean(ev.isPaid),
+        pricePaise: ev.pricePaise || 0,
+        currency: ev.currency || 'INR',
+        refundCutoffAt: toLocalInput(ev.refundCutoffAt),
+        maxCapacity: ev.maxCapacity ? String(ev.maxCapacity) : '',
+        maxParticipants: ev.maxParticipants ? String(ev.maxParticipants) : '',
+        registrationCount: ev.registrationCount || 0,
+        waitlistEnabled: Boolean(ev.waitlistEnabled),
+        registrationState: ev.registrationState || 'OPEN',
+        registrationStartTime: toLocalInput(ev.registrationStartTime),
+        registrationEndTime: toLocalInput(ev.registrationEndTime),
+        registrationType: ev.registrationType === 'TEAM' ? 'TEAM' : 'INDIVIDUAL',
+        teamMin: ev.teamMin ? String(ev.teamMin) : '2',
+        teamMax: ev.teamMax ? String(ev.teamMax) : '4',
+        hasResults: Boolean(ev.hasResults),
+        certEnabled: Boolean(ev.certEnabled),
+        awardParticipationPoints: Boolean(ev.awardParticipationPoints),
+        pointsConfig: {
+          first: Number(pts.first ?? 100),
+          second: Number(pts.second ?? 60),
+          third: Number(pts.third ?? 40),
+        },
+        content: {
+          overview: cnt.overview || '',
+          rules: cnt.rules || '',
+          requirements: cnt.requirements || '',
+          prizes: cnt.prizes || '',
+          instructions: cnt.instructions || '',
+          bannerUrl: cnt.bannerUrl || '',
+          contact: cnt.contact || '',
+        },
+        version: ev.version || 1,
+      });
+    } catch {
+      setError('Unable to load event details. Please try again.');
     }
-    const data = await res.json();
-    const ev = data.event;
-    const pts = ev.pointsConfig || {};
-    const cnt = ev.content || {};
-    setEditingStats(data.stats || null);
-    setEditingEvent({
-      id: ev.id,
-      festId: ev.festId || festId,
-      departmentId: ev.departmentId || '',
-      title: ev.title || '',
-      slug: ev.slug || '',
-      description: ev.description || '',
-      eventType: ev.eventType || 'COMPETITION',
-      locationName: ev.locationName || '',
-      startTime: toLocalInput(ev.startTime),
-      endTime: toLocalInput(ev.endTime),
-      festVisibility: ev.festVisibility || 'HIDDEN',
-      isPaid: Boolean(ev.isPaid),
-      pricePaise: ev.pricePaise || 0,
-      currency: ev.currency || 'INR',
-      refundCutoffAt: toLocalInput(ev.refundCutoffAt),
-      maxCapacity: ev.maxCapacity ? String(ev.maxCapacity) : '',
-      maxParticipants: ev.maxParticipants ? String(ev.maxParticipants) : '',
-      registrationCount: ev.registrationCount || 0,
-      waitlistEnabled: Boolean(ev.waitlistEnabled),
-      registrationState: ev.registrationState || 'OPEN',
-      registrationStartTime: toLocalInput(ev.registrationStartTime),
-      registrationEndTime: toLocalInput(ev.registrationEndTime),
-      registrationType: ev.registrationType === 'TEAM' ? 'TEAM' : 'INDIVIDUAL',
-      teamMin: ev.teamMin ? String(ev.teamMin) : '2',
-      teamMax: ev.teamMax ? String(ev.teamMax) : '4',
-      hasResults: Boolean(ev.hasResults),
-      certEnabled: Boolean(ev.certEnabled),
-      awardParticipationPoints: Boolean(ev.awardParticipationPoints),
-      pointsConfig: {
-        first: Number(pts.first ?? 100),
-        second: Number(pts.second ?? 60),
-        third: Number(pts.third ?? 40),
-      },
-      content: {
-        overview: cnt.overview || '',
-        rules: cnt.rules || '',
-        requirements: cnt.requirements || '',
-        prizes: cnt.prizes || '',
-        instructions: cnt.instructions || '',
-        bannerUrl: cnt.bannerUrl || '',
-        contact: cnt.contact || '',
-      },
-      version: ev.version || 1,
-    });
   };
 
   const deptMap = Object.fromEntries(departments.map((d) => [d.id, d.name]));
@@ -164,13 +169,13 @@ export default function TekronStaffEventsPage() {
       return false;
     }
     if (deptFilter && ev.department_id !== deptFilter) return false;
-    if (visFilter && (ev.fest_visibility || 'HIDDEN') !== visFilter) return false;
+    if (visFilter && staffVisibility(ev.fest_visibility) !== visFilter) return false;
     if (regFilter && ev.registration_state !== regFilter) return false;
     return true;
   });
 
   return (
-    <main className="min-h-screen bg-zinc-950 px-6 py-8 text-zinc-100">
+    <main className="bg-zinc-950 px-6 py-8 text-zinc-100">
       <div className="mx-auto max-w-6xl space-y-8">
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800 pb-4">
           <div>
@@ -293,12 +298,12 @@ export default function TekronStaffEventsPage() {
                           </td>
                           <td className="px-4 py-3">
                             <span className="rounded bg-zinc-800 px-2 py-0.5 font-semibold">
-                              {ev.fest_visibility || 'HIDDEN'}
+                              {staffVisibility(ev.fest_visibility)}
                             </span>{' '}
                             <span className="text-zinc-400">/ {ev.registration_state}</span>
                           </td>
                           <td className="px-4 py-3 text-zinc-300">
-                            {ev.is_paid ? `₹${Math.round(ev.price_paise / 100)}` : 'Free'} •{' '}
+                            {ev.is_paid ? `₹${ev.price_paise / 100}` : 'Free'} •{' '}
                             {ev.registration_type}
                           </td>
                           <td className="px-4 py-3 text-zinc-300">
