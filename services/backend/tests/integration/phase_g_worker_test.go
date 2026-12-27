@@ -159,6 +159,11 @@ func TestPhaseGWorkerSkipLockedPushReceiptsAndSweeps(t *testing.T) {
 	}
 
 	// 1. Concurrent SKIP LOCKED test across 2 workers on 6 PENDING jobs.
+	// Clear leftover claimable jobs from prior tests (including the earlier PgBouncer protocol pass)
+	// so WorkerBatchSize=3 claims the 6 jobs seeded below rather than older rows.
+	if _, err := adminPool.Exec(ctx, `DELETE FROM notification_jobs WHERE status IN ('PENDING', 'RETRY_PENDING', 'PROCESSING', 'WAITING_FOR_RECEIPTS')`); err != nil {
+		t.Fatalf("clear leftover notification_jobs: %v", err)
+	}
 	payloadJSON := fmt.Sprintf(`{"job_type":"SEND_PUSH","user_id":"%s","notification_id":"%s","title":"Hi","body":"Go"}`, userID.String(), notifID.String())
 	for _, jid := range concurrentJobIDs {
 		if _, err := adminPool.Exec(ctx, `INSERT INTO notification_jobs (id, status, payload, idempotency_key) VALUES ($1, 'PENDING', $2::jsonb, $3)`, jid, payloadJSON, "conc-"+jid.String()); err != nil {
