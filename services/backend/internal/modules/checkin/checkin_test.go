@@ -42,3 +42,15 @@ func BenchmarkIsValidTicketToken(b *testing.B) {
 		}
 	}
 }
+
+func TestCSVSafeCell(t *testing.T) {
+	if got := csvSafeCell("=cmd|'/C calc'!A0"); got != "'=cmd|'/C calc'!A0" {
+		t.Fatalf("expected formula neutralization, got %q", got)
+	}
+	if got := csvSafeCell("+919876543210"); got != "'+919876543210" {
+		t.Fatalf("expected plus neutralization, got %q", got)
+	}
+	if got := csvSafeCell("Alice Smith"); got != "Alice Smith" {
+		t.Fatalf("expected plain text unchanged, got %q", got)
+	}
+}

@@ -14,7 +14,12 @@ import (
 func (w *Worker) executeReceiptPolling(ctx context.Context, job claimedJob) error {
 	q := w.queries()
 	if len(job.TicketIDs) == 0 {
-		return w.completeReceiptJob(ctx, job)
+		// Never mark a notification delivered when zero push receipts exist.
+		w.metrics.JobsProcessedTotal.WithLabelValues("COMPLETED", job.Payload.JobType).Inc()
+		if w.pool == nil {
+			return errors.New("worker: database pool is not initialized")
+		}
+		return w.queries().CompleteNotificationJob(ctx, job.ID)
 	}
 
 	ticketIDs := make([]string, 0, len(job.TicketIDs))

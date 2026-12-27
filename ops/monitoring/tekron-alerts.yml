@@ -1,0 +1,77 @@
+groups:
+  - name: nst-events-live-ops
+    interval: 30s
+    rules:
+      - alert: NSTAPIHigh5xxErrorRate
+        expr: |
+          (
+            sum(rate(nst_api_http_requests_total{status_class="5xx"}[2m]))
+            /
+            clamp_min(sum(rate(nst_api_http_requests_total[2m])), 1)
+          ) > 0.01
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "NST API 5xx error rate above 1% for 2 minutes"
+          description: "Check API logs, DB health, and recent deploys immediately."
+
+      - alert: NSTAPIHighP95Latency
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(nst_api_http_request_duration_seconds_bucket[5m]))
+          ) > 1
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "NST API p95 latency exceeded 1s"
+          description: "Inspect slow Postgres queries, connection pool saturation, or traffic spikes."
+
+      - alert: NSTAPIDown
+        expr: up{job=~"nst-api|nst-go-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "NST API target is unreachable"
+          description: "Verify container health, ALB target group, and /ready probe."
+
+      - alert: NSTWorkerDown
+        expr: up{job=~"nst-worker|nst-go-worker"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "NST Go Worker is unreachable"
+          description: "Background emails, push notifications, and cleanup jobs are stopped."
+
+      - alert: NSTRateLimitSpike
+        expr: sum(rate(nst_api_rate_limit_exceeded_total[2m])) > 5
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Elevated 429 rate-limit hits detected"
+          description: "Possible abusive client or overly tight campus NAT limit."
+
+      - alert: NSTPostgresHighCPU
+        expr: aws_rds_cpuutilization_average > 80
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "RDS PostgreSQL CPU above 80%"
+          description: "Review active queries or scale instance class."
+
+      - alert: NSTPostgresLowFreeStorage
+        expr: |
+          (aws_rds_free_storage_space_average / clamp_min(aws_rds_allocated_storage_average, 1)) < 0.20
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "RDS PostgreSQL free storage below 20%"
+          description: "Expand allocated storage immediately before writes fail."
+

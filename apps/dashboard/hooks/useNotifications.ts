@@ -77,34 +77,62 @@ export function useReadNotification() {
     onMutate: async (notificationId) => {
       await queryClient.cancelQueries({ queryKey: ['notifications'] });
 
-      const previousNotifications = queryClient.getQueryData(['notifications', undefined]);
-      const previousUnreadCount = queryClient.getQueryData(['notifications', 'unread-count']);
+      const previousAll = queryClient.getQueriesData({ queryKey: ['notifications'] });
+      const previousUnreadCount = queryClient.getQueryData<{ unread_count: number }>(['notifications', 'unread-count']);
 
-      queryClient.setQueryData(['notifications', undefined], (old: any) => {
-        if (!old || !old.pages) return old;
-        return {
-          ...old,
-          pages: old.pages.map((page: any) => ({
-            ...page,
-            data: page.data.map((notif: Notification) => 
-              notif.id === notificationId ? { ...notif, readAt: new Date().toISOString() } : notif
-            ),
-          })),
-        };
-      });
-
-      queryClient.setQueryData(['notifications', 'unread-count'], (old: any) => {
-        if (!old) return old;
-        return { unread_count: Math.max(0, old.unread_count - 1) };
-      });
-
-      return { previousNotifications, previousUnreadCount };
-    },
-    onError: (err, notificationId, context) => {
-      if (context?.previousNotifications) {
-        queryClient.setQueryData(['notifications', undefined], context.previousNotifications);
+      // Determine whether this notification is currently unread in any cached list
+      // so repeated clicks or already-read items do not decrement the badge twice.
+      let wasUnread = false;
+      for (const [key, value] of previousAll) {
+        if (!Array.isArray(key) || key[1] === 'unread-count') continue;
+        const data = value as { pages?: Array<{ data?: Notification[] }> } | undefined;
+        if (!data?.pages) continue;
+        for (const page of data.pages) {
+          const found = page.data?.find((n) => n.id === notificationId);
+          if (found && !found.readAt) {
+            wasUnread = true;
+            break;
+          }
+        }
+        if (wasUnread) break;
       }
-      if (context?.previousUnreadCount) {
+
+      const nowISO = new Date().toISOString();
+      for (const [key] of previousAll) {
+        if (!Array.isArray(key) || key[1] === 'unread-count') continue;
+        const isUnreadOnlyFilter = key[1] === false;
+        queryClient.setQueryData(key, (old: any) => {
+          if (!old || !old.pages) return old;
+          return {
+            ...old,
+            pages: old.pages.map((page: any) => ({
+              ...page,
+              data: isUnreadOnlyFilter
+                ? page.data.filter((notif: Notification) => notif.id !== notificationId)
+                : page.data.map((notif: Notification) =>
+                    notif.id === notificationId ? { ...notif, readAt: notif.readAt ?? nowISO } : notif
+                  ),
+            })),
+          };
+        });
+      }
+
+      if (wasUnread) {
+        queryClient.setQueryData(['notifications', 'unread-count'], (old: any) => {
+          if (!old) return old;
+          return { unread_count: Math.max(0, old.unread_count - 1) };
+        });
+      }
+
+      return { previousAll, previousUnreadCount };
+    },
+    onError: (_err, _notificationId, context) => {
+      if (context?.previousAll) {
+        for (const [key, value] of context.previousAll) {
+          queryClient.setQueryData(key, value);
+        }
+      }
+      if (context?.previousUnreadCount !== undefined) {
         queryClient.setQueryData(['notifications', 'unread-count'], context.previousUnreadCount);
       }
     },

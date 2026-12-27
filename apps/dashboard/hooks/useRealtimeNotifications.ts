@@ -3,9 +3,18 @@ import { useQueryClient } from '@tanstack/react-query';
 import { getWebAuthStore } from '../lib/auth-store';
 import { apiClient, API_BASE_URL } from '../lib/api';
 
-export function useRealtimeNotifications() {
+export interface RealtimeNotificationEvent {
+  type?: string;
+  metadata?: Record<string, unknown> | null;
+}
+
+export function useRealtimeNotifications(onNotification?: (notif: RealtimeNotificationEvent) => void) {
   const queryClient = useQueryClient();
   const eventSourceRef = useRef<EventSource | null>(null);
+  const onNotificationRef = useRef(onNotification);
+  useEffect(() => {
+    onNotificationRef.current = onNotification;
+  }, [onNotification]);
 
   useEffect(() => {
     const accessToken = getWebAuthStore().accessToken;
@@ -67,6 +76,9 @@ export function useRealtimeNotifications() {
           if (data.type === 'system:disconnect') {
             es.close();
             eventSourceRef.current = null;
+            if (getWebAuthStore().accessToken) {
+              reconnect();
+            }
             return;
           }
 
@@ -89,6 +101,9 @@ export function useRealtimeNotifications() {
               queryClient.invalidateQueries({ queryKey: ['events'] });
             } else if (notif?.type === 'QUEUE_STALLED' || notif?.type === 'QUEUE_DEAD_LETTER') {
               queryClient.invalidateQueries({ queryKey: ['admin-queues'] });
+            }
+            if (notif && onNotificationRef.current) {
+              onNotificationRef.current(notif);
             }
           } else if (data.type === 'NOTIFICATION_READ' || data.type === 'NOTIFICATIONS_READ_ALL') {
             // Read state changed across sessions, sync authoritative counts

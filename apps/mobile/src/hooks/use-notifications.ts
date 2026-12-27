@@ -17,9 +17,7 @@ const USER_CACHE_KEY = 'last_synced_push_user_id';
 const normalizeRoute = (path?: string | null) => (path || '').replace(/^\/(\(app\)\/)?/, '').replace(/\/$/, '');
 
 export function useNotifications() {
-  if (Platform.OS === 'web') {
-    return;
-  }
+  const isWeb = Platform.OS === 'web';
 
   const userId = useAuthStore((state) => state.userId);
   const isLoggedIn = useAuthStore((state) => state.isLoggedIn);
@@ -53,6 +51,7 @@ export function useNotifications() {
 
   // Handle cold-start notification tap interaction
   useEffect(() => {
+    if (isWeb) return;
     if (lastNotificationResponse) {
       const responseId = lastNotificationResponse.notification.request.identifier;
       if (coldStartHandledRef.current === responseId) return;
@@ -77,6 +76,7 @@ export function useNotifications() {
 
   // Handle runtime notification tap interaction (app in foreground or background)
   useEffect(() => {
+    if (isWeb) return;
     const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
       const data = response.notification.request.content.data as any;
       const route = resolveNotificationRoute({
@@ -100,6 +100,7 @@ export function useNotifications() {
   }, [isLoggedIn, router, pathname]);
 
   useEffect(() => {
+    if (isWeb) return;
     let isMounted = true;
 
     async function registerForPushNotificationsAsync() {

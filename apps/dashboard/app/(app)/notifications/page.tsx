@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Typography, Button, Space, theme, Segmented, Table, Tag } from 'antd';
 import { CheckOutlined } from '@ant-design/icons';
 import { useNotifications, useReadNotification, useReadAllNotifications, Notification, NotificationsResponse } from '../../../hooks/useNotifications';
+import { useCurrentUser, type ClubMembership } from '../../../hooks/useCurrentUser';
 import { AdminPageHeader } from '../../../components/admin/AdminPageHeader';
 import { getNotificationIcon, resolveNotificationTarget } from '../../../lib/notification-utils';
 import { resolveManagementAction } from '../../../lib/action-utils';
@@ -28,6 +29,19 @@ export default function NotificationsPage() {
   
   const { mutate: markAsRead, isPending: isMarkingRead } = useReadNotification();
   const { mutate: markAllAsRead, isPending: isMarkingAllRead } = useReadAllNotifications();
+  const { data: currentUser } = useCurrentUser();
+
+  const currentUserRoles = {
+    isGlobalAdmin:
+      currentUser?.global_role === 'PLATFORM_ADMIN' ||
+      currentUser?.global_role === 'FACULTY_ADMIN',
+    isMentor:
+      currentUser?.club_memberships?.some((m: ClubMembership) => m.role === 'FACULTY_MENTOR') ?? false,
+    isClubAdmin:
+      currentUser?.club_memberships?.some((m: ClubMembership) => m.role === 'CLUB_ADMIN') ?? false,
+    isCoreMember:
+      currentUser?.club_memberships?.some((m: ClubMembership) => m.role === 'CORE_MEMBER') ?? false,
+  };
 
   const handleNotificationClick = (notification: Notification) => {
     if (!notification.readAt) {
@@ -107,10 +121,7 @@ export default function NotificationsPage() {
       key: 'actions',
       width: 150,
       render: (_: unknown, record: Notification) => {
-        // We only use the resolver to get the standardized label and target
-        // We mock currentUserRoles since notifications page just handles the route based on notification metadata.
-        const mockRoles = { isGlobalAdmin: true, isMentor: false, isClubAdmin: false, isCoreMember: false };
-        const managementAction = resolveManagementAction({ type: 'NOTIFICATION', data: record, currentUserRoles: mockRoles });
+        const managementAction = resolveManagementAction({ type: 'NOTIFICATION', data: record, currentUserRoles });
         
         return (
           <Space>

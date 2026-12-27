@@ -5,22 +5,29 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import clsx from 'clsx';
 import { Bell, ArrowUpRight, RefreshCw } from 'lucide-react';
-import { useNotifications, useReadNotification, Notification } from '../../../../hooks/useNotifications';
+import {
+  useNotifications,
+  useReadNotification,
+  useReadAllNotifications,
+  Notification,
+} from '../../../../hooks/useNotifications';
 import { resolveStudentNotificationTarget } from '../../../../lib/student-notification-utils';
 
 export default function StudentNotificationsPage() {
   const router = useRouter();
-  
-  const { 
-    data, 
-    isLoading, 
-    isError, 
-    hasNextPage, 
-    fetchNextPage, 
-    isFetchingNextPage 
-  } = useNotifications();
-  
+  const [unreadOnly, setUnreadOnly] = useState(false);
+
+  const {
+    data,
+    isLoading,
+    isError,
+    hasNextPage,
+    fetchNextPage,
+    isFetchingNextPage,
+  } = useNotifications(unreadOnly ? { filter_read: false } : undefined);
+
   const { mutate: markAsRead } = useReadNotification();
+  const { mutate: markAllAsRead, isPending: isMarkingAll } = useReadAllNotifications();
 
   const [now, setNow] = useState<number | null>(null);
   useEffect(() => {
@@ -71,6 +78,42 @@ export default function StudentNotificationsPage() {
           <p className="relative text-sm text-slate-300 mt-2 max-w-2xl leading-relaxed">
             Session reminders, registration updates, club invitations, and official campus announcements.
           </p>
+          <div className="relative mt-5 flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex rounded-xl border border-white/15 bg-white/5 p-1" role="tablist" aria-label="Notification filter">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={!unreadOnly}
+                onClick={() => setUnreadOnly(false)}
+                className={clsx(
+                  'rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer',
+                  !unreadOnly ? 'bg-blue-600 text-white' : 'text-slate-300 hover:text-white'
+                )}
+              >
+                All
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={unreadOnly}
+                onClick={() => setUnreadOnly(true)}
+                className={clsx(
+                  'rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer',
+                  unreadOnly ? 'bg-blue-600 text-white' : 'text-slate-300 hover:text-white'
+                )}
+              >
+                Unread
+              </button>
+            </div>
+            <button
+              type="button"
+              disabled={isMarkingAll || isEmpty}
+              onClick={() => markAllAsRead()}
+              className="rounded-xl border border-white/20 bg-white/10 px-4 py-2 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-50 cursor-pointer"
+            >
+              {isMarkingAll ? 'Marking all…' : 'Mark all as read'}
+            </button>
+          </div>
         </section>
 
         {/* Loading Skeletons */}

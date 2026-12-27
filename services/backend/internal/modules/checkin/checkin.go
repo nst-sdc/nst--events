@@ -3,6 +3,7 @@ package checkin
 
 import (
 	"context"
+	"encoding/csv"
 	"errors"
 	"fmt"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"github.com/nst-sdc/nst--events/services/backend/internal/database"
 	"github.com/nst-sdc/nst--events/services/backend/internal/database/sqlc"
 	"github.com/nst-sdc/nst--events/services/backend/internal/http/httputil"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/notifications"
 )
 
 const alreadyCheckedInMsg = "Already Checked In."
@@ -46,6 +48,7 @@ func (h *Handler) MountRoutes(r chi.Router, authn func(http.Handler) http.Handle
 	r.With(authn).Get("/me/tickets/{regId}/secret", h.getTicketSecret)
 	r.With(authn).Post("/events/{id}/check-ins", h.performCheckIn)
 	r.With(authn).Get("/events/{id}/check-ins/search", h.manualSearch)
+	r.With(authn).Get("/events/{id}/check-ins/backup.csv", h.exportBackupCSV)
 	r.With(authn).Get("/events/{id}/check-in-stats", h.getStats)
 	r.With(authn).Post("/events/{id}/swag-claim", h.claimSwag)
 	r.With(authn).Delete("/check-ins/{id}", h.undoCheckIn)
@@ -236,6 +239,32 @@ func (h *Handler) performCheckIn(w http.ResponseWriter, r *http.Request) {
 			return fmt.Errorf("record check-in: %w", admitErr)
 		}
 
+		var eventTitle string
+		if tErr := tx.QueryRow(ctx, `SELECT title FROM events WHERE id = $1`, eventID).Scan(&eventTitle); tErr != nil {
+			eventTitle = "your event"
+		}
+		if nErr := notifications.Enqueue(ctx, tx, notifications.EnqueueParams{
+			UserID:            participantID,
+			Type:              "EVENT_CHECKED_IN",
+			Title:             "Checked in successfully",
+			Body:              fmt.Sprintf("Your entry for %s has been confirmed.", eventTitle),
+			PreferenceGate:    "attendance_alerts",
+			Priority:          "NORMAL",
+			IdempotencyString: fmt.Sprintf("CHECKIN:%s:%s", targetRegID, ci.ID),
+			Metadata: map[string]any{
+				"entity_ids": map[string]any{
+					"event_id":        eventID.String(),
+					"registration_id": targetRegID.String(),
+					"check_in_id":     ci.ID.String(),
+				},
+				"routing": map[string]any{
+					"fallback": "/tekron/me",
+				},
+			},
+		}); nErr != nil {
+			return fmt.Errorf("enqueue check-in notification: %w", nErr)
+		}
+
 		var photo *string
 		if photoURL.Valid && strings.TrimSpace(photoURL.String) != "" {
 			v := strings.TrimSpace(photoURL.String)
@@ -382,6 +411,38 @@ func (h *Handler) claimSwag(w http.ResponseWriter, r *http.Request) {
 		if !claimed {
 			return httputil.Conflict("SWAG_ALREADY_CLAIMED", "Already claimed or not eligible. Another staff member must issue the kit after check-in.")
 		}
+		var participantID uuid.UUID
+		var unusedStatus, unusedSecret, unusedName, unusedOrg string
+		var unusedTeam pgtype.Text
+		var unusedStart, unusedEnd time.Time
+		if qErr := tx.QueryRow(ctx, "SELECT * FROM public.tekron_gate_ticket($1,$2)", eventID, regID).Scan(
+			&participantID, &unusedStatus, &unusedSecret, &unusedName, &unusedOrg, &unusedTeam, &unusedStart, &unusedEnd,
+		); qErr == nil && participantID != uuid.Nil {
+			var eventTitle string
+			if tErr := tx.QueryRow(ctx, `SELECT title FROM events WHERE id = $1`, eventID).Scan(&eventTitle); tErr != nil {
+				eventTitle = "your event"
+			}
+			if nErr := notifications.Enqueue(ctx, tx, notifications.EnqueueParams{
+				UserID:            participantID,
+				Type:              "SWAG_CLAIMED",
+				Title:             "Swag kit issued",
+				Body:              fmt.Sprintf("Your swag kit for %s has been marked as claimed.", eventTitle),
+				PreferenceGate:    "attendance_alerts",
+				Priority:          "NORMAL",
+				IdempotencyString: fmt.Sprintf("SWAG:%s:%s", eventID, regID),
+				Metadata: map[string]any{
+					"entity_ids": map[string]any{
+						"event_id":        eventID.String(),
+						"registration_id": regID.String(),
+					},
+					"routing": map[string]any{
+						"fallback": "/tekron/me",
+					},
+				},
+			}); nErr != nil {
+				return fmt.Errorf("enqueue swag notification: %w", nErr)
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -427,4 +488,99 @@ func (h *Handler) undoCheckIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"undone": true})
+}
+
+// csvSafeCell neutralizes spreadsheet formula injection for untrusted text fields.
+func csvSafeCell(s string) string {
+	if s == "" {
+		return ""
+	}
+	switch s[0] {
+	case '=', '+', '-', '@', '\t', '\r':
+		return "'" + s
+	default:
+		return s
+	}
+}
+
+func (h *Handler) exportBackupCSV(w http.ResponseWriter, r *http.Request) {
+	actorID, err := httputil.RequireUserID(r)
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+	eventID, err := httputil.ParseUUIDParam(r, "id")
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+
+	type backupRow struct {
+		fullName    string
+		email       string
+		ticketCode  string
+		teamName    string
+		status      string
+		checkedInAt string
+	}
+
+	ctx := r.Context()
+	rows := make([]backupRow, 0, 128)
+	err = database.WithUserContextTx(ctx, h.pool, actorID, func(tx pgx.Tx, _ *sqlc.Queries) error {
+		if gErr := requireGate(ctx, tx, eventID, "read"); gErr != nil {
+			return gErr
+		}
+		qRows, qErr := tx.Query(ctx, `
+			SELECT
+				COALESCE(u.full_name, ''),
+				COALESCE(u.email, ''),
+				COALESCE(r.ticket_code, ''),
+				COALESCE(t.name, ''),
+				r.registration_status::text,
+				COALESCE(to_char(ci.checked_in_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '')
+			FROM event_registrations r
+			JOIN users u ON u.id = r.user_id
+			LEFT JOIN teams t ON t.id = r.team_id
+			LEFT JOIN check_ins ci ON ci.event_id = r.event_id AND ci.user_id = r.user_id
+			WHERE r.event_id = $1
+			  AND r.deleted_at IS NULL
+			  AND r.registration_status = 'REGISTERED'
+			ORDER BY u.full_name ASC, u.email ASC
+		`, eventID)
+		if qErr != nil {
+			return qErr
+		}
+		defer qRows.Close()
+		for qRows.Next() {
+			var br backupRow
+			if sErr := qRows.Scan(&br.fullName, &br.email, &br.ticketCode, &br.teamName, &br.status, &br.checkedInAt); sErr != nil {
+				return sErr
+			}
+			rows = append(rows, br)
+		}
+		return qRows.Err()
+	})
+	if err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="checkin-backup-%s.csv"`, eventID.String()[:8]))
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+
+	cw := csv.NewWriter(w)
+	_ = cw.Write([]string{"full_name", "email", "ticket_code", "team_name", "registration_status", "checked_in_at"})
+	for _, br := range rows {
+		_ = cw.Write([]string{
+			csvSafeCell(br.fullName),
+			csvSafeCell(br.email),
+			csvSafeCell(br.ticketCode),
+			csvSafeCell(br.teamName),
+			csvSafeCell(br.status),
+			csvSafeCell(br.checkedInAt),
+		})
+	}
+	cw.Flush()
 }

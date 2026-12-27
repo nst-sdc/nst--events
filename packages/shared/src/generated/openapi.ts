@@ -3321,6 +3321,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/events/{id}/check-ins/backup.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export confirmed attendee check-in backup CSV for offline gate fallback */
+        get: operations["getV1EventsByIdCheckInsBackupCSV"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/events/{id}/check-in-stats": {
         parameters: {
             query?: never;
@@ -11234,6 +11251,29 @@ export interface operations {
                     "application/json": components["schemas"]["GenericObject"];
                 };
             };
+        };
+    };
+    getV1EventsByIdCheckInsBackupCSV: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description UTF-8 CSV containing confirmed attendees and ticket codes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            403: components["responses"]["Forbidden"];
         };
     };
     getV1EventsByIdCheckInStats: {

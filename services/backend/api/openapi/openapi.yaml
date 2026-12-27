@@ -5664,6 +5664,25 @@ paths:
               schema:
                 $ref: '#/components/schemas/GenericObject'
 
+  /v1/events/{id}/check-ins/backup.csv:
+    get:
+      operationId: getV1EventsByIdCheckInsBackupCSV
+      summary: Export confirmed attendee check-in backup CSV for offline gate fallback
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: UTF-8 CSV containing confirmed attendees and ticket codes
+          content:
+            text/csv:
+              schema:
+                type: string
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
   /v1/events/{id}/check-in-stats:
     get:
       operationId: getV1EventsByIdCheckInStats

@@ -69,7 +69,7 @@ func withUserContextTxOptions(ctx context.Context, pool *AppPool, userID uuid.UU
 		}
 	}()
 
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.user_id', $1, true), set_config('statement_timeout', '15000', true), set_config('idle_in_transaction_session_timeout', '10000', true)", userID.String()); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.user_id', $1, true), set_config('statement_timeout', '10000', true), set_config('lock_timeout', '3000', true), set_config('idle_in_transaction_session_timeout', '10000', true)", userID.String()); err != nil {
 		return fmt.Errorf("database: set transaction-local user context: %w", err)
 	}
 
