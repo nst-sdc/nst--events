@@ -6,21 +6,23 @@ import { API_BASE_URL, apiClient } from '../../src/infrastructure/api';
 import {
   clearActivePKCETransaction,
   exchangeMobilePKCECode,
+  getActivePKCECompletion,
   getActivePKCETransaction,
+  setActivePKCECompletion,
 } from '../../src/lib/oauth-pkce';
 import { useAuthStore } from '../../src/store/auth';
 import { useAppTheme } from '../../src/store/theme-store';
 
 /**
  * Handles the canonical OAuth2 PKCE redirect deep link `nstevents://(auth)/callback`
- * so Expo Router never shows an "Unmatched Route" screen on Android/iOS.
+ * without racing `WebBrowser.openAuthSessionAsync` in `(auth)/index.tsx` or
+ * bouncing an already-authenticating user back to the login screen.
  */
 export default function OAuthCallbackScreen() {
   const router = useRouter();
   const theme = useAppTheme();
   const params = useLocalSearchParams<{ code?: string; error?: string }>();
   const setSession = useAuthStore((state) => state.setSession);
-  const accessToken = useAuthStore((state) => state.accessToken);
   const handledRef = useRef(false);
 
   useEffect(() => {
@@ -33,10 +35,9 @@ export default function OAuthCallbackScreen() {
 
     const rawCode = Array.isArray(params.code) ? params.code[0] : params.code;
     const rawError = Array.isArray(params.error) ? params.error[0] : params.error;
-    const activeTx = getActivePKCETransaction();
 
     const finishRedirect = (authenticated: boolean) => {
-      if (authenticated) {
+      if (authenticated || useAuthStore.getState().isLoggedIn) {
         const pendingDeepLink = useAuthStore.getState().pendingDeepLink;
         if (pendingDeepLink) {
           useAuthStore.getState().setPendingDeepLink(null);
@@ -49,34 +50,48 @@ export default function OAuthCallbackScreen() {
       router.replace('/(auth)');
     };
 
+    const existingCompletion = getActivePKCECompletion();
+    if (existingCompletion) {
+      void existingCompletion.then((ok) => finishRedirect(ok));
+      return;
+    }
+
+    if (useAuthStore.getState().isLoggedIn) {
+      finishRedirect(true);
+      return;
+    }
+
+    const activeTx = getActivePKCETransaction();
     if (!activeTx || !activeTx.verifier || rawError || !rawCode) {
-      finishRedirect(Boolean(accessToken));
+      finishRedirect(false);
       return;
     }
 
     const callbackUrl = `nstevents://(auth)/callback?code=${encodeURIComponent(rawCode)}`;
-    void (async () => {
+    const completion = (async (): Promise<boolean> => {
       try {
         const exchangeRes = await exchangeMobilePKCECode(API_BASE_URL, callbackUrl, activeTx);
-        clearActivePKCETransaction();
         const userProfile: any = await apiClient('/users/me', {
           headers: { Authorization: `Bearer ${exchangeRes.access_token}` },
         });
         if (userProfile?.id) {
           await setSession(userProfile.id, exchangeRes.access_token, exchangeRes.refresh_token);
-          finishRedirect(true);
-          return;
+          return true;
         }
+        return false;
       } catch (err) {
         if (typeof __DEV__ !== 'undefined' && __DEV__) {
           console.error('[Auth] OAuth callback exchange failed:', err);
         }
+        return false;
       } finally {
         clearActivePKCETransaction();
       }
-      finishRedirect(false);
     })();
-  }, [accessToken, params.code, params.error, router, setSession]);
+
+    setActivePKCECompletion(completion);
+    void completion.then((ok) => finishRedirect(ok));
+  }, [params.code, params.error, router, setSession]);
 
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.surface }]}>

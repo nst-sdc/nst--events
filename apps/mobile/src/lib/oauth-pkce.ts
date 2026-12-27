@@ -75,17 +75,28 @@ export interface MobilePKCETransaction {
 }
 
 let activePKCETransaction: MobilePKCETransaction | null = null;
+let activePKCECompletion: Promise<boolean> | null = null;
 
 export function setActivePKCETransaction(tx: MobilePKCETransaction | null): void {
   activePKCETransaction = tx;
+  activePKCECompletion = null;
 }
 
 export function getActivePKCETransaction(): MobilePKCETransaction | null {
   return activePKCETransaction;
 }
 
+export function setActivePKCECompletion(promise: Promise<boolean> | null): void {
+  activePKCECompletion = promise;
+}
+
+export function getActivePKCECompletion(): Promise<boolean> | null {
+  return activePKCECompletion;
+}
+
 export function clearActivePKCETransaction(): void {
   activePKCETransaction = null;
+  activePKCECompletion = null;
 }
 
 /**

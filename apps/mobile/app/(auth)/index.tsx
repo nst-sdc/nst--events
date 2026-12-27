@@ -16,6 +16,8 @@ import {
   beginMobilePKCETransaction,
   clearActivePKCETransaction,
   exchangeMobilePKCECode,
+  getActivePKCECompletion,
+  setActivePKCECompletion,
   setActivePKCETransaction,
 } from '../../src/lib/oauth-pkce';
 import { SUPPORT_EMAIL, PRIVACY_POLICY_URL } from '../../src/infrastructure/config';
@@ -194,9 +196,21 @@ export default function LoginGatewayScreen() {
         MOBILE_OAUTH_REDIRECT_URI,
       );
 
-      // If Expo Router mounted /(auth)/callback directly and already consumed
-      // the single-use PKCE verifier, let that flow complete without showing an error.
-      if (!pkceTx.verifier) {
+      // If Expo Router mounted /(auth)/callback directly and started (or finished)
+      // the single-use PKCE exchange, await that shared completion promise so we
+      // never race or bounce back to /(auth).
+      const existingCompletion = getActivePKCECompletion();
+      if (existingCompletion) {
+        const ok = await existingCompletion;
+        if (ok) {
+          const pendingDeepLink = useAuthStore.getState().pendingDeepLink;
+          if (pendingDeepLink) {
+            useAuthStore.getState().setPendingDeepLink(null);
+            router.replace(pendingDeepLink as any);
+          } else {
+            router.replace('/(app)');
+          }
+        }
         return;
       }
 
@@ -219,41 +233,53 @@ export default function LoginGatewayScreen() {
       if (typeof __DEV__ !== 'undefined' && __DEV__) {
         console.log('[Auth] Exchanging PKCE authorization code via /auth/mobile/exchange');
       }
-      const exchangeRes = await exchangeMobilePKCECode(API_BASE_URL, authResult.url, pkceTx);
 
-      if (!exchangeRes?.access_token || !exchangeRes?.refresh_token) {
-        useAuthStore.getState().setPendingDeepLink(null);
-        setAuthError({
-          type: 'GENERIC',
-          title: 'AUTHENTICATION FAILED',
-          message: 'Token exchange failed',
-        });
-        return;
-      }
-
-      // Fetch user profile to resolve user ID and global role
-      const userProfile: any = await apiClient('/users/me', {
-        headers: { Authorization: `Bearer ${exchangeRes.access_token}` },
+      let resolveCompletion!: (ok: boolean) => void;
+      const completionPromise = new Promise<boolean>((resolve) => {
+        resolveCompletion = resolve;
       });
+      setActivePKCECompletion(completionPromise);
 
-      if (userProfile?.id) {
-        if (userProfile.email) {
-          setAttemptedEmail(userProfile.email);
-        }
-        if (typeof __DEV__ !== 'undefined' && __DEV__) {
-          console.log('[Auth] Authentication handshake complete for user ID:', userProfile.id);
-        }
-        await setSession(userProfile.id, exchangeRes.access_token, exchangeRes.refresh_token);
+      try {
+        const exchangeRes = await exchangeMobilePKCECode(API_BASE_URL, authResult.url, pkceTx);
 
-        const pendingDeepLink = useAuthStore.getState().pendingDeepLink;
-        if (pendingDeepLink) {
+        if (!exchangeRes?.access_token || !exchangeRes?.refresh_token) {
+          resolveCompletion(false);
           useAuthStore.getState().setPendingDeepLink(null);
-          router.replace(pendingDeepLink as any);
-        } else {
-          router.replace('/(app)');
+          setAuthError({
+            type: 'GENERIC',
+            title: 'AUTHENTICATION FAILED',
+            message: 'Token exchange failed',
+          });
+          return;
         }
-        return;
-      } else {
+
+        // Fetch user profile to resolve user ID and global role
+        const userProfile: any = await apiClient('/users/me', {
+          headers: { Authorization: `Bearer ${exchangeRes.access_token}` },
+        });
+
+        if (userProfile?.id) {
+          if (userProfile.email) {
+            setAttemptedEmail(userProfile.email);
+          }
+          if (typeof __DEV__ !== 'undefined' && __DEV__) {
+            console.log('[Auth] Authentication handshake complete for user ID:', userProfile.id);
+          }
+          await setSession(userProfile.id, exchangeRes.access_token, exchangeRes.refresh_token);
+          resolveCompletion(true);
+
+          const pendingDeepLink = useAuthStore.getState().pendingDeepLink;
+          if (pendingDeepLink) {
+            useAuthStore.getState().setPendingDeepLink(null);
+            router.replace(pendingDeepLink as any);
+          } else {
+            router.replace('/(app)');
+          }
+          return;
+        }
+
+        resolveCompletion(false);
         useAuthStore.getState().setPendingDeepLink(null);
         setAuthError({
           type: 'GENERIC',
@@ -261,6 +287,9 @@ export default function LoginGatewayScreen() {
           message: 'Failed to verify user profile',
         });
         return;
+      } catch (innerErr) {
+        resolveCompletion(false);
+        throw innerErr;
       }
     } catch (err: any) {
       useAuthStore.getState().setPendingDeepLink(null);
