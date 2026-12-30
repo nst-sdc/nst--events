@@ -49,17 +49,18 @@ func (h *Handler) MountRoutes(r chi.Router, authn func(http.Handler) http.Handle
 	r.With(authn).Post("/judging/evaluations/{teamId}/{round}/submit", h.submitEvaluation)
 }
 
-func (h *Handler) requireCap(ctx context.Context, tx pgx.Tx, userID, festID uuid.UUID, deptID *uuid.UUID, cap festauthz.Capability) error {
+func (h *Handler) requireCap(ctx context.Context, tx pgx.Tx, userID, festID uuid.UUID, deptID *uuid.UUID, capability festauthz.Capability) error {
 	subj, err := festauthz.LoadSubject(ctx, tx, userID)
 	if err != nil {
 		return err
 	}
-	if !festauthz.Allow(subj, cap, festauthz.Target{FestID: festID, DepartmentID: deptID}) {
+	if !festauthz.Allow(subj, capability, festauthz.Target{FestID: festID, DepartmentID: deptID}) {
 		return httputil.Forbidden("Insufficient judging permissions")
 	}
 	return nil
 }
 
+// ReadRubric loads the rubric for an edition and round, falling back to the default definition.
 func ReadRubric(ctx context.Context, tx pgx.Tx, editionID uuid.UUID, round string) (RubricDef, error) {
 	var rub RubricDef
 	err := tx.QueryRow(ctx, `

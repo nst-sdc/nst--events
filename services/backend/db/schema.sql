@@ -2206,6 +2206,497 @@ CREATE FUNCTION public.get_team_members(p_team_id uuid) RETURNS uuid[]
 $$;
 
 --
+-- Name: hackathon_active_judge(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hackathon_active_judge(aid uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT EXISTS(SELECT FROM public.hackathon_judge_assignments a
+ JOIN public.hackathon_editions e ON e.id=a.edition_id AND e.status='ACTIVE'
+ JOIN public.hackathon_campuses c ON c.id=a.campus_id AND c.edition_id=e.id
+ JOIN public.events ev ON ev.id=c.event_id AND ev.fest_id=e.fest_id
+ JOIN public.fest_members m ON m.fest_id=e.fest_id AND m.user_id=a.user_id AND m.active
+ WHERE a.id=aid AND a.active AND m.fest_role::text='JUDGE' AND m.department_id IS NOT DISTINCT FROM ev.department_id
+ AND NOT EXISTS(SELECT FROM public.hackathon_participants p WHERE p.edition_id=a.edition_id AND p.user_id=a.user_id));
+$$;
+
+--
+-- Name: hackathon_award_ready(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hackathon_award_ready(tid uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT EXISTS(SELECT FROM public.hackathon_team_meta m JOIN public.hackathon_editions e ON e.id=m.edition_id
+ JOIN public.hackathon_campuses c ON c.id=m.campus_id JOIN public.fest_results f ON f.event_id=c.event_id
+ WHERE m.team_id=tid AND m.track_status='WINNER' AND e.status='ACTIVE' AND f.kind='FINAL' AND f.status='PUBLISHED'
+ AND now()>=f.published_at+make_interval(mins=>e.appeal_window_minutes)
+ AND NOT EXISTS(SELECT FROM public.hackathon_appeals a WHERE a.campus_id=c.id AND a.status IN ('OPEN','REVIEWING'))
+ AND public.hackathon_scope(c.id,ARRAY['HEAD']));
+$$;
+
+--
+-- Name: hackathon_broadcast_users(uuid, uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hackathon_broadcast_users(eid uuid, cid uuid, aud text) RETURNS TABLE(user_id uuid)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ WITH campuses AS (
+   SELECT c.id,c.event_id,e.fest_id,ev.department_id FROM public.hackathon_campuses c
+   JOIN public.hackathon_editions e ON e.id=c.edition_id JOIN public.events ev ON ev.id=c.event_id AND ev.fest_id=e.fest_id
+   WHERE e.id=eid AND (cid IS NULL OR c.id=cid)
+   AND (public.is_src(e.fest_id) OR (cid IS NOT NULL AND public.hackathon_scope(cid,ARRAY['HEAD'])))
+ )
+ SELECT r.user_id FROM campuses c JOIN public.event_registrations r ON r.event_id=c.event_id
+ LEFT JOIN public.hackathon_team_meta m ON m.team_id=r.team_id
+ LEFT JOIN public.hackathon_submissions s ON s.team_id=r.team_id AND s.round='ROUND_1_PPT'
+ WHERE r.deleted_at IS NULL AND r.registration_status='REGISTERED' AND (
+ aud='ALL_REGISTERED' OR (aud='NO_PPT_YET' AND (s.id IS NULL OR s.status='DRAFT'))
+ OR (aud='R1_SUBMITTED' AND s.status IN ('SUBMITTED','LOCKED','LATE'))
+ OR (aud='SHORTLISTED' AND m.track_status IN ('SHORTLISTED','BYPASSED_DIRECT','R2_CONFIRMED','R2_CHECKED_IN','FINAL_SUBMITTED','WINNER'))
+ OR (aud='R2_CONFIRMED' AND m.track_status IN ('R2_CONFIRMED','R2_CHECKED_IN','FINAL_SUBMITTED','WINNER'))
+ OR (aud='NOT_FINAL_SUBMITTED' AND m.track_status IN ('R2_CONFIRMED','R2_CHECKED_IN'))
+ OR (aud='WINNERS' AND m.track_status='WINNER'))
+ UNION SELECT a.user_id FROM campuses c JOIN public.hackathon_judge_assignments a ON a.campus_id=c.id
+ WHERE aud='JUDGES' AND public.hackathon_active_judge(a.id)
+ UNION SELECT fm.user_id FROM campuses c JOIN public.fest_members fm ON fm.department_id=c.department_id AND fm.fest_id=c.fest_id
+ WHERE fm.active AND fm.user_id IS NOT NULL AND ((aud='MENTORS' AND fm.fest_role::text='MENTOR') OR
+ (aud='LOCAL_STAFF' AND fm.fest_role::text IN ('HEAD','SUBHEAD','VOLUNTEER','CAMPUS_REP','FACULTY_COORDINATOR')));
+$$;
+
+--
+-- Name: hackathon_competing(uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hackathon_competing(eid uuid, uid uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT EXISTS(SELECT FROM public.hackathon_participants p JOIN public.hackathon_campuses c ON c.edition_id=p.edition_id
+ WHERE p.edition_id=eid AND p.user_id=uid AND public.hackathon_scope(c.id,ARRAY['HEAD']));
+$$;
+
+--
+-- Name: hackathon_ed_admin(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hackathon_ed_admin(eid uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT EXISTS(SELECT FROM public.hackathon_editions WHERE id=eid AND public.is_src(fest_id));
+$$;
+
+--
+-- Name: hackathon_entry_allowed(uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hackathon_entry_allowed(ev uuid, reg uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT NOT EXISTS(SELECT FROM public.hackathon_campuses WHERE event_id=ev)
+ OR EXISTS(SELECT FROM public.hackathon_campuses c JOIN public.hackathon_editions e ON e.id=c.edition_id
+ JOIN public.event_registrations r ON r.event_id=c.event_id
+ JOIN public.teams t ON t.id=r.team_id AND t.event_id=r.event_id AND t.deleted_at IS NULL
+ JOIN public.hackathon_team_meta m ON m.team_id=t.id AND m.campus_id=c.id AND m.edition_id=e.id
+ WHERE c.event_id=ev AND e.status='ACTIVE' AND r.id=reg AND r.deleted_at IS NULL AND r.registration_status='REGISTERED'
+ AND c.current_phase IN ('CHECKIN','OPENING','PS_BRIEFING','HACKING','FINAL_SUBMISSION','DEMOS','JUDGING')
+ AND m.track_status IN ('R2_CONFIRMED','R2_CHECKED_IN','FINAL_SUBMITTED','WINNER'));
+$$;
+
+--
+-- Name: hackathon_guard_checkin(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hackathon_guard_checkin() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+ IF NOT public.hackathon_entry_allowed(NEW.event_id,NEW.registration_id) THEN
+   RAISE EXCEPTION 'Check campus phase, registration and confirmed RSVP' USING ERRCODE='23514';
+ END IF;
+ RETURN NEW;
+END $$;
+
+--
+-- Name: hackathon_guard_handover(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hackathon_guard_handover() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+ IF NOT EXISTS(SELECT FROM public.fest_results f JOIN public.hackathon_campuses c ON c.event_id=f.event_id WHERE f.id=NEW.result_id) THEN RETURN NEW; END IF;
+ IF NOT NEW.prize_handed_over OR NOT public.hackathon_award_ready(NEW.team_id)
+ OR NOT EXISTS(SELECT FROM public.fest_results WHERE id=NEW.result_id AND kind='FINAL' AND status='PUBLISHED') THEN
+   RAISE EXCEPTION 'Handover requires settled final awards' USING ERRCODE='23514';
+ END IF;
+ UPDATE public.hackathon_winner_logistics SET locked_at=now(),updated_at=now()
+ WHERE team_id=NEW.team_id AND verification_status='VERIFIED' AND tekron_pass_status='ISSUED'
+ AND (NOT accommodation_required OR accommodation_status IN ('CONFIRMED','CANCELLED')) AND locked_at IS NULL;
+ IF NOT FOUND THEN RAISE EXCEPTION 'Check winner documents, passes and accommodation' USING ERRCODE='23514'; END IF;
+ RETURN NEW;
+END $$;
+
+--
+-- Name: hackathon_judge_user(uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hackathon_judge_user(cid uuid, p_email text) RETURNS uuid
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT u.id FROM public.users u WHERE lower(u.email)=p_email AND u.deleted_at IS NULL
+ AND public.hackathon_scope(cid,ARRAY['HEAD']);
+$$;
+
+--
+-- Name: hackathon_judges_team(uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hackathon_judges_team(tid uuid, rnd text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT EXISTS(SELECT FROM public.hackathon_judge_team_assignments j
+ JOIN public.hackathon_judge_assignments a ON a.id=j.assignment_id AND a.user_id=j.judge_user_id AND a.round=j.round
+ WHERE j.team_id=tid AND j.round=rnd AND j.judge_user_id=public.current_user_id()
+ AND NOT j.excluded_due_to_coi AND a.coi_declared AND NOT a.coi_has_conflict AND public.hackathon_active_judge(a.id)
+ AND public.hackathon_review_open(j.campus_id,j.round));
+$$;
+
+--
+-- Name: hackathon_link_event(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hackathon_link_event() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+  IF TG_OP='UPDATE' AND (OLD.event_id,OLD.edition_id) IS DISTINCT FROM (NEW.event_id,NEW.edition_id) THEN
+    RAISE EXCEPTION 'Campus event cannot be reassigned' USING ERRCODE='23514';
+  END IF;
+  IF NOT EXISTS (SELECT FROM public.events ev JOIN public.hackathon_editions e ON e.fest_id=ev.fest_id
+    WHERE ev.id=NEW.event_id AND ev.deleted_at IS NULL AND e.id=NEW.edition_id) THEN
+    RAISE EXCEPTION 'Event outside fest' USING ERRCODE='23514';
+  END IF;
+  IF TG_OP='INSERT' THEN
+    INSERT INTO public.hackathon_participants(edition_id,campus_id,user_id,registration_id)
+    SELECT NEW.edition_id,NEW.id,user_id,id FROM public.event_registrations
+    WHERE event_id=NEW.event_id AND team_id IS NOT NULL AND deleted_at IS NULL
+      AND registration_status IN ('REGISTERED','PENDING_PAYMENT','WAITLISTED');
+  END IF;
+  RETURN NEW;
+END $$;
+
+--
+-- Name: hackathon_lock_rubric(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hackathon_lock_rubric() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+ UPDATE public.hackathon_rubrics SET locked=true WHERE id=NEW.rubric_id AND NOT locked;
+ RETURN NEW;
+END $$;
+
+--
+-- Name: hackathon_public_counts(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hackathon_public_counts(cid uuid) RETURNS TABLE(teams integer, submitted integer)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT count(t.id)::int,count(s.id)::int FROM public.hackathon_campuses c
+ JOIN public.hackathon_editions e ON e.id=c.edition_id AND e.status='ACTIVE'
+ JOIN public.events ev ON ev.id=c.event_id AND ev.deleted_at IS NULL AND ev.fest_visibility='PUBLISHED'
+ JOIN public.teams t ON t.event_id=c.event_id AND t.deleted_at IS NULL
+ LEFT JOIN public.hackathon_submissions s ON s.team_id=t.id AND s.round='ROUND_1_PPT' AND s.status IN ('SUBMITTED','LOCKED','LATE')
+ WHERE c.id=cid;
+$$;
+
+--
+-- Name: hackathon_public_winners(text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hackathon_public_winners(p_slug text) RETURNS TABLE(code text, display_name text, team_id uuid, team_name text, placement integer, label text, prize_note text, published_at timestamp with time zone)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT c.code,c.display_name,t.id,t.name,fre.placement,coalesce(fre.label,''),coalesce(fre.prize_note,''),fr.published_at
+ FROM public.hackathon_editions e JOIN public.hackathon_campuses c ON c.edition_id=e.id
+ JOIN public.events ev ON ev.id=c.event_id AND ev.deleted_at IS NULL AND ev.fest_visibility='PUBLISHED'
+ JOIN public.fest_results fr ON fr.event_id=c.event_id AND fr.kind='FINAL' AND fr.status='PUBLISHED'
+ JOIN public.fest_result_entries fre ON fre.result_id=fr.id JOIN public.teams t ON t.id=fre.team_id AND t.event_id=c.event_id
+ WHERE e.slug=p_slug AND e.status IN ('ACTIVE','ARCHIVED') AND t.deleted_at IS NULL ORDER BY c.sort_order,fre.placement NULLS LAST;
+$$;
+
+--
+-- Name: hackathon_ready(uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hackathon_ready(cid uuid, rnd text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ WITH decisions AS (
+ SELECT s.team_id,count(v.id) AS reviews,count(j.id) AS assigned,
+ max(v.weighted_total)-min(v.weighted_total) AS spread,e.third_judge_diff_threshold AS threshold
+ FROM public.hackathon_submissions s JOIN public.hackathon_editions e ON e.id=s.edition_id
+ LEFT JOIN public.hackathon_judge_team_assignments j ON j.team_id=s.team_id AND j.round=s.round
+ AND NOT j.excluded_due_to_coi AND public.hackathon_active_judge(j.assignment_id)
+ LEFT JOIN public.hackathon_evaluations v ON v.team_id=s.team_id AND v.round=s.round AND v.judge_user_id=j.judge_user_id
+ AND v.status IN ('SUBMITTED','LOCKED') AND v.weighted_total IS NOT NULL AND v.eligibility_pass IS NOT NULL AND public.hackathon_valid_review(j.assignment_id)
+ WHERE s.campus_id=cid AND s.round=rnd AND s.status IN ('SUBMITTED','LOCKED','LATE')
+ GROUP BY s.team_id,e.third_judge_diff_threshold
+ )
+ SELECT public.hackathon_scope(cid,ARRAY['HEAD']) AND count(*)>0 AND bool_and(reviews=assigned AND (reviews>=3 OR (reviews=2 AND spread<=threshold))) FROM decisions;
+$$;
+
+--
+-- Name: hackathon_register(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hackathon_register() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE c public.hackathon_campuses%ROWTYPE;
+BEGIN
+  IF TG_OP='UPDATE' AND (NEW.event_id,NEW.user_id,NEW.team_id,NEW.deleted_at,NEW.registration_status)
+    IS NOT DISTINCT FROM (OLD.event_id,OLD.user_id,OLD.team_id,OLD.deleted_at,OLD.registration_status) THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP='UPDATE' AND (NEW.deleted_at IS NOT NULL OR NEW.team_id IS NULL
+    OR NEW.registration_status NOT IN ('REGISTERED','PENDING_PAYMENT','WAITLISTED')
+    OR (OLD.event_id,OLD.user_id) IS DISTINCT FROM (NEW.event_id,NEW.user_id)) THEN
+    DELETE FROM public.hackathon_participants WHERE registration_id=OLD.id;
+  END IF;
+  IF NEW.deleted_at IS NULL AND NEW.team_id IS NOT NULL
+     AND NEW.registration_status IN ('REGISTERED','PENDING_PAYMENT','WAITLISTED') THEN
+    SELECT * INTO c FROM public.hackathon_campuses WHERE event_id=NEW.event_id;
+    IF FOUND THEN
+      IF (TG_OP='INSERT' OR OLD.deleted_at IS NOT NULL OR OLD.team_id IS DISTINCT FROM NEW.team_id
+          OR OLD.registration_status NOT IN ('REGISTERED','PENDING_PAYMENT','WAITLISTED'))
+         AND NOT EXISTS(SELECT FROM public.hackathon_editions e WHERE e.id=c.edition_id AND e.status='ACTIVE'
+           AND (e.reg_opens_at IS NULL OR now()>=e.reg_opens_at) AND (e.reg_closes_at IS NULL OR now()<e.reg_closes_at)
+           AND c.current_phase IN ('REGISTRATION','R1_SUBMISSION')) THEN
+        RAISE EXCEPTION 'Hackathon registration is closed' USING ERRCODE='23514';
+      END IF;
+      IF NOT EXISTS (SELECT FROM public.teams WHERE id=NEW.team_id AND event_id=c.event_id AND deleted_at IS NULL) THEN
+        RAISE EXCEPTION 'Team outside campus' USING ERRCODE='23514';
+      END IF;
+      PERFORM pg_advisory_xact_lock(hashtextextended(NEW.user_id::text,1));
+      IF EXISTS (SELECT FROM public.hackathon_judge_assignments WHERE edition_id=c.edition_id AND user_id=NEW.user_id AND active) THEN
+        RAISE EXCEPTION 'Judge cannot compete' USING ERRCODE='23505';
+      END IF;
+      INSERT INTO public.hackathon_participants(edition_id,campus_id,user_id,registration_id)
+      VALUES(c.edition_id,c.id,NEW.user_id,NEW.id)
+      ON CONFLICT(registration_id) DO NOTHING;
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+
+--
+-- Name: hackathon_result_change(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hackathon_result_change() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE c public.hackathon_campuses%ROWTYPE;
+BEGIN
+ SELECT * INTO c FROM public.hackathon_campuses WHERE event_id=NEW.event_id;
+ IF NOT FOUND OR NEW.status=OLD.status THEN RETURN NEW; END IF;
+ IF NOT EXISTS (SELECT FROM public.hackathon_editions WHERE id=c.edition_id AND status='ACTIVE') THEN
+   RAISE EXCEPTION 'Edition is not active' USING ERRCODE='23514';
+ END IF;
+ IF NEW.status='PUBLISHED' THEN
+   IF NEW.kind='FINAL' AND (c.current_phase NOT IN ('DEMOS','JUDGING') OR
+      (SELECT count(*) FROM public.fest_result_entries WHERE result_id=NEW.id)<>1 OR
+      NOT EXISTS(SELECT FROM public.fest_result_entries WHERE result_id=NEW.id AND placement=1)) THEN
+     RAISE EXCEPTION 'One first-place winner required per campus' USING ERRCODE='23514';
+   END IF;
+   IF NEW.kind='SHORTLIST' AND (c.current_phase<>'R1_EVAL' OR
+      (SELECT count(*) FROM public.fest_result_entries WHERE result_id=NEW.id)+
+      (SELECT count(*) FROM public.hackathon_team_meta WHERE campus_id=c.id AND direct_entry_approved_at IS NOT NULL)>c.shortlist_target_max OR
+      EXISTS(SELECT FROM public.fest_result_entries x JOIN public.hackathon_team_meta m ON m.team_id=x.team_id
+        WHERE x.result_id=NEW.id AND m.direct_entry_approved_at IS NOT NULL)) THEN
+     RAISE EXCEPTION 'Invalid shortlist phase or capacity' USING ERRCODE='23514';
+   END IF;
+   -- A review may have been reopened and resubmitted after promotion.
+   IF EXISTS (SELECT FROM public.hackathon_evaluations v WHERE v.campus_id=c.id
+              AND v.round=CASE WHEN NEW.kind='FINAL' THEN 'ROUND_2_FINAL' ELSE 'ROUND_1_PPT' END
+              AND v.updated_at>OLD.updated_at AND v.status IN ('SUBMITTED','LOCKED')) THEN
+     RAISE EXCEPTION 'Scores changed after promotion' USING ERRCODE='23514';
+   END IF;
+   IF NOT public.hackathon_ready(c.id,CASE WHEN NEW.kind='FINAL' THEN 'ROUND_2_FINAL' ELSE 'ROUND_1_PPT' END)
+   OR EXISTS(SELECT FROM public.fest_result_entries x WHERE x.result_id=NEW.id AND
+      (SELECT count(*) FROM public.hackathon_evaluations v JOIN public.hackathon_judge_team_assignments j
+       ON j.team_id=v.team_id AND j.round=v.round AND j.judge_user_id=v.judge_user_id
+       WHERE v.team_id=x.team_id AND v.campus_id=c.id AND v.status IN ('SUBMITTED','LOCKED')
+       AND v.round=CASE WHEN NEW.kind='FINAL' THEN 'ROUND_2_FINAL' ELSE 'ROUND_1_PPT' END
+       AND public.hackathon_valid_review(j.assignment_id) AND NOT j.excluded_due_to_coi
+       AND public.hackathon_team_eligible(v.team_id,v.round) AND v.weighted_total IS NOT NULL
+       AND EXISTS (SELECT FROM public.hackathon_submissions s WHERE s.team_id=v.team_id AND s.round=v.round
+         AND s.campus_id=c.id AND s.status IN ('SUBMITTED','LOCKED','LATE')))<2) THEN
+     RAISE EXCEPTION 'Incomplete or ineligible hackathon scores' USING ERRCODE='23514';
+   END IF;
+   IF NOT EXISTS(SELECT FROM public.fest_result_entries WHERE result_id=NEW.id)
+   OR EXISTS(SELECT FROM public.fest_result_entries x LEFT JOIN public.teams t ON t.id=x.team_id AND t.event_id=c.event_id AND t.deleted_at IS NULL
+     WHERE x.result_id=NEW.id AND (t.id IS NULL OR x.user_id IS NOT NULL))
+   OR EXISTS(SELECT FROM public.fest_result_entries WHERE result_id=NEW.id GROUP BY team_id HAVING count(*)>1) THEN
+     RAISE EXCEPTION 'Invalid hackathon result entries' USING ERRCODE='23514';
+   END IF;
+   INSERT INTO public.hackathon_team_meta(team_id,campus_id,edition_id,track_status)
+   SELECT x.team_id,c.id,c.edition_id,CASE WHEN NEW.kind='FINAL' THEN 'WINNER' ELSE 'SHORTLISTED' END
+   FROM public.fest_result_entries x WHERE x.result_id=NEW.id
+   ON CONFLICT(team_id) DO UPDATE SET track_status=excluded.track_status,updated_at=now();
+   IF NEW.kind='FINAL' THEN
+     INSERT INTO public.hackathon_winner_logistics(edition_id,campus_id,team_id,accommodation_required,accommodation_status)
+     SELECT c.edition_id,c.id,x.team_id,c.is_outstation,CASE WHEN c.is_outstation THEN 'PENDING' ELSE 'N_A' END
+     FROM public.fest_result_entries x WHERE x.result_id=NEW.id ON CONFLICT(team_id) DO NOTHING;
+   END IF;
+   INSERT INTO public.notifications(id,user_id,title,body,type,metadata,idempotency_key)
+   SELECT gen_random_uuid(),r.user_id,CASE WHEN NEW.kind='FINAL' THEN 'Campus result published' ELSE 'Round 1 decision' END,
+     CASE WHEN NEW.kind='FINAL' THEN 'The campus result is available. Check your team hub for next steps.'
+     WHEN m.track_status IN ('SHORTLISTED','BYPASSED_DIRECT') THEN 'Your team has a Round 2 invitation. Confirm attendance in the team hub when RSVP opens.'
+     ELSE 'Your team was not selected in this shortlist. Check the hub for any reserve offer.' END,
+     'TEKRON_HACKATHON',jsonb_build_object('schema_version',1,'routing',jsonb_build_object('target','/tekron/hackathon/me?edition='||e.slug)),
+     'hack-result:'||NEW.id::text||':'||NEW.published_at::text||':'||r.user_id::text
+   FROM public.event_registrations r JOIN public.hackathon_editions e ON e.id=c.edition_id
+   LEFT JOIN public.hackathon_team_meta m ON m.team_id=r.team_id AND m.campus_id=c.id
+   WHERE r.event_id=c.event_id AND r.registration_status='REGISTERED' AND r.deleted_at IS NULL;
+ ELSIF OLD.status='PUBLISHED' THEN
+   PERFORM 1 FROM public.hackathon_winner_logistics WHERE campus_id=c.id FOR UPDATE;
+   IF NEW.kind='FINAL' AND EXISTS(SELECT FROM public.hackathon_winner_logistics WHERE campus_id=c.id AND
+     (locked_at IS NOT NULL OR tekron_pass_status='ISSUED' OR accommodation_status='CONFIRMED' OR travel_status IN ('BOOKED','CONFIRMED'))) THEN
+      RAISE EXCEPTION 'Cannot withdraw fulfilled awards' USING ERRCODE='23514';
+   END IF;
+   IF NEW.kind='SHORTLIST' THEN
+     IF c.current_phase NOT IN ('R1_EVAL','SHORTLISTED') THEN
+       RAISE EXCEPTION 'Admission roster is frozen' USING ERRCODE='23514';
+     END IF;
+     UPDATE public.hackathon_team_meta SET track_status='R1_SUBMITTED',reserve_until=NULL,r2_confirmed_at=NULL,r2_confirmed_by=NULL,updated_at=now()
+       WHERE campus_id=c.id AND direct_entry_approved_at IS NULL AND track_status IN ('SHORTLISTED','R2_CONFIRMED','R2_DECLINED','WAITLISTED');
+     UPDATE public.hackathon_campuses SET current_phase='R1_EVAL',phase_started_at=now(),phase_ends_at=NULL WHERE id=c.id;
+   ELSIF c.current_phase='COMPLETED' THEN
+     UPDATE public.hackathon_campuses SET current_phase='JUDGING',phase_started_at=now(),phase_ends_at=NULL WHERE id=c.id;
+   END IF;
+   UPDATE public.hackathon_team_meta SET track_status=CASE WHEN NEW.kind='FINAL' THEN 'FINAL_SUBMITTED' ELSE 'R1_SUBMITTED' END,
+     updated_at=now() WHERE campus_id=c.id AND team_id IN (SELECT team_id FROM public.fest_result_entries WHERE result_id=NEW.id)
+     AND ((NEW.kind='FINAL' AND track_status='WINNER') OR (NEW.kind='SHORTLIST' AND track_status IN ('SHORTLISTED','R2_CONFIRMED','R2_DECLINED')));
+ END IF;
+ RETURN NEW;
+END $$;
+
+--
+-- Name: hackathon_review_open(uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hackathon_review_open(cid uuid, rnd text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT EXISTS(SELECT FROM public.hackathon_campuses c JOIN public.hackathon_editions e ON e.id=c.edition_id
+ WHERE c.id=cid AND e.status='ACTIVE' AND
+ ((rnd='ROUND_1_PPT' AND c.current_phase='R1_EVAL' AND (e.r1_eval_opens_at IS NULL OR now()>=e.r1_eval_opens_at)
+ AND (e.r1_eval_closes_at IS NULL OR now()<e.r1_eval_closes_at))
+ OR (rnd='ROUND_2_FINAL' AND c.current_phase IN ('DEMOS','JUDGING')))
+ AND NOT EXISTS(SELECT FROM public.fest_results fr WHERE fr.event_id=c.event_id AND fr.status='PUBLISHED'
+ AND fr.kind::text=CASE WHEN rnd='ROUND_1_PPT' THEN 'SHORTLIST' ELSE 'FINAL' END));
+$$;
+
+--
+-- Name: hackathon_roster(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hackathon_roster(tid uuid) RETURNS TABLE(user_id uuid, full_name text, checked_in boolean)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+  SELECT r.user_id,u.full_name,EXISTS(SELECT FROM public.check_ins ci WHERE ci.registration_id=r.id)
+  FROM public.event_registrations r JOIN public.teams t ON t.id=r.team_id AND t.event_id=r.event_id
+  JOIN public.hackathon_campuses c ON c.event_id=t.event_id JOIN public.users u ON u.id=r.user_id
+  WHERE t.id=tid AND t.deleted_at IS NULL AND r.deleted_at IS NULL AND r.registration_status='REGISTERED'
+    AND (public.is_team_member(tid,public.current_user_id()) OR t.leader_id=public.current_user_id()
+      OR public.hackathon_scope(c.id,ARRAY['HEAD','CAMPUS_REP','FACULTY_COORDINATOR']))
+  ORDER BY r.registered_at,r.id;
+$$;
+
+--
+-- Name: hackathon_scope(uuid, text[]); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hackathon_scope(cid uuid, roles text[]) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+  SELECT EXISTS (SELECT FROM public.hackathon_campuses c
+    JOIN public.hackathon_editions e ON e.id=c.edition_id
+    JOIN public.events ev ON ev.id=c.event_id AND ev.fest_id=e.fest_id
+    JOIN public.fest_members m ON m.fest_id=e.fest_id AND m.active AND m.user_id=public.current_user_id()
+    WHERE c.id=cid AND ev.deleted_at IS NULL AND (m.fest_role::text IN ('SRC','SRC_1YR','SRC_2YR')
+      OR (m.department_id=ev.department_id AND m.fest_role::text=ANY(roles))));
+$$;
+
+--
+-- Name: hackathon_team_eligible(uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hackathon_team_eligible(tid uuid, rnd text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT coalesce(bool_and(v.eligibility_pass IS TRUE),false)
+ FROM public.hackathon_evaluations v JOIN public.hackathon_judge_team_assignments j
+ ON j.team_id=v.team_id AND j.round=v.round AND j.judge_user_id=v.judge_user_id
+ WHERE v.team_id=tid AND v.round=rnd AND v.status IN ('SUBMITTED','LOCKED')
+ AND NOT j.excluded_due_to_coi AND public.hackathon_valid_review(j.assignment_id)
+ AND public.hackathon_scope(v.campus_id,ARRAY['HEAD','CAMPUS_REP','FACULTY_COORDINATOR']);
+$$;
+
+--
+-- Name: hackathon_ticket(uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hackathon_ticket(cid uuid, token text) RETURNS TABLE(reg_id uuid, attendee text)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT r.id,u.full_name FROM public.event_registrations r JOIN public.users u ON u.id=r.user_id
+ JOIN public.hackathon_campuses c ON c.event_id=r.event_id
+ WHERE public.hackathon_entry_allowed(r.event_id,r.id) AND r.checked_in_at IS NOT NULL AND c.id=cid AND r.ticket_token=token AND r.deleted_at IS NULL AND r.registration_status='REGISTERED'
+ AND public.hackathon_scope(cid,ARRAY['HEAD','SUBHEAD','VOLUNTEER']);
+$$;
+
+--
+-- Name: hackathon_valid_review(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hackathon_valid_review(aid uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT EXISTS(SELECT FROM public.hackathon_judge_assignments a WHERE a.id=aid
+ AND public.hackathon_active_judge(a.id) AND a.coi_declared AND NOT a.coi_has_conflict);
+$$;
+
+--
 -- Name: has_club_role(uuid, uuid, text[]); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -5039,6 +5530,24 @@ END;
 $$;
 
 --
+-- Name: tekron_bind_active_member(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_bind_active_member() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+  IF NEW.active AND NEW.user_id IS NULL THEN
+    SELECT u.id INTO NEW.user_id FROM public.users u
+    WHERE lower(u.email)=lower(NEW.email) AND u.deleted_at IS NULL
+    ORDER BY u.id LIMIT 1;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+--
 -- Name: tekron_check_entry_review(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -5148,6 +5657,22 @@ CREATE FUNCTION public.tekron_clock_notice(starts timestamp with time zone, ends
    WHEN instant>=starts-interval '1 hour' AND instant<starts-interval '5 minutes' THEN 'EVENT_REMINDER'
    WHEN instant>=starts AND instant<least(ends,starts+interval '10 minutes') THEN 'EVENT_STARTING'
  END
+$$;
+
+--
+-- Name: tekron_desk_details(uuid, uuid[]); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_desk_details(ev uuid, registrations uuid[]) RETURNS TABLE(registration_id uuid, kit_at timestamp with time zone, payment text, certificates bigint, tickets bigint)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT r.id,r.swag_claimed_at,
+ (SELECT p.status::text FROM public.payments p WHERE p.registration_id=r.id AND NOT p.is_test AND public.tekron_event_lead(ev) ORDER BY p.created_at DESC,p.id LIMIT 1),
+ (SELECT count(*) FROM public.certificates c WHERE c.user_id=r.user_id AND c.event_id=ev AND c.revoked_at IS NULL),
+ (SELECT count(*) FROM public.support_tickets s WHERE s.user_id=r.user_id AND s.event_id=ev AND s.status<>'RESOLVED')
+ FROM public.event_registrations r WHERE r.event_id=ev AND r.deleted_at IS NULL AND r.id=ANY(registrations)
+ AND cardinality(registrations)<=50 AND public.tekron_desk_manager(ev)
 $$;
 
 --
@@ -5444,6 +5969,9 @@ DECLARE
   participant uuid;
   award boolean;
 BEGIN
+  IF public.tekron_gate_allowed(ev,'scan') AND NOT public.hackathon_entry_allowed(ev,reg) THEN
+    RAISE EXCEPTION 'Hackathon seat not confirmed' USING ERRCODE='P1003';
+  END IF;
   SELECT r.user_id,e.award_participation_points INTO participant,award
     FROM public.event_registrations r JOIN public.events e ON r.event_id=e.id
     WHERE r.id=reg AND r.event_id=ev AND r.user_id<>actor AND r.registration_status='REGISTERED'
@@ -5503,7 +6031,7 @@ CREATE FUNCTION public.tekron_gate_claim(ev uuid, reg uuid) RETURNS boolean
 DECLARE actor uuid := public.current_user_id();
 BEGIN
   UPDATE public.event_registrations r SET swag_claimed_at=clock_timestamp()
-    WHERE r.id=reg AND r.event_id=ev AND r.user_id<>actor AND r.registration_status='REGISTERED'
+    WHERE public.hackathon_entry_allowed(ev,reg) AND r.id=reg AND r.event_id=ev AND r.user_id<>actor AND r.registration_status='REGISTERED'
       AND r.deleted_at IS NULL AND r.swag_claimed_at IS NULL AND r.checked_in_at IS NOT NULL
       AND EXISTS (SELECT FROM public.check_ins ci WHERE ci.registration_id=reg AND ci.event_id=ev AND ci.user_id=r.user_id)
       AND public.tekron_gate_allowed(ev,'swag');
@@ -5808,6 +6336,90 @@ CREATE FUNCTION public.tekron_increment_event_registration_count(p_event_id uuid
 $$;
 
 --
+-- Name: tekron_issue_participation_certificates(uuid, uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_issue_participation_certificates(p_event_id uuid, p_actor_id uuid, p_ip_address text DEFAULT ''::text) RETURNS integer
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE
+  v_actor_id uuid;
+  v_cert_enabled boolean;
+  v_end_time timestamptz;
+  v_is_hackathon boolean := false;
+  v_issued integer := 0;
+BEGIN
+  v_actor_id := public.current_user_id();
+  IF v_actor_id IS NULL THEN
+    RAISE EXCEPTION 'UNAUTHORIZED' USING ERRCODE = '42501';
+  END IF;
+
+  IF p_actor_id IS NOT NULL AND p_actor_id IS DISTINCT FROM v_actor_id THEN
+    RAISE EXCEPTION 'ACTOR_MISMATCH' USING ERRCODE = '42501';
+  END IF;
+
+  IF NOT public.tekron_event_lead(p_event_id) THEN
+    RAISE EXCEPTION 'FORBIDDEN' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT e.cert_enabled, e.end_time
+    INTO v_cert_enabled, v_end_time
+  FROM public.events e
+  WHERE e.id = p_event_id
+    AND e.deleted_at IS NULL
+  FOR SHARE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'EVENT_NOT_FOUND' USING ERRCODE = 'P0002';
+  END IF;
+
+  IF NOT v_cert_enabled THEN
+    RAISE EXCEPTION 'CERTIFICATES_DISABLED' USING ERRCODE = 'U0060';
+  END IF;
+
+  IF clock_timestamp() < v_end_time THEN
+    RAISE EXCEPTION 'EVENT_NOT_ENDED' USING ERRCODE = 'U0061';
+  END IF;
+
+  SELECT EXISTS (
+    SELECT 1 FROM public.hackathon_campuses hc WHERE hc.event_id = p_event_id
+  ) INTO v_is_hackathon;
+
+  INSERT INTO public.certificates (id, event_id, user_id, kind, name_snapshot, issued_at)
+  SELECT gen_random_uuid(), p_event_id, eligible.user_id, 'PARTICIPATION', eligible.full_name, clock_timestamp()
+  FROM public.tekron_pending_participation(p_event_id) eligible
+  ON CONFLICT (event_id, user_id, kind) DO NOTHING;
+
+  GET DIAGNOSTICS v_issued = ROW_COUNT;
+
+  IF v_issued > 0 THEN
+    INSERT INTO public.audit_logs (
+      actor_id,
+      action,
+      entity_type,
+      entity_id,
+      new_state,
+      ip_address
+    ) VALUES (
+      v_actor_id,
+      'CERTIFICATES_ISSUED',
+      'TEKRON_EVENT',
+      p_event_id,
+      jsonb_build_object(
+        'issued', v_issued,
+        'kind', 'PARTICIPATION',
+        'includesHackathonPpt', v_is_hackathon
+      ),
+      NULLIF(btrim(p_ip_address), '')
+    );
+  END IF;
+
+  RETURN v_issued;
+END;
+$$;
+
+--
 -- Name: tekron_lifecycle_transition(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -6023,6 +6635,18 @@ CREATE FUNCTION public.tekron_ops_scope(f uuid, d uuid, manager boolean) RETURNS
 $$;
 
 --
+-- Name: tekron_participation_preview(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_participation_preview(ev uuid) RETURNS integer
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT CASE WHEN public.tekron_event_lead(ev) THEN
+   (SELECT count(*)::integer FROM public.tekron_pending_participation(ev)) END
+$$;
+
+--
 -- Name: tekron_payment_report(text, text, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -6038,6 +6662,48 @@ CREATE FUNCTION public.tekron_payment_report(event_filter text, status_filter te
    AND (status_filter='' OR p.status::text=status_filter)
    AND (term='' OR strpos(lower(u.full_name),term)>0 OR strpos(lower(u.email),term)>0 OR strpos(lower(p.gateway_order_id),term)>0)
  ORDER BY p.created_at DESC,p.id LIMIT 200;
+$$;
+
+--
+-- Name: tekron_pending_participation(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_pending_participation(p_event_id uuid) RETURNS TABLE(user_id uuid, full_name text)
+    LANGUAGE sql STABLE
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT eligible.user_id, eligible.full_name::text FROM (
+    SELECT DISTINCT u.id AS user_id, u.full_name
+    FROM public.check_ins ci
+    JOIN public.event_registrations r
+      ON r.id = ci.registration_id
+     AND r.registration_status = 'REGISTERED'
+     AND r.deleted_at IS NULL
+    JOIN public.users u
+      ON u.id = ci.user_id
+     AND u.deleted_at IS NULL
+    WHERE ci.event_id = p_event_id
+
+    UNION
+
+    SELECT DISTINCT u.id AS user_id, u.full_name
+    FROM public.hackathon_campuses hc
+    JOIN public.hackathon_submissions hs
+      ON hs.campus_id = hc.id
+     AND hs.round = 'ROUND_1_PPT'
+     AND hs.status IN ('SUBMITTED', 'LOCKED', 'LATE')
+    JOIN public.event_registrations r
+      ON r.event_id = hc.event_id
+     AND r.team_id = hs.team_id
+     AND r.registration_status = 'REGISTERED'
+     AND r.deleted_at IS NULL
+    JOIN public.users u
+      ON u.id = r.user_id
+     AND u.deleted_at IS NULL
+    WHERE hc.event_id = p_event_id
+ ) eligible
+ WHERE NOT EXISTS (SELECT FROM public.certificates cert WHERE cert.event_id=p_event_id
+   AND cert.user_id=eligible.user_id AND cert.kind='PARTICIPATION')
 $$;
 
 --
@@ -6107,6 +6773,26 @@ CREATE FUNCTION public.tekron_public_scores(fest uuid) RETURNS TABLE(user_id uui
    AND e.deleted_at IS NULL AND u.deleted_at IS NULL
  GROUP BY pl.user_id,u.full_name,o.name,p.organisation_raw,p.is_internal;
 $$;
+
+--
+-- Name: tekron_publish_registration(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_publish_registration() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+ IF NEW.slug='nst-tekron-2027-agentic-ai' AND NEW.status='ACTIVE' AND NEW.reg_opens_at < NEW.reg_closes_at THEN
+  UPDATE public.events ev SET registration_start_time=NEW.reg_opens_at,registration_end_time=NEW.reg_closes_at,
+    registration_state=CASE WHEN ev.registration_state='SCHEDULED' AND now()>=NEW.reg_opens_at AND now()<NEW.reg_closes_at THEN 'OPEN' WHEN ev.registration_state='OPEN' AND now()<NEW.reg_opens_at THEN 'SCHEDULED' ELSE ev.registration_state END,updated_at=now()
+  FROM public.hackathon_campuses c
+  WHERE c.edition_id=NEW.id AND c.event_id=ev.id AND ev.fest_id=NEW.fest_id AND ev.deleted_at IS NULL
+    AND c.code IN ('ru','rishihood','delhi','blr','bangalore','bengaluru','hyd','hyderabad')
+    AND (ev.registration_start_time IS DISTINCT FROM NEW.reg_opens_at OR ev.registration_end_time IS DISTINCT FROM NEW.reg_closes_at OR ev.registration_state='SCHEDULED');
+ END IF;
+ RETURN NEW;
+END $$;
 
 --
 -- Name: tekron_queue_clock_notices(); Type: FUNCTION; Schema: public; Owner: -
@@ -6198,6 +6884,18 @@ CREATE FUNCTION public.tekron_roster_phone(member uuid) RETURNS text
 $$;
 
 --
+-- Name: tekron_schedule_revision(timestamp with time zone, timestamp with time zone, timestamp with time zone, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_schedule_revision(starts timestamp with time zone, ends timestamp with time zone, opens timestamp with time zone, closes timestamp with time zone) RETURNS text
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT extract(epoch FROM starts)::text || '/' || extract(epoch FROM ends)::text || '/' ||
+        coalesce(extract(epoch FROM opens)::text,'-') || '/' || coalesce(extract(epoch FROM closes)::text,'-')
+$$;
+
+--
 -- Name: tekron_set_gate_access(uuid, uuid, boolean, boolean, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -6216,6 +6914,53 @@ BEGIN
  VALUES(public.current_user_id(),'STAFF_GATE_ACCESS','EVENT',ev,
  jsonb_build_object('userId',target,'expiresAt',until_at,'canSwag',kit,'canCheckin',scan));
 END $$;
+
+--
+-- Name: tekron_staff_event_totals(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_staff_event_totals(ev uuid) RETURNS TABLE(confirmed bigint, pending bigint, waitlisted bigint, checked_in bigint, teams bigint, individuals bigint, paid bigint)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT count(*) FILTER (WHERE registration_status='REGISTERED'),
+        count(*) FILTER (WHERE registration_status='PENDING_PAYMENT' AND hold_expires_at>now()),
+        count(*) FILTER (WHERE registration_status='WAITLISTED'),
+        count(*) FILTER (WHERE checked_in_at IS NOT NULL),
+        count(DISTINCT team_id) FILTER (WHERE registration_status IN ('REGISTERED','PENDING_PAYMENT')),
+        count(*) FILTER (WHERE team_id IS NULL AND registration_status IN ('REGISTERED','PENDING_PAYMENT')),
+        (SELECT count(*) FROM public.payments p JOIN public.event_registrations pr ON pr.id=p.registration_id
+         WHERE pr.event_id=ev AND pr.deleted_at IS NULL AND p.status IN ('PAID','REFUND_PENDING'))
+ FROM public.event_registrations r
+ WHERE r.event_id=ev AND r.deleted_at IS NULL
+ HAVING EXISTS (
+   SELECT FROM public.events e JOIN public.users u ON u.id=public.current_user_id() AND u.deleted_at IS NULL
+   WHERE e.id=ev AND e.deleted_at IS NULL AND (u.global_role='PLATFORM_ADMIN' OR EXISTS (
+     SELECT FROM public.fest_members fm WHERE fm.user_id=u.id AND fm.fest_id=e.fest_id AND fm.active
+     AND (fm.fest_role IN ('SRC','SRC_1YR','SRC_2YR') OR
+          (fm.fest_role IN ('HEAD','SUBHEAD') AND fm.department_id=e.department_id))
+   ))
+ )
+$$;
+
+--
+-- Name: tekron_staff_transactions(text, text, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_staff_transactions(event_filter text, status_filter text, term text) RETURNS TABLE(id uuid, registration_id uuid, participant text, email text, event_id uuid, title text, dept uuid, gateway text, order_id text, payment_id text, refund_id text, reason text, refund_error text, amount bigint, is_test boolean, status text, created_at timestamp with time zone)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT p.id,p.registration_id,u.full_name,u.email,e.id,e.title,e.department_id,p.gateway,p.gateway_order_id,
+        p.gateway_payment_id,p.gateway_refund_id,p.refund_reason,p.refund_error,p.amount_paise,p.is_test,p.status::text,p.created_at
+ FROM public.payments p JOIN public.event_registrations r ON r.id=p.registration_id
+ JOIN public.users u ON u.id=r.user_id JOIN public.events e ON e.id=r.event_id
+ JOIN public.fests f ON f.id=e.fest_id AND f.slug='tekron'
+ WHERE public.tekron_event_lead(e.id) AND (event_filter='' OR e.id::text=event_filter)
+   AND (status_filter='' OR p.status::text=status_filter)
+   AND (term='' OR strpos(lower(u.full_name),term)>0 OR strpos(lower(u.email),term)>0 OR strpos(lower(p.gateway_order_id),term)>0 OR strpos(lower(p.gateway_payment_id),term)>0 OR strpos(lower(p.gateway_refund_id),term)>0 OR p.id::text=term)
+;
+$$;
 
 --
 -- Name: tekron_sync_registration_count(uuid); Type: FUNCTION; Schema: public; Owner: -
@@ -6287,6 +7032,21 @@ BEGIN
 
   RETURN v_next_status;
 END;
+$$;
+
+--
+-- Name: tekron_task_ready(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tekron_task_ready(task_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT EXISTS (
+  SELECT FROM public.staff_tasks t LEFT JOIN public.staff_tasks p ON p.id=t.depends_on
+   WHERE t.id=task_id AND public.can_view_staff_task(t.fest_id,t.department_id,t.assigned_to,t.created_by)
+   AND (t.depends_on IS NULL OR (p.fest_id=t.fest_id AND p.status='COMPLETED'))
+ )
 $$;
 
 --
@@ -7284,6 +8044,548 @@ CREATE TABLE public.field_definitions (
 );
 
 --
+-- Name: hackathon_appeals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hackathon_appeals (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    team_id uuid NOT NULL,
+    campus_id uuid NOT NULL,
+    round text NOT NULL,
+    reason text NOT NULL,
+    status text DEFAULT 'OPEN'::text NOT NULL,
+    resolution text,
+    submitted_by uuid,
+    resolved_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT hackathon_appeals_reason_check CHECK (((char_length(btrim(reason)) >= 10) AND (char_length(btrim(reason)) <= 1200))),
+    CONSTRAINT hackathon_appeals_round_check CHECK ((round = ANY (ARRAY['ROUND_1_PPT'::text, 'ROUND_2_FINAL'::text]))),
+    CONSTRAINT hackathon_appeals_status_check CHECK ((status = ANY (ARRAY['OPEN'::text, 'REVIEWING'::text, 'RESOLVED'::text, 'REJECTED'::text])))
+);
+
+--
+-- Name: hackathon_broadcasts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hackathon_broadcasts (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    edition_id uuid NOT NULL,
+    campus_id uuid,
+    audience text NOT NULL,
+    subject text NOT NULL,
+    body text NOT NULL,
+    channels text[] DEFAULT ARRAY['IN_APP'::text, 'EMAIL'::text] NOT NULL,
+    recipient_count integer DEFAULT 0 NOT NULL,
+    sent_by uuid,
+    sent_at timestamp with time zone DEFAULT now() NOT NULL,
+    job_id uuid,
+    CONSTRAINT hackathon_broadcasts_audience_check CHECK ((audience = ANY (ARRAY['ALL_REGISTERED'::text, 'NO_PPT_YET'::text, 'R1_SUBMITTED'::text, 'SHORTLISTED'::text, 'R2_CONFIRMED'::text, 'NOT_FINAL_SUBMITTED'::text, 'WINNERS'::text, 'JUDGES'::text, 'MENTORS'::text, 'LOCAL_STAFF'::text]))),
+    CONSTRAINT hackathon_broadcasts_body_check CHECK (((char_length(btrim(body)) >= 3) AND (char_length(btrim(body)) <= 4000))),
+    CONSTRAINT hackathon_broadcasts_subject_check CHECK (((char_length(btrim(subject)) >= 3) AND (char_length(btrim(subject)) <= 160)))
+);
+
+--
+-- Name: hackathon_campuses; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hackathon_campuses (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    edition_id uuid NOT NULL,
+    event_id uuid NOT NULL,
+    code text NOT NULL,
+    display_name text NOT NULL,
+    email_domains text[] DEFAULT '{}'::text[] NOT NULL,
+    is_outstation boolean DEFAULT true NOT NULL,
+    shortlist_target_min integer DEFAULT 10 NOT NULL,
+    shortlist_target_max integer DEFAULT 15 NOT NULL,
+    waitlist_limit integer DEFAULT 5 NOT NULL,
+    hackathon_starts_at timestamp with time zone,
+    hackathon_ends_at timestamp with time zone,
+    current_phase text DEFAULT 'REGISTRATION'::text NOT NULL,
+    phase_started_at timestamp with time zone,
+    phase_ends_at timestamp with time zone,
+    phase_paused_at timestamp with time zone,
+    phase_paused_remaining_sec integer,
+    require_shortlist_for_checkin boolean DEFAULT true NOT NULL,
+    ps_locked boolean DEFAULT false NOT NULL,
+    lead_user_id uuid,
+    faculty_user_id uuid,
+    rep_user_id uuid,
+    sort_order integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT hackathon_campuses_check CHECK ((shortlist_target_max >= shortlist_target_min)),
+    CONSTRAINT hackathon_campuses_code_check CHECK ((code ~ '^[a-z0-9_-]+$'::text)),
+    CONSTRAINT hackathon_campuses_current_phase_check CHECK ((current_phase = ANY (ARRAY['REGISTRATION'::text, 'R1_SUBMISSION'::text, 'R1_EVAL'::text, 'SHORTLISTED'::text, 'CHECKIN'::text, 'OPENING'::text, 'PS_BRIEFING'::text, 'HACKING'::text, 'FINAL_SUBMISSION'::text, 'DEMOS'::text, 'JUDGING'::text, 'COMPLETED'::text]))),
+    CONSTRAINT hackathon_campuses_display_name_check CHECK (((char_length(btrim(display_name)) >= 2) AND (char_length(btrim(display_name)) <= 100))),
+    CONSTRAINT hackathon_campuses_shortlist_target_min_check CHECK ((shortlist_target_min >= 1)),
+    CONSTRAINT hackathon_campuses_waitlist_limit_check CHECK ((waitlist_limit >= 0))
+);
+
+--
+-- Name: hackathon_editions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hackathon_editions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    fest_id uuid NOT NULL,
+    slug text NOT NULL,
+    name text NOT NULL,
+    theme text DEFAULT 'Agentic AI'::text NOT NULL,
+    description text DEFAULT ''::text NOT NULL,
+    team_min integer DEFAULT 3 NOT NULL,
+    team_max integer DEFAULT 4 NOT NULL,
+    reg_opens_at timestamp with time zone,
+    reg_closes_at timestamp with time zone,
+    r1_opens_at timestamp with time zone,
+    r1_closes_at timestamp with time zone,
+    r1_eval_opens_at timestamp with time zone,
+    r1_eval_closes_at timestamp with time zone,
+    r2_confirm_by timestamp with time zone,
+    logistics_cutoff_at timestamp with time zone,
+    allow_late_r1 boolean DEFAULT false NOT NULL,
+    blind_judging_r1 boolean DEFAULT true NOT NULL,
+    blind_judging_r2 boolean DEFAULT false NOT NULL,
+    appeal_window_minutes integer DEFAULT 120 NOT NULL,
+    third_judge_diff_threshold numeric(5,2) DEFAULT 20.00 NOT NULL,
+    status text DEFAULT 'DRAFT'::text NOT NULL,
+    created_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    auto_advance boolean DEFAULT true NOT NULL,
+    CONSTRAINT hackathon_editions_appeal_window_minutes_check CHECK ((appeal_window_minutes >= 0)),
+    CONSTRAINT hackathon_editions_check CHECK ((team_max >= team_min)),
+    CONSTRAINT hackathon_editions_check1 CHECK ((reg_opens_at < reg_closes_at)),
+    CONSTRAINT hackathon_editions_check2 CHECK ((r1_opens_at < r1_closes_at)),
+    CONSTRAINT hackathon_editions_check3 CHECK ((r1_eval_opens_at < r1_eval_closes_at)),
+    CONSTRAINT hackathon_editions_name_check CHECK (((char_length(btrim(name)) >= 3) AND (char_length(btrim(name)) <= 160))),
+    CONSTRAINT hackathon_editions_slug_check CHECK ((slug ~ '^[a-z0-9-]+$'::text)),
+    CONSTRAINT hackathon_editions_status_check CHECK ((status = ANY (ARRAY['DRAFT'::text, 'ACTIVE'::text, 'ARCHIVED'::text]))),
+    CONSTRAINT hackathon_editions_team_min_check CHECK ((team_min >= 1)),
+    CONSTRAINT hackathon_editions_third_judge_diff_threshold_check CHECK ((third_judge_diff_threshold > (0)::numeric))
+);
+
+--
+-- Name: hackathon_evaluation_changes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hackathon_evaluation_changes (
+    id bigint NOT NULL,
+    evaluation_id uuid NOT NULL,
+    field text NOT NULL,
+    before_value text,
+    after_value text,
+    reason text,
+    changed_by uuid,
+    changed_by_email text,
+    changed_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+--
+-- Name: hackathon_evaluation_changes_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hackathon_evaluation_changes ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.hackathon_evaluation_changes_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+--
+-- Name: hackathon_evaluations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hackathon_evaluations (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    rubric_id uuid NOT NULL,
+    campus_id uuid NOT NULL,
+    team_id uuid NOT NULL,
+    round text NOT NULL,
+    judge_user_id uuid NOT NULL,
+    status text DEFAULT 'DRAFT'::text NOT NULL,
+    criterion_scores jsonb DEFAULT '{}'::jsonb NOT NULL,
+    weighted_total numeric(6,2),
+    eligibility_pass boolean,
+    overall_comment text DEFAULT ''::text NOT NULL,
+    private_organizer_note text DEFAULT ''::text NOT NULL,
+    submitted_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    revision integer DEFAULT 0 NOT NULL,
+    CONSTRAINT hackathon_evaluations_round_check CHECK ((round = ANY (ARRAY['ROUND_1_PPT'::text, 'ROUND_2_FINAL'::text]))),
+    CONSTRAINT hackathon_evaluations_status_check CHECK ((status = ANY (ARRAY['DRAFT'::text, 'SUBMITTED'::text, 'REOPENED'::text, 'LOCKED'::text])))
+);
+
+--
+-- Name: hackathon_judge_assignments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hackathon_judge_assignments (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    edition_id uuid NOT NULL,
+    campus_id uuid NOT NULL,
+    round text NOT NULL,
+    user_id uuid NOT NULL,
+    panel_id uuid,
+    is_backup boolean DEFAULT false NOT NULL,
+    coi_declared boolean DEFAULT false NOT NULL,
+    coi_has_conflict boolean DEFAULT false NOT NULL,
+    coi_note text,
+    coi_declared_at timestamp with time zone,
+    active boolean DEFAULT true NOT NULL,
+    assigned_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT hackathon_judge_assignments_round_check CHECK ((round = ANY (ARRAY['ROUND_1_PPT'::text, 'ROUND_2_FINAL'::text])))
+);
+
+--
+-- Name: hackathon_judge_team_assignments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hackathon_judge_team_assignments (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    campus_id uuid NOT NULL,
+    round text NOT NULL,
+    judge_user_id uuid NOT NULL,
+    team_id uuid NOT NULL,
+    status text DEFAULT 'ASSIGNED'::text NOT NULL,
+    excluded_due_to_coi boolean DEFAULT false NOT NULL,
+    coi_reason text,
+    is_third_judge boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    assignment_id uuid NOT NULL,
+    CONSTRAINT hackathon_judge_team_assignments_round_check CHECK ((round = ANY (ARRAY['ROUND_1_PPT'::text, 'ROUND_2_FINAL'::text]))),
+    CONSTRAINT hackathon_judge_team_assignments_status_check CHECK ((status = ANY (ARRAY['ASSIGNED'::text, 'DRAFT'::text, 'SUBMITTED'::text, 'LOCKED'::text, 'CONFLICT'::text])))
+);
+
+--
+-- Name: hackathon_judging_panels; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hackathon_judging_panels (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    campus_id uuid NOT NULL,
+    name text NOT NULL,
+    room text DEFAULT ''::text NOT NULL,
+    starts_at timestamp with time zone,
+    ends_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT hackathon_judging_panels_name_check CHECK (((char_length(btrim(name)) >= 2) AND (char_length(btrim(name)) <= 80)))
+);
+
+--
+-- Name: hackathon_meal_claims; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hackathon_meal_claims (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    slot_id uuid NOT NULL,
+    registration_id uuid NOT NULL,
+    claimed_by uuid,
+    claimed_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+--
+-- Name: hackathon_meal_slots; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hackathon_meal_slots (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    campus_id uuid NOT NULL,
+    code text NOT NULL,
+    label text NOT NULL,
+    opens_at timestamp with time zone,
+    closes_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT hackathon_meal_slots_code_check CHECK ((code ~ '^[a-z0-9_-]+$'::text)),
+    CONSTRAINT hackathon_meal_slots_label_check CHECK (((char_length(btrim(label)) >= 2) AND (char_length(btrim(label)) <= 80)))
+);
+
+--
+-- Name: hackathon_mentor_requests; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hackathon_mentor_requests (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    campus_id uuid NOT NULL,
+    team_id uuid NOT NULL,
+    requested_by uuid NOT NULL,
+    category text NOT NULL,
+    summary text NOT NULL,
+    table_location text DEFAULT ''::text NOT NULL,
+    priority text DEFAULT 'NORMAL'::text NOT NULL,
+    status text DEFAULT 'OPEN'::text NOT NULL,
+    mentor_user_id uuid,
+    claimed_at timestamp with time zone,
+    resolved_at timestamp with time zone,
+    resolution_note text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT hackathon_mentor_requests_category_check CHECK ((category = ANY (ARRAY['ARCHITECTURE'::text, 'API_CLOUD'::text, 'AGENT_FRAMEWORK'::text, 'DEBUGGING'::text, 'PITCH'::text, 'OTHER'::text]))),
+    CONSTRAINT hackathon_mentor_requests_priority_check CHECK ((priority = ANY (ARRAY['LOW'::text, 'NORMAL'::text, 'HIGH'::text]))),
+    CONSTRAINT hackathon_mentor_requests_status_check CHECK ((status = ANY (ARRAY['OPEN'::text, 'CLAIMED'::text, 'IN_PROGRESS'::text, 'RESOLVED'::text, 'CANCELLED'::text]))),
+    CONSTRAINT hackathon_mentor_requests_summary_check CHECK (((char_length(btrim(summary)) >= 4) AND (char_length(btrim(summary)) <= 400)))
+);
+
+--
+-- Name: hackathon_participants; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hackathon_participants (
+    edition_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    campus_id uuid NOT NULL,
+    roll_no text,
+    phone text DEFAULT ''::text NOT NULL,
+    verified_at timestamp with time zone,
+    verified_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    registration_id uuid,
+    CONSTRAINT hackathon_participants_roll_no_check CHECK (((char_length(btrim(roll_no)) >= 2) AND (char_length(btrim(roll_no)) <= 40)))
+);
+
+--
+-- Name: hackathon_problem_statements; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hackathon_problem_statements (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    edition_id uuid NOT NULL,
+    code text NOT NULL,
+    domain text NOT NULL,
+    title text NOT NULL,
+    description text DEFAULT ''::text NOT NULL,
+    demo_test text DEFAULT ''::text NOT NULL,
+    expected_capabilities text[] DEFAULT '{}'::text[] NOT NULL,
+    api_guidelines text DEFAULT ''::text NOT NULL,
+    max_teams_per_campus integer,
+    active boolean DEFAULT true NOT NULL,
+    sort_order integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT hackathon_problem_statements_code_check CHECK (((char_length(btrim(code)) >= 2) AND (char_length(btrim(code)) <= 30))),
+    CONSTRAINT hackathon_problem_statements_domain_check CHECK (((char_length(btrim(domain)) >= 2) AND (char_length(btrim(domain)) <= 100))),
+    CONSTRAINT hackathon_problem_statements_max_teams_per_campus_check CHECK (((max_teams_per_campus IS NULL) OR (max_teams_per_campus > 0))),
+    CONSTRAINT hackathon_problem_statements_title_check CHECK (((char_length(btrim(title)) >= 3) AND (char_length(btrim(title)) <= 160)))
+);
+
+--
+-- Name: hackathon_rep_reports; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hackathon_rep_reports (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    campus_id uuid NOT NULL,
+    author_user_id uuid NOT NULL,
+    report_type text NOT NULL,
+    severity text DEFAULT 'INFO'::text NOT NULL,
+    checklist jsonb DEFAULT '{}'::jsonb NOT NULL,
+    summary text NOT NULL,
+    resolution text,
+    status text DEFAULT 'OPEN'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT hackathon_rep_reports_report_type_check CHECK ((report_type = ANY (ARRAY['PRE_EVENT_CHECKLIST'::text, 'LIVE_CHECKIN'::text, 'DEVIATION_ESCALATION'::text, 'WINNER_VERIFICATION'::text, 'POST_EVENT_REPORT'::text]))),
+    CONSTRAINT hackathon_rep_reports_severity_check CHECK ((severity = ANY (ARRAY['INFO'::text, 'LOW'::text, 'MEDIUM'::text, 'HIGH'::text, 'CRITICAL'::text]))),
+    CONSTRAINT hackathon_rep_reports_status_check CHECK ((status = ANY (ARRAY['OPEN'::text, 'ACKNOWLEDGED'::text, 'RESOLVED'::text, 'SUBMITTED'::text]))),
+    CONSTRAINT hackathon_rep_reports_summary_check CHECK (((char_length(btrim(summary)) >= 3) AND (char_length(btrim(summary)) <= 2000)))
+);
+
+--
+-- Name: hackathon_rubric_criteria; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hackathon_rubric_criteria (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    rubric_id uuid NOT NULL,
+    code text NOT NULL,
+    label text NOT NULL,
+    description text DEFAULT ''::text NOT NULL,
+    level_descriptions text[] DEFAULT '{}'::text[] NOT NULL,
+    weight_pct numeric(5,2) NOT NULL,
+    sort_order integer DEFAULT 0 NOT NULL,
+    CONSTRAINT hackathon_rubric_criteria_code_check CHECK ((code ~ '^[a-z0-9_]+$'::text)),
+    CONSTRAINT hackathon_rubric_criteria_label_check CHECK (((char_length(btrim(label)) >= 2) AND (char_length(btrim(label)) <= 120))),
+    CONSTRAINT hackathon_rubric_criteria_weight_pct_check CHECK (((weight_pct > (0)::numeric) AND (weight_pct <= (100)::numeric)))
+);
+
+--
+-- Name: hackathon_rubrics; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hackathon_rubrics (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    edition_id uuid NOT NULL,
+    round text NOT NULL,
+    name text NOT NULL,
+    eligibility_rule text DEFAULT ''::text NOT NULL,
+    eligibility_short text DEFAULT ''::text NOT NULL,
+    max_score integer DEFAULT 5 NOT NULL,
+    total_marks integer DEFAULT 100 NOT NULL,
+    tie_break_keys text[] DEFAULT '{}'::text[] NOT NULL,
+    locked boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT hackathon_rubrics_max_score_check CHECK (((max_score >= 1) AND (max_score <= 10))),
+    CONSTRAINT hackathon_rubrics_name_check CHECK (((char_length(btrim(name)) >= 3) AND (char_length(btrim(name)) <= 140))),
+    CONSTRAINT hackathon_rubrics_round_check CHECK ((round = ANY (ARRAY['ROUND_1_PPT'::text, 'ROUND_2_FINAL'::text]))),
+    CONSTRAINT hackathon_rubrics_total_marks_check CHECK ((total_marks > 0))
+);
+
+--
+-- Name: hackathon_submissions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hackathon_submissions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    team_id uuid NOT NULL,
+    edition_id uuid NOT NULL,
+    campus_id uuid NOT NULL,
+    round text NOT NULL,
+    status text DEFAULT 'DRAFT'::text NOT NULL,
+    version integer DEFAULT 1 NOT NULL,
+    problem_summary text DEFAULT ''::text NOT NULL,
+    target_users text DEFAULT ''::text NOT NULL,
+    solution_summary text DEFAULT ''::text NOT NULL,
+    agentic_approach text DEFAULT ''::text NOT NULL,
+    architecture_notes text DEFAULT ''::text NOT NULL,
+    tech_stack text[] DEFAULT '{}'::text[] NOT NULL,
+    impact_feasibility text DEFAULT ''::text NOT NULL,
+    assumptions text DEFAULT ''::text NOT NULL,
+    external_deck_url text,
+    repo_url text,
+    commit_sha text,
+    demo_url text,
+    video_url text,
+    final_deck_url text,
+    third_party_apis_used text DEFAULT ''::text NOT NULL,
+    setup_instructions text DEFAULT ''::text NOT NULL,
+    submitted_by uuid,
+    submitted_at timestamp with time zone,
+    is_late boolean DEFAULT false NOT NULL,
+    late_override_by uuid,
+    late_override_reason text,
+    checklist_complete boolean DEFAULT false NOT NULL,
+    locked_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    late_allowed_until timestamp with time zone,
+    CONSTRAINT hackathon_submissions_demo_url_check CHECK (((demo_url IS NULL) OR (demo_url = ''::text) OR (demo_url ~~ 'https://%'::text))),
+    CONSTRAINT hackathon_submissions_external_deck_url_check CHECK (((external_deck_url IS NULL) OR (external_deck_url = ''::text) OR (external_deck_url ~~ 'https://%'::text))),
+    CONSTRAINT hackathon_submissions_final_deck_url_check CHECK (((final_deck_url IS NULL) OR (final_deck_url = ''::text) OR (final_deck_url ~~ 'https://%'::text))),
+    CONSTRAINT hackathon_submissions_repo_url_check CHECK (((repo_url IS NULL) OR (repo_url = ''::text) OR (repo_url ~~ 'https://%'::text))),
+    CONSTRAINT hackathon_submissions_round_check CHECK ((round = ANY (ARRAY['ROUND_1_PPT'::text, 'ROUND_2_FINAL'::text]))),
+    CONSTRAINT hackathon_submissions_status_check CHECK ((status = ANY (ARRAY['DRAFT'::text, 'SUBMITTED'::text, 'LOCKED'::text, 'LATE'::text, 'FLAGGED'::text]))),
+    CONSTRAINT hackathon_submissions_video_url_check CHECK (((video_url IS NULL) OR (video_url = ''::text) OR (video_url ~~ 'https://%'::text)))
+);
+
+--
+-- Name: hackathon_team_meta; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hackathon_team_meta (
+    team_id uuid NOT NULL,
+    edition_id uuid NOT NULL,
+    campus_id uuid NOT NULL,
+    problem_statement_id uuid,
+    ps_selected_at timestamp with time zone,
+    ps_locked boolean DEFAULT false NOT NULL,
+    track_status text DEFAULT 'FORMING'::text NOT NULL,
+    direct_entry_reason text,
+    direct_entry_approved_by uuid,
+    direct_entry_approved_at timestamp with time zone,
+    dq_reason text,
+    dq_campus_approved_by uuid,
+    dq_central_approved_by uuid,
+    r2_confirmed_at timestamp with time zone,
+    r2_confirmed_by uuid,
+    demo_slot_order integer,
+    demo_starts_at timestamp with time zone,
+    demo_ends_at timestamp with time zone,
+    demo_room text,
+    demo_panel_id uuid,
+    id_verified_at timestamp with time zone,
+    id_verified_by uuid,
+    api_credit_ref text,
+    api_credit_issued_at timestamp with time zone,
+    version integer DEFAULT 1 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    reserve_until timestamp with time zone,
+    CONSTRAINT hackathon_team_meta_track_status_check CHECK ((track_status = ANY (ARRAY['FORMING'::text, 'REGISTERED'::text, 'R1_SUBMITTED'::text, 'BYPASSED_DIRECT'::text, 'SHORTLISTED'::text, 'WAITLISTED'::text, 'R2_CONFIRMED'::text, 'R2_DECLINED'::text, 'R2_CHECKED_IN'::text, 'FINAL_SUBMITTED'::text, 'DISQUALIFIED'::text, 'WINNER'::text])))
+);
+
+--
+-- Name: hackathon_twists; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hackathon_twists (
+    campus_id uuid NOT NULL,
+    title text DEFAULT 'Hack Day Twist'::text NOT NULL,
+    body text DEFAULT ''::text NOT NULL,
+    release_at timestamp with time zone NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+--
+-- Name: hackathon_winner_logistics; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hackathon_winner_logistics (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    edition_id uuid NOT NULL,
+    campus_id uuid NOT NULL,
+    team_id uuid NOT NULL,
+    verification_status text DEFAULT 'PENDING'::text NOT NULL,
+    tekron_pass_status text DEFAULT 'PENDING'::text NOT NULL,
+    accommodation_required boolean DEFAULT true NOT NULL,
+    accommodation_status text DEFAULT 'PENDING'::text NOT NULL,
+    accommodation_details text DEFAULT ''::text NOT NULL,
+    travel_support_approved boolean DEFAULT false NOT NULL,
+    travel_status text DEFAULT 'NOT_INCLUDED'::text NOT NULL,
+    arrival_at timestamp with time zone,
+    departure_at timestamp with time zone,
+    arrival_mode text,
+    pnr_ref text,
+    emergency_contact_name text DEFAULT ''::text NOT NULL,
+    emergency_contact_phone text DEFAULT ''::text NOT NULL,
+    showcase_opt_in boolean DEFAULT false NOT NULL,
+    showcase_slot text,
+    verified_by uuid,
+    verified_at timestamp with time zone,
+    locked_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT hackathon_winner_logistics_accommodation_status_check CHECK ((accommodation_status = ANY (ARRAY['N_A'::text, 'PENDING'::text, 'CONFIRMED'::text, 'CANCELLED'::text]))),
+    CONSTRAINT hackathon_winner_logistics_tekron_pass_status_check CHECK ((tekron_pass_status = ANY (ARRAY['PENDING'::text, 'ALLOCATED'::text, 'ISSUED'::text]))),
+    CONSTRAINT hackathon_winner_logistics_travel_status_check CHECK ((travel_status = ANY (ARRAY['NOT_INCLUDED'::text, 'PENDING'::text, 'BOOKED'::text, 'CONFIRMED'::text]))),
+    CONSTRAINT hackathon_winner_logistics_verification_status_check CHECK ((verification_status = ANY (ARRAY['PENDING'::text, 'DOCS_SUBMITTED'::text, 'VERIFIED'::text, 'ISSUE'::text])))
+);
+
+--
+-- Name: hackathon_winner_member_docs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hackathon_winner_member_docs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    logistics_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    id_doc_url text,
+    verified_full_name text DEFAULT ''::text NOT NULL,
+    phone text DEFAULT ''::text NOT NULL,
+    roll_no text DEFAULT ''::text NOT NULL,
+    tshirt_size text,
+    dietary_note text,
+    verified boolean DEFAULT false NOT NULL,
+    CONSTRAINT hackathon_winner_member_docs_id_doc_url_check CHECK (((id_doc_url IS NULL) OR (id_doc_url = ''::text) OR (id_doc_url ~~ 'https://%'::text)))
+);
+
+--
 -- Name: issue_reports; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -8133,6 +9435,10 @@ CREATE TABLE public.staff_tasks (
     version integer DEFAULT 1 NOT NULL,
     created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    checklist jsonb DEFAULT '[]'::jsonb NOT NULL,
+    depends_on uuid,
+    CONSTRAINT staff_tasks_checklist_check CHECK (((jsonb_typeof(checklist) = 'array'::text) AND (jsonb_array_length(checklist) <= 30))),
+    CONSTRAINT staff_tasks_no_self_dependency CHECK ((depends_on IS DISTINCT FROM id)),
     CONSTRAINT staff_tasks_priority_check CHECK ((priority = ANY (ARRAY['LOW'::text, 'NORMAL'::text, 'HIGH'::text, 'URGENT'::text]))),
     CONSTRAINT staff_tasks_status_check CHECK ((status = ANY (ARRAY['OPEN'::text, 'IN_PROGRESS'::text, 'BLOCKED'::text, 'COMPLETED'::text, 'CANCELLED'::text]))),
     CONSTRAINT staff_tasks_title_check CHECK (((char_length(TRIM(BOTH FROM title)) >= 3) AND (char_length(TRIM(BOTH FROM title)) <= 160)))
@@ -8733,6 +10039,272 @@ ALTER TABLE ONLY public.fests
 
 ALTER TABLE ONLY public.field_definitions
     ADD CONSTRAINT field_definitions_pkey PRIMARY KEY (id);
+
+--
+-- Name: hackathon_appeals hackathon_appeals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_appeals
+    ADD CONSTRAINT hackathon_appeals_pkey PRIMARY KEY (id);
+
+--
+-- Name: hackathon_broadcasts hackathon_broadcasts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_broadcasts
+    ADD CONSTRAINT hackathon_broadcasts_pkey PRIMARY KEY (id);
+
+--
+-- Name: hackathon_campuses hackathon_campuses_edition_id_code_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_campuses
+    ADD CONSTRAINT hackathon_campuses_edition_id_code_key UNIQUE (edition_id, code);
+
+--
+-- Name: hackathon_campuses hackathon_campuses_event_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_campuses
+    ADD CONSTRAINT hackathon_campuses_event_id_key UNIQUE (event_id);
+
+--
+-- Name: hackathon_campuses hackathon_campuses_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_campuses
+    ADD CONSTRAINT hackathon_campuses_pkey PRIMARY KEY (id);
+
+--
+-- Name: hackathon_editions hackathon_editions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_editions
+    ADD CONSTRAINT hackathon_editions_pkey PRIMARY KEY (id);
+
+--
+-- Name: hackathon_editions hackathon_editions_slug_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_editions
+    ADD CONSTRAINT hackathon_editions_slug_key UNIQUE (slug);
+
+--
+-- Name: hackathon_evaluation_changes hackathon_evaluation_changes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_evaluation_changes
+    ADD CONSTRAINT hackathon_evaluation_changes_pkey PRIMARY KEY (id);
+
+--
+-- Name: hackathon_evaluations hackathon_evaluations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_evaluations
+    ADD CONSTRAINT hackathon_evaluations_pkey PRIMARY KEY (id);
+
+--
+-- Name: hackathon_evaluations hackathon_evaluations_round_team_id_judge_user_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_evaluations
+    ADD CONSTRAINT hackathon_evaluations_round_team_id_judge_user_id_key UNIQUE (round, team_id, judge_user_id);
+
+--
+-- Name: hackathon_judge_assignments hackathon_judge_assignments_campus_id_round_user_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_judge_assignments
+    ADD CONSTRAINT hackathon_judge_assignments_campus_id_round_user_id_key UNIQUE (campus_id, round, user_id);
+
+--
+-- Name: hackathon_judge_assignments hackathon_judge_assignments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_judge_assignments
+    ADD CONSTRAINT hackathon_judge_assignments_pkey PRIMARY KEY (id);
+
+--
+-- Name: hackathon_judge_team_assignments hackathon_judge_team_assignment_round_judge_user_id_team_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_judge_team_assignments
+    ADD CONSTRAINT hackathon_judge_team_assignment_round_judge_user_id_team_id_key UNIQUE (round, judge_user_id, team_id);
+
+--
+-- Name: hackathon_judge_team_assignments hackathon_judge_team_assignments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_judge_team_assignments
+    ADD CONSTRAINT hackathon_judge_team_assignments_pkey PRIMARY KEY (id);
+
+--
+-- Name: hackathon_judging_panels hackathon_judging_panels_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_judging_panels
+    ADD CONSTRAINT hackathon_judging_panels_pkey PRIMARY KEY (id);
+
+--
+-- Name: hackathon_meal_claims hackathon_meal_claims_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_meal_claims
+    ADD CONSTRAINT hackathon_meal_claims_pkey PRIMARY KEY (id);
+
+--
+-- Name: hackathon_meal_claims hackathon_meal_claims_slot_id_registration_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_meal_claims
+    ADD CONSTRAINT hackathon_meal_claims_slot_id_registration_id_key UNIQUE (slot_id, registration_id);
+
+--
+-- Name: hackathon_meal_slots hackathon_meal_slots_campus_id_code_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_meal_slots
+    ADD CONSTRAINT hackathon_meal_slots_campus_id_code_key UNIQUE (campus_id, code);
+
+--
+-- Name: hackathon_meal_slots hackathon_meal_slots_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_meal_slots
+    ADD CONSTRAINT hackathon_meal_slots_pkey PRIMARY KEY (id);
+
+--
+-- Name: hackathon_mentor_requests hackathon_mentor_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_mentor_requests
+    ADD CONSTRAINT hackathon_mentor_requests_pkey PRIMARY KEY (id);
+
+--
+-- Name: hackathon_participants hackathon_participants_campus_id_roll_no_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_participants
+    ADD CONSTRAINT hackathon_participants_campus_id_roll_no_key UNIQUE (campus_id, roll_no);
+
+--
+-- Name: hackathon_participants hackathon_participants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_participants
+    ADD CONSTRAINT hackathon_participants_pkey PRIMARY KEY (edition_id, user_id);
+
+--
+-- Name: hackathon_participants hackathon_participants_registration_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_participants
+    ADD CONSTRAINT hackathon_participants_registration_id_key UNIQUE (registration_id);
+
+--
+-- Name: hackathon_problem_statements hackathon_problem_statements_edition_id_code_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_problem_statements
+    ADD CONSTRAINT hackathon_problem_statements_edition_id_code_key UNIQUE (edition_id, code);
+
+--
+-- Name: hackathon_problem_statements hackathon_problem_statements_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_problem_statements
+    ADD CONSTRAINT hackathon_problem_statements_pkey PRIMARY KEY (id);
+
+--
+-- Name: hackathon_rep_reports hackathon_rep_reports_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_rep_reports
+    ADD CONSTRAINT hackathon_rep_reports_pkey PRIMARY KEY (id);
+
+--
+-- Name: hackathon_rubric_criteria hackathon_rubric_criteria_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_rubric_criteria
+    ADD CONSTRAINT hackathon_rubric_criteria_pkey PRIMARY KEY (id);
+
+--
+-- Name: hackathon_rubric_criteria hackathon_rubric_criteria_rubric_id_code_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_rubric_criteria
+    ADD CONSTRAINT hackathon_rubric_criteria_rubric_id_code_key UNIQUE (rubric_id, code);
+
+--
+-- Name: hackathon_rubrics hackathon_rubrics_edition_id_round_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_rubrics
+    ADD CONSTRAINT hackathon_rubrics_edition_id_round_key UNIQUE (edition_id, round);
+
+--
+-- Name: hackathon_rubrics hackathon_rubrics_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_rubrics
+    ADD CONSTRAINT hackathon_rubrics_pkey PRIMARY KEY (id);
+
+--
+-- Name: hackathon_submissions hackathon_submissions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_submissions
+    ADD CONSTRAINT hackathon_submissions_pkey PRIMARY KEY (id);
+
+--
+-- Name: hackathon_submissions hackathon_submissions_team_id_round_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_submissions
+    ADD CONSTRAINT hackathon_submissions_team_id_round_key UNIQUE (team_id, round);
+
+--
+-- Name: hackathon_team_meta hackathon_team_meta_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_team_meta
+    ADD CONSTRAINT hackathon_team_meta_pkey PRIMARY KEY (team_id);
+
+--
+-- Name: hackathon_twists hackathon_twists_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_twists
+    ADD CONSTRAINT hackathon_twists_pkey PRIMARY KEY (campus_id);
+
+--
+-- Name: hackathon_winner_logistics hackathon_winner_logistics_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_winner_logistics
+    ADD CONSTRAINT hackathon_winner_logistics_pkey PRIMARY KEY (id);
+
+--
+-- Name: hackathon_winner_logistics hackathon_winner_logistics_team_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_winner_logistics
+    ADD CONSTRAINT hackathon_winner_logistics_team_id_key UNIQUE (team_id);
+
+--
+-- Name: hackathon_winner_member_docs hackathon_winner_member_docs_logistics_id_user_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_winner_member_docs
+    ADD CONSTRAINT hackathon_winner_member_docs_logistics_id_user_id_key UNIQUE (logistics_id, user_id);
+
+--
+-- Name: hackathon_winner_member_docs hackathon_winner_member_docs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_winner_member_docs
+    ADD CONSTRAINT hackathon_winner_member_docs_pkey PRIMARY KEY (id);
 
 --
 -- Name: issue_reports issue_reports_pkey; Type: CONSTRAINT; Schema: public; Owner: -
@@ -9640,6 +11212,96 @@ CREATE UNIQUE INDEX fests_slug_key ON public.fests USING btree (slug);
 CREATE UNIQUE INDEX field_definitions_key_key ON public.field_definitions USING btree (key);
 
 --
+-- Name: hackathon_appeals_campus_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX hackathon_appeals_campus_idx ON public.hackathon_appeals USING btree (campus_id, status);
+
+--
+-- Name: hackathon_assignment_source; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX hackathon_assignment_source ON public.hackathon_judge_team_assignments USING btree (assignment_id);
+
+--
+-- Name: hackathon_broadcasts_edition_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX hackathon_broadcasts_edition_idx ON public.hackathon_broadcasts USING btree (edition_id, sent_at DESC);
+
+--
+-- Name: hackathon_campuses_edition_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX hackathon_campuses_edition_idx ON public.hackathon_campuses USING btree (edition_id, sort_order);
+
+--
+-- Name: hackathon_eval_changes_eval_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX hackathon_eval_changes_eval_idx ON public.hackathon_evaluation_changes USING btree (evaluation_id, changed_at DESC);
+
+--
+-- Name: hackathon_evaluations_campus_round_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX hackathon_evaluations_campus_round_idx ON public.hackathon_evaluations USING btree (campus_id, round, status);
+
+--
+-- Name: hackathon_jta_campus_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX hackathon_jta_campus_idx ON public.hackathon_judge_team_assignments USING btree (campus_id, round);
+
+--
+-- Name: hackathon_jta_judge_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX hackathon_jta_judge_idx ON public.hackathon_judge_team_assignments USING btree (judge_user_id, round, status);
+
+--
+-- Name: hackathon_judge_assignments_user_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX hackathon_judge_assignments_user_idx ON public.hackathon_judge_assignments USING btree (user_id, active);
+
+--
+-- Name: hackathon_mentor_req_campus_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX hackathon_mentor_req_campus_idx ON public.hackathon_mentor_requests USING btree (campus_id, status, created_at);
+
+--
+-- Name: hackathon_participants_campus_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX hackathon_participants_campus_idx ON public.hackathon_participants USING btree (campus_id);
+
+--
+-- Name: hackathon_ps_edition_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX hackathon_ps_edition_idx ON public.hackathon_problem_statements USING btree (edition_id, sort_order);
+
+--
+-- Name: hackathon_rep_reports_campus_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX hackathon_rep_reports_campus_idx ON public.hackathon_rep_reports USING btree (campus_id, created_at DESC);
+
+--
+-- Name: hackathon_submissions_campus_round_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX hackathon_submissions_campus_round_idx ON public.hackathon_submissions USING btree (campus_id, round, status);
+
+--
+-- Name: hackathon_team_meta_campus_status_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX hackathon_team_meta_campus_status_idx ON public.hackathon_team_meta USING btree (campus_id, track_status);
+
+--
 -- Name: idx_notification_jobs_poll; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -10096,6 +11758,12 @@ CREATE INDEX staff_shifts_fest_dept_time_idx ON public.staff_shifts USING btree 
 CREATE INDEX staff_task_activity_task_created_idx ON public.staff_task_activity USING btree (task_id, created_at DESC);
 
 --
+-- Name: staff_tasks_depends_on_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX staff_tasks_depends_on_idx ON public.staff_tasks USING btree (depends_on);
+
+--
 -- Name: staff_tasks_due_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -10324,6 +11992,42 @@ CREATE TRIGGER club_membership_sessions AFTER INSERT OR UPDATE OF role, deleted_
 CREATE TRIGGER enforce_global_role_protection BEFORE UPDATE ON public.users FOR EACH ROW EXECUTE FUNCTION public.prevent_global_role_escalation();
 
 --
+-- Name: check_ins hackathon_guard_checkin; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hackathon_guard_checkin BEFORE INSERT ON public.check_ins FOR EACH ROW EXECUTE FUNCTION public.hackathon_guard_checkin();
+
+--
+-- Name: fest_result_entries hackathon_guard_handover; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hackathon_guard_handover BEFORE UPDATE OF prize_handed_over ON public.fest_result_entries FOR EACH ROW WHEN ((new.prize_handed_over IS DISTINCT FROM old.prize_handed_over)) EXECUTE FUNCTION public.hackathon_guard_handover();
+
+--
+-- Name: hackathon_campuses hackathon_link_event; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hackathon_link_event AFTER INSERT OR UPDATE OF event_id, edition_id ON public.hackathon_campuses FOR EACH ROW EXECUTE FUNCTION public.hackathon_link_event();
+
+--
+-- Name: hackathon_evaluations hackathon_lock_rubric; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hackathon_lock_rubric BEFORE INSERT ON public.hackathon_evaluations FOR EACH ROW EXECUTE FUNCTION public.hackathon_lock_rubric();
+
+--
+-- Name: event_registrations hackathon_register; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hackathon_register AFTER INSERT OR UPDATE OF event_id, user_id, team_id, deleted_at, registration_status ON public.event_registrations FOR EACH ROW EXECUTE FUNCTION public.hackathon_register();
+
+--
+-- Name: fest_results hackathon_result_change; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER hackathon_result_change AFTER UPDATE OF status ON public.fest_results FOR EACH ROW EXECUTE FUNCTION public.hackathon_result_change();
+
+--
 -- Name: staff_operations staff_operations_notify; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -10340,6 +12044,12 @@ CREATE TRIGGER staff_shift_notify AFTER INSERT OR UPDATE OF assigned_to ON publi
 --
 
 CREATE TRIGGER staff_task_notify AFTER INSERT OR UPDATE OF assigned_to ON public.staff_tasks FOR EACH ROW EXECUTE FUNCTION public.tekron_ops_notify();
+
+--
+-- Name: fest_members tekron_bind_active_member; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER tekron_bind_active_member BEFORE INSERT OR UPDATE OF active ON public.fest_members FOR EACH ROW EXECUTE FUNCTION public.tekron_bind_active_member();
 
 --
 -- Name: certificates tekron_certificate_notice; Type: TRIGGER; Schema: public; Owner: -
@@ -10364,6 +12074,12 @@ CREATE TRIGGER tekron_event_notice AFTER UPDATE OF fest_visibility, location_nam
 --
 
 CREATE TRIGGER tekron_membership_revoked AFTER DELETE OR UPDATE OF active, user_id ON public.fest_members FOR EACH ROW EXECUTE FUNCTION public.tekron_end_assignments();
+
+--
+-- Name: hackathon_editions tekron_publish_registration; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER tekron_publish_registration AFTER UPDATE OF status, reg_opens_at, reg_closes_at ON public.hackathon_editions FOR EACH ROW EXECUTE FUNCTION public.tekron_publish_registration();
 
 --
 -- Name: fest_results tekron_result_notice; Type: TRIGGER; Schema: public; Owner: -
@@ -11015,6 +12731,496 @@ ALTER TABLE ONLY public.event_registrations
     ADD CONSTRAINT fk_team_event FOREIGN KEY (team_id, event_id) REFERENCES public.teams(id, event_id);
 
 --
+-- Name: hackathon_appeals hackathon_appeals_campus_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_appeals
+    ADD CONSTRAINT hackathon_appeals_campus_id_fkey FOREIGN KEY (campus_id) REFERENCES public.hackathon_campuses(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_appeals hackathon_appeals_resolved_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_appeals
+    ADD CONSTRAINT hackathon_appeals_resolved_by_fkey FOREIGN KEY (resolved_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: hackathon_appeals hackathon_appeals_submitted_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_appeals
+    ADD CONSTRAINT hackathon_appeals_submitted_by_fkey FOREIGN KEY (submitted_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: hackathon_appeals hackathon_appeals_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_appeals
+    ADD CONSTRAINT hackathon_appeals_team_id_fkey FOREIGN KEY (team_id) REFERENCES public.teams(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_broadcasts hackathon_broadcasts_campus_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_broadcasts
+    ADD CONSTRAINT hackathon_broadcasts_campus_id_fkey FOREIGN KEY (campus_id) REFERENCES public.hackathon_campuses(id) ON DELETE SET NULL;
+
+--
+-- Name: hackathon_broadcasts hackathon_broadcasts_edition_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_broadcasts
+    ADD CONSTRAINT hackathon_broadcasts_edition_id_fkey FOREIGN KEY (edition_id) REFERENCES public.hackathon_editions(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_broadcasts hackathon_broadcasts_sent_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_broadcasts
+    ADD CONSTRAINT hackathon_broadcasts_sent_by_fkey FOREIGN KEY (sent_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: hackathon_campuses hackathon_campuses_edition_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_campuses
+    ADD CONSTRAINT hackathon_campuses_edition_id_fkey FOREIGN KEY (edition_id) REFERENCES public.hackathon_editions(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_campuses hackathon_campuses_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_campuses
+    ADD CONSTRAINT hackathon_campuses_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.events(id) ON DELETE RESTRICT;
+
+--
+-- Name: hackathon_campuses hackathon_campuses_faculty_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_campuses
+    ADD CONSTRAINT hackathon_campuses_faculty_user_id_fkey FOREIGN KEY (faculty_user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: hackathon_campuses hackathon_campuses_lead_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_campuses
+    ADD CONSTRAINT hackathon_campuses_lead_user_id_fkey FOREIGN KEY (lead_user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: hackathon_campuses hackathon_campuses_rep_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_campuses
+    ADD CONSTRAINT hackathon_campuses_rep_user_id_fkey FOREIGN KEY (rep_user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: hackathon_editions hackathon_editions_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_editions
+    ADD CONSTRAINT hackathon_editions_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: hackathon_editions hackathon_editions_fest_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_editions
+    ADD CONSTRAINT hackathon_editions_fest_id_fkey FOREIGN KEY (fest_id) REFERENCES public.fests(id) ON DELETE RESTRICT;
+
+--
+-- Name: hackathon_evaluation_changes hackathon_evaluation_changes_changed_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_evaluation_changes
+    ADD CONSTRAINT hackathon_evaluation_changes_changed_by_fkey FOREIGN KEY (changed_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: hackathon_evaluation_changes hackathon_evaluation_changes_evaluation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_evaluation_changes
+    ADD CONSTRAINT hackathon_evaluation_changes_evaluation_id_fkey FOREIGN KEY (evaluation_id) REFERENCES public.hackathon_evaluations(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_evaluations hackathon_evaluations_campus_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_evaluations
+    ADD CONSTRAINT hackathon_evaluations_campus_id_fkey FOREIGN KEY (campus_id) REFERENCES public.hackathon_campuses(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_evaluations hackathon_evaluations_judge_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_evaluations
+    ADD CONSTRAINT hackathon_evaluations_judge_user_id_fkey FOREIGN KEY (judge_user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_evaluations hackathon_evaluations_rubric_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_evaluations
+    ADD CONSTRAINT hackathon_evaluations_rubric_id_fkey FOREIGN KEY (rubric_id) REFERENCES public.hackathon_rubrics(id) ON DELETE RESTRICT;
+
+--
+-- Name: hackathon_evaluations hackathon_evaluations_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_evaluations
+    ADD CONSTRAINT hackathon_evaluations_team_id_fkey FOREIGN KEY (team_id) REFERENCES public.teams(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_judge_assignments hackathon_judge_assignments_assigned_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_judge_assignments
+    ADD CONSTRAINT hackathon_judge_assignments_assigned_by_fkey FOREIGN KEY (assigned_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: hackathon_judge_assignments hackathon_judge_assignments_campus_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_judge_assignments
+    ADD CONSTRAINT hackathon_judge_assignments_campus_id_fkey FOREIGN KEY (campus_id) REFERENCES public.hackathon_campuses(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_judge_assignments hackathon_judge_assignments_edition_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_judge_assignments
+    ADD CONSTRAINT hackathon_judge_assignments_edition_id_fkey FOREIGN KEY (edition_id) REFERENCES public.hackathon_editions(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_judge_assignments hackathon_judge_assignments_panel_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_judge_assignments
+    ADD CONSTRAINT hackathon_judge_assignments_panel_id_fkey FOREIGN KEY (panel_id) REFERENCES public.hackathon_judging_panels(id) ON DELETE SET NULL;
+
+--
+-- Name: hackathon_judge_assignments hackathon_judge_assignments_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_judge_assignments
+    ADD CONSTRAINT hackathon_judge_assignments_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_judge_team_assignments hackathon_judge_team_assignments_assignment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_judge_team_assignments
+    ADD CONSTRAINT hackathon_judge_team_assignments_assignment_id_fkey FOREIGN KEY (assignment_id) REFERENCES public.hackathon_judge_assignments(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_judge_team_assignments hackathon_judge_team_assignments_campus_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_judge_team_assignments
+    ADD CONSTRAINT hackathon_judge_team_assignments_campus_id_fkey FOREIGN KEY (campus_id) REFERENCES public.hackathon_campuses(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_judge_team_assignments hackathon_judge_team_assignments_judge_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_judge_team_assignments
+    ADD CONSTRAINT hackathon_judge_team_assignments_judge_user_id_fkey FOREIGN KEY (judge_user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_judge_team_assignments hackathon_judge_team_assignments_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_judge_team_assignments
+    ADD CONSTRAINT hackathon_judge_team_assignments_team_id_fkey FOREIGN KEY (team_id) REFERENCES public.teams(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_judging_panels hackathon_judging_panels_campus_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_judging_panels
+    ADD CONSTRAINT hackathon_judging_panels_campus_id_fkey FOREIGN KEY (campus_id) REFERENCES public.hackathon_campuses(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_meal_claims hackathon_meal_claims_claimed_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_meal_claims
+    ADD CONSTRAINT hackathon_meal_claims_claimed_by_fkey FOREIGN KEY (claimed_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: hackathon_meal_claims hackathon_meal_claims_registration_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_meal_claims
+    ADD CONSTRAINT hackathon_meal_claims_registration_id_fkey FOREIGN KEY (registration_id) REFERENCES public.event_registrations(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_meal_claims hackathon_meal_claims_slot_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_meal_claims
+    ADD CONSTRAINT hackathon_meal_claims_slot_id_fkey FOREIGN KEY (slot_id) REFERENCES public.hackathon_meal_slots(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_meal_slots hackathon_meal_slots_campus_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_meal_slots
+    ADD CONSTRAINT hackathon_meal_slots_campus_id_fkey FOREIGN KEY (campus_id) REFERENCES public.hackathon_campuses(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_mentor_requests hackathon_mentor_requests_campus_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_mentor_requests
+    ADD CONSTRAINT hackathon_mentor_requests_campus_id_fkey FOREIGN KEY (campus_id) REFERENCES public.hackathon_campuses(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_mentor_requests hackathon_mentor_requests_mentor_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_mentor_requests
+    ADD CONSTRAINT hackathon_mentor_requests_mentor_user_id_fkey FOREIGN KEY (mentor_user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: hackathon_mentor_requests hackathon_mentor_requests_requested_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_mentor_requests
+    ADD CONSTRAINT hackathon_mentor_requests_requested_by_fkey FOREIGN KEY (requested_by) REFERENCES public.users(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_mentor_requests hackathon_mentor_requests_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_mentor_requests
+    ADD CONSTRAINT hackathon_mentor_requests_team_id_fkey FOREIGN KEY (team_id) REFERENCES public.teams(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_participants hackathon_participants_campus_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_participants
+    ADD CONSTRAINT hackathon_participants_campus_id_fkey FOREIGN KEY (campus_id) REFERENCES public.hackathon_campuses(id) ON DELETE RESTRICT;
+
+--
+-- Name: hackathon_participants hackathon_participants_edition_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_participants
+    ADD CONSTRAINT hackathon_participants_edition_id_fkey FOREIGN KEY (edition_id) REFERENCES public.hackathon_editions(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_participants hackathon_participants_registration_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_participants
+    ADD CONSTRAINT hackathon_participants_registration_id_fkey FOREIGN KEY (registration_id) REFERENCES public.event_registrations(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_participants hackathon_participants_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_participants
+    ADD CONSTRAINT hackathon_participants_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_participants hackathon_participants_verified_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_participants
+    ADD CONSTRAINT hackathon_participants_verified_by_fkey FOREIGN KEY (verified_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: hackathon_problem_statements hackathon_problem_statements_edition_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_problem_statements
+    ADD CONSTRAINT hackathon_problem_statements_edition_id_fkey FOREIGN KEY (edition_id) REFERENCES public.hackathon_editions(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_rep_reports hackathon_rep_reports_author_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_rep_reports
+    ADD CONSTRAINT hackathon_rep_reports_author_user_id_fkey FOREIGN KEY (author_user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_rep_reports hackathon_rep_reports_campus_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_rep_reports
+    ADD CONSTRAINT hackathon_rep_reports_campus_id_fkey FOREIGN KEY (campus_id) REFERENCES public.hackathon_campuses(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_rubric_criteria hackathon_rubric_criteria_rubric_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_rubric_criteria
+    ADD CONSTRAINT hackathon_rubric_criteria_rubric_id_fkey FOREIGN KEY (rubric_id) REFERENCES public.hackathon_rubrics(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_rubrics hackathon_rubrics_edition_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_rubrics
+    ADD CONSTRAINT hackathon_rubrics_edition_id_fkey FOREIGN KEY (edition_id) REFERENCES public.hackathon_editions(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_submissions hackathon_submissions_campus_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_submissions
+    ADD CONSTRAINT hackathon_submissions_campus_id_fkey FOREIGN KEY (campus_id) REFERENCES public.hackathon_campuses(id) ON DELETE RESTRICT;
+
+--
+-- Name: hackathon_submissions hackathon_submissions_edition_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_submissions
+    ADD CONSTRAINT hackathon_submissions_edition_id_fkey FOREIGN KEY (edition_id) REFERENCES public.hackathon_editions(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_submissions hackathon_submissions_late_override_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_submissions
+    ADD CONSTRAINT hackathon_submissions_late_override_by_fkey FOREIGN KEY (late_override_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: hackathon_submissions hackathon_submissions_submitted_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_submissions
+    ADD CONSTRAINT hackathon_submissions_submitted_by_fkey FOREIGN KEY (submitted_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: hackathon_submissions hackathon_submissions_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_submissions
+    ADD CONSTRAINT hackathon_submissions_team_id_fkey FOREIGN KEY (team_id) REFERENCES public.teams(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_team_meta hackathon_team_meta_campus_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_team_meta
+    ADD CONSTRAINT hackathon_team_meta_campus_id_fkey FOREIGN KEY (campus_id) REFERENCES public.hackathon_campuses(id) ON DELETE RESTRICT;
+
+--
+-- Name: hackathon_team_meta hackathon_team_meta_direct_entry_approved_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_team_meta
+    ADD CONSTRAINT hackathon_team_meta_direct_entry_approved_by_fkey FOREIGN KEY (direct_entry_approved_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: hackathon_team_meta hackathon_team_meta_dq_campus_approved_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_team_meta
+    ADD CONSTRAINT hackathon_team_meta_dq_campus_approved_by_fkey FOREIGN KEY (dq_campus_approved_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: hackathon_team_meta hackathon_team_meta_dq_central_approved_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_team_meta
+    ADD CONSTRAINT hackathon_team_meta_dq_central_approved_by_fkey FOREIGN KEY (dq_central_approved_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: hackathon_team_meta hackathon_team_meta_edition_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_team_meta
+    ADD CONSTRAINT hackathon_team_meta_edition_id_fkey FOREIGN KEY (edition_id) REFERENCES public.hackathon_editions(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_team_meta hackathon_team_meta_id_verified_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_team_meta
+    ADD CONSTRAINT hackathon_team_meta_id_verified_by_fkey FOREIGN KEY (id_verified_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: hackathon_team_meta hackathon_team_meta_problem_statement_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_team_meta
+    ADD CONSTRAINT hackathon_team_meta_problem_statement_id_fkey FOREIGN KEY (problem_statement_id) REFERENCES public.hackathon_problem_statements(id) ON DELETE SET NULL;
+
+--
+-- Name: hackathon_team_meta hackathon_team_meta_r2_confirmed_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_team_meta
+    ADD CONSTRAINT hackathon_team_meta_r2_confirmed_by_fkey FOREIGN KEY (r2_confirmed_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: hackathon_team_meta hackathon_team_meta_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_team_meta
+    ADD CONSTRAINT hackathon_team_meta_team_id_fkey FOREIGN KEY (team_id) REFERENCES public.teams(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_twists hackathon_twists_campus_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_twists
+    ADD CONSTRAINT hackathon_twists_campus_id_fkey FOREIGN KEY (campus_id) REFERENCES public.hackathon_campuses(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_twists hackathon_twists_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_twists
+    ADD CONSTRAINT hackathon_twists_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: hackathon_winner_logistics hackathon_winner_logistics_campus_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_winner_logistics
+    ADD CONSTRAINT hackathon_winner_logistics_campus_id_fkey FOREIGN KEY (campus_id) REFERENCES public.hackathon_campuses(id) ON DELETE RESTRICT;
+
+--
+-- Name: hackathon_winner_logistics hackathon_winner_logistics_edition_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_winner_logistics
+    ADD CONSTRAINT hackathon_winner_logistics_edition_id_fkey FOREIGN KEY (edition_id) REFERENCES public.hackathon_editions(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_winner_logistics hackathon_winner_logistics_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_winner_logistics
+    ADD CONSTRAINT hackathon_winner_logistics_team_id_fkey FOREIGN KEY (team_id) REFERENCES public.teams(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_winner_logistics hackathon_winner_logistics_verified_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_winner_logistics
+    ADD CONSTRAINT hackathon_winner_logistics_verified_by_fkey FOREIGN KEY (verified_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+--
+-- Name: hackathon_winner_member_docs hackathon_winner_member_docs_logistics_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_winner_member_docs
+    ADD CONSTRAINT hackathon_winner_member_docs_logistics_id_fkey FOREIGN KEY (logistics_id) REFERENCES public.hackathon_winner_logistics(id) ON DELETE CASCADE;
+
+--
+-- Name: hackathon_winner_member_docs hackathon_winner_member_docs_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hackathon_winner_member_docs
+    ADD CONSTRAINT hackathon_winner_member_docs_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+--
 -- Name: issue_reports issue_reports_department_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -11580,6 +13786,13 @@ ALTER TABLE ONLY public.staff_tasks
 
 ALTER TABLE ONLY public.staff_tasks
     ADD CONSTRAINT staff_tasks_department_id_fkey FOREIGN KEY (department_id) REFERENCES public.departments(id) ON DELETE SET NULL;
+
+--
+-- Name: staff_tasks staff_tasks_depends_on_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_tasks
+    ADD CONSTRAINT staff_tasks_depends_on_fkey FOREIGN KEY (depends_on) REFERENCES public.staff_tasks(id) ON DELETE SET NULL;
 
 --
 -- Name: staff_tasks staff_tasks_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
@@ -13466,10 +15679,60 @@ CREATE POLICY consume_ticket ON public.consumed_sse_tickets FOR INSERT TO nst_ap
 ALTER TABLE public.consumed_sse_tickets ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: hackathon_campuses delete_campuses; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY delete_campuses ON public.hackathon_campuses FOR DELETE TO nst_app USING (public.hackathon_ed_admin(edition_id));
+
+--
+-- Name: hackathon_editions delete_editions; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY delete_editions ON public.hackathon_editions FOR DELETE TO nst_app USING (public.is_src(fest_id));
+
+--
 -- Name: consumed_sse_tickets delete_expired_ticket; Type: POLICY; Schema: public; Owner: -
 --
 
 CREATE POLICY delete_expired_ticket ON public.consumed_sse_tickets FOR DELETE TO nst_worker USING ((expires_at <= now()));
+
+--
+-- Name: hackathon_judging_panels delete_judging_panels; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY delete_judging_panels ON public.hackathon_judging_panels FOR DELETE TO nst_app USING (public.hackathon_scope(campus_id, ARRAY['HEAD'::text]));
+
+--
+-- Name: hackathon_meal_slots delete_meal_slots; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY delete_meal_slots ON public.hackathon_meal_slots FOR DELETE TO nst_app USING (public.hackathon_scope(campus_id, ARRAY['HEAD'::text, 'SUBHEAD'::text, 'VOLUNTEER'::text]));
+
+--
+-- Name: hackathon_problem_statements delete_problem_statements; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY delete_problem_statements ON public.hackathon_problem_statements FOR DELETE TO nst_app USING (public.hackathon_ed_admin(edition_id));
+
+--
+-- Name: hackathon_rubric_criteria delete_rubric_criteria; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY delete_rubric_criteria ON public.hackathon_rubric_criteria FOR DELETE TO nst_app USING ((EXISTS ( SELECT
+   FROM public.hackathon_rubrics r
+  WHERE ((r.id = hackathon_rubric_criteria.rubric_id) AND public.hackathon_ed_admin(r.edition_id)))));
+
+--
+-- Name: hackathon_rubrics delete_rubrics; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY delete_rubrics ON public.hackathon_rubrics FOR DELETE TO nst_app USING (public.hackathon_ed_admin(edition_id));
+
+--
+-- Name: hackathon_twists delete_twists; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY delete_twists ON public.hackathon_twists FOR DELETE TO nst_app USING (public.hackathon_scope(campus_id, ARRAY[]::text[]));
 
 --
 -- Name: departments; Type: ROW SECURITY; Schema: public; Owner: -
@@ -13780,6 +16043,266 @@ CREATE POLICY fests_read ON public.fests FOR SELECT USING (((status = 'PUBLISHED
 ALTER TABLE public.field_definitions ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: hackathon_appeals; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hackathon_appeals ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: hackathon_broadcasts; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hackathon_broadcasts ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: hackathon_campuses; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hackathon_campuses ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: hackathon_editions; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hackathon_editions ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: hackathon_evaluation_changes; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hackathon_evaluation_changes ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: hackathon_evaluations; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hackathon_evaluations ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: hackathon_judge_assignments; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hackathon_judge_assignments ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: hackathon_judge_team_assignments; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hackathon_judge_team_assignments ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: hackathon_judging_panels; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hackathon_judging_panels ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: hackathon_meal_claims; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hackathon_meal_claims ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: hackathon_meal_slots; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hackathon_meal_slots ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: hackathon_mentor_requests; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hackathon_mentor_requests ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: hackathon_participants; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hackathon_participants ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: hackathon_problem_statements; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hackathon_problem_statements ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: hackathon_rep_reports; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hackathon_rep_reports ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: hackathon_rubric_criteria; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hackathon_rubric_criteria ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: hackathon_rubrics; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hackathon_rubrics ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: hackathon_submissions; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hackathon_submissions ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: hackathon_team_meta; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hackathon_team_meta ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: hackathon_twists; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hackathon_twists ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: hackathon_winner_logistics; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hackathon_winner_logistics ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: hackathon_winner_member_docs; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hackathon_winner_member_docs ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: hackathon_appeals insert_appeals; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY insert_appeals ON public.hackathon_appeals FOR INSERT TO nst_app WITH CHECK ((public.is_team_member(team_id, public.current_user_id()) OR public.hackathon_scope(campus_id, ARRAY[]::text[])));
+
+--
+-- Name: hackathon_broadcasts insert_broadcasts; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY insert_broadcasts ON public.hackathon_broadcasts FOR INSERT TO nst_app WITH CHECK ((public.hackathon_ed_admin(edition_id) OR public.hackathon_scope(campus_id, ARRAY['HEAD'::text])));
+
+--
+-- Name: hackathon_campuses insert_campuses; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY insert_campuses ON public.hackathon_campuses FOR INSERT TO nst_app WITH CHECK (public.hackathon_ed_admin(edition_id));
+
+--
+-- Name: hackathon_editions insert_editions; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY insert_editions ON public.hackathon_editions FOR INSERT TO nst_app WITH CHECK (public.is_src(fest_id));
+
+--
+-- Name: hackathon_evaluation_changes insert_evaluation_changes; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY insert_evaluation_changes ON public.hackathon_evaluation_changes FOR INSERT TO nst_app WITH CHECK (((changed_by = public.current_user_id()) AND (EXISTS ( SELECT
+   FROM public.hackathon_evaluations e
+  WHERE (e.id = hackathon_evaluation_changes.evaluation_id)))));
+
+--
+-- Name: hackathon_evaluations insert_evaluations; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY insert_evaluations ON public.hackathon_evaluations FOR INSERT TO nst_app WITH CHECK ((public.hackathon_scope(campus_id, ARRAY['HEAD'::text]) OR ((judge_user_id = public.current_user_id()) AND public.hackathon_judges_team(team_id, round))));
+
+--
+-- Name: hackathon_judge_assignments insert_judge_assignments; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY insert_judge_assignments ON public.hackathon_judge_assignments FOR INSERT TO nst_app WITH CHECK (public.hackathon_scope(campus_id, ARRAY['HEAD'::text]));
+
+--
+-- Name: hackathon_judge_team_assignments insert_judge_team_assignments; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY insert_judge_team_assignments ON public.hackathon_judge_team_assignments FOR INSERT TO nst_app WITH CHECK (public.hackathon_scope(campus_id, ARRAY['HEAD'::text]));
+
+--
+-- Name: hackathon_judging_panels insert_judging_panels; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY insert_judging_panels ON public.hackathon_judging_panels FOR INSERT TO nst_app WITH CHECK (public.hackathon_scope(campus_id, ARRAY['HEAD'::text]));
+
+--
+-- Name: hackathon_meal_claims insert_meal_claims; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY insert_meal_claims ON public.hackathon_meal_claims FOR INSERT TO nst_app WITH CHECK (((EXISTS ( SELECT
+   FROM public.hackathon_meal_slots s
+  WHERE (s.id = hackathon_meal_claims.slot_id))) AND (claimed_by = public.current_user_id())));
+
+--
+-- Name: hackathon_meal_slots insert_meal_slots; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY insert_meal_slots ON public.hackathon_meal_slots FOR INSERT TO nst_app WITH CHECK (public.hackathon_scope(campus_id, ARRAY['HEAD'::text, 'SUBHEAD'::text, 'VOLUNTEER'::text]));
+
+--
+-- Name: hackathon_mentor_requests insert_mentor_requests; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY insert_mentor_requests ON public.hackathon_mentor_requests FOR INSERT TO nst_app WITH CHECK ((public.is_team_member(team_id, public.current_user_id()) OR public.hackathon_scope(campus_id, ARRAY['HEAD'::text, 'SUBHEAD'::text, 'MENTOR'::text])));
+
+--
+-- Name: hackathon_problem_statements insert_problem_statements; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY insert_problem_statements ON public.hackathon_problem_statements FOR INSERT TO nst_app WITH CHECK (public.hackathon_ed_admin(edition_id));
+
+--
+-- Name: hackathon_rep_reports insert_rep_reports; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY insert_rep_reports ON public.hackathon_rep_reports FOR INSERT TO nst_app WITH CHECK (public.hackathon_scope(campus_id, ARRAY['CAMPUS_REP'::text]));
+
+--
+-- Name: hackathon_rubric_criteria insert_rubric_criteria; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY insert_rubric_criteria ON public.hackathon_rubric_criteria FOR INSERT TO nst_app WITH CHECK ((EXISTS ( SELECT
+   FROM public.hackathon_rubrics r
+  WHERE ((r.id = hackathon_rubric_criteria.rubric_id) AND public.hackathon_ed_admin(r.edition_id)))));
+
+--
+-- Name: hackathon_rubrics insert_rubrics; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY insert_rubrics ON public.hackathon_rubrics FOR INSERT TO nst_app WITH CHECK (public.hackathon_ed_admin(edition_id));
+
+--
+-- Name: hackathon_submissions insert_submissions; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY insert_submissions ON public.hackathon_submissions FOR INSERT TO nst_app WITH CHECK ((public.is_team_member(team_id, public.current_user_id()) OR public.hackathon_scope(campus_id, ARRAY['HEAD'::text])));
+
+--
+-- Name: hackathon_team_meta insert_team_meta; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY insert_team_meta ON public.hackathon_team_meta FOR INSERT TO nst_app WITH CHECK ((public.is_team_member(team_id, public.current_user_id()) OR public.hackathon_scope(campus_id, ARRAY['HEAD'::text])));
+
+--
+-- Name: hackathon_twists insert_twists; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY insert_twists ON public.hackathon_twists FOR INSERT TO nst_app WITH CHECK (public.hackathon_scope(campus_id, ARRAY[]::text[]));
+
+--
+-- Name: hackathon_winner_member_docs insert_winner_member_docs; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY insert_winner_member_docs ON public.hackathon_winner_member_docs FOR INSERT TO nst_app WITH CHECK ((EXISTS ( SELECT
+   FROM public.hackathon_winner_logistics l
+  WHERE (l.id = hackathon_winner_member_docs.logistics_id))));
+
+--
 -- Name: issue_reports; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -14087,6 +16610,157 @@ ALTER TABLE public.rate_limit_overrides ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.rate_limit_settings ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: hackathon_appeals read_appeals; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY read_appeals ON public.hackathon_appeals FOR SELECT TO nst_app USING ((public.is_team_member(team_id, public.current_user_id()) OR public.hackathon_scope(campus_id, ARRAY['HEAD'::text, 'CAMPUS_REP'::text, 'FACULTY_COORDINATOR'::text])));
+
+--
+-- Name: hackathon_broadcasts read_broadcasts; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY read_broadcasts ON public.hackathon_broadcasts FOR SELECT TO nst_app USING ((public.hackathon_ed_admin(edition_id) OR public.hackathon_scope(campus_id, ARRAY['HEAD'::text])));
+
+--
+-- Name: hackathon_campuses read_campuses; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY read_campuses ON public.hackathon_campuses FOR SELECT TO nst_app USING ((EXISTS ( SELECT
+   FROM public.hackathon_editions e
+  WHERE (e.id = hackathon_campuses.edition_id))));
+
+--
+-- Name: hackathon_editions read_editions; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY read_editions ON public.hackathon_editions FOR SELECT TO nst_app USING (((status = 'ACTIVE'::text) OR public.is_fest_member(fest_id)));
+
+--
+-- Name: hackathon_evaluation_changes read_evaluation_changes; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY read_evaluation_changes ON public.hackathon_evaluation_changes FOR SELECT TO nst_app USING ((EXISTS ( SELECT
+   FROM public.hackathon_evaluations e
+  WHERE ((e.id = hackathon_evaluation_changes.evaluation_id) AND public.hackathon_scope(e.campus_id, ARRAY[]::text[])))));
+
+--
+-- Name: hackathon_evaluations read_evaluations; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY read_evaluations ON public.hackathon_evaluations FOR SELECT TO nst_app USING ((public.hackathon_scope(campus_id, ARRAY['HEAD'::text, 'CAMPUS_REP'::text, 'FACULTY_COORDINATOR'::text]) OR ((judge_user_id = public.current_user_id()) AND public.hackathon_judges_team(team_id, round))));
+
+--
+-- Name: hackathon_judge_assignments read_judge_assignments; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY read_judge_assignments ON public.hackathon_judge_assignments FOR SELECT TO nst_app USING (((user_id = public.current_user_id()) OR public.hackathon_scope(campus_id, ARRAY['HEAD'::text, 'CAMPUS_REP'::text, 'FACULTY_COORDINATOR'::text])));
+
+--
+-- Name: hackathon_judge_team_assignments read_judge_team_assignments; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY read_judge_team_assignments ON public.hackathon_judge_team_assignments FOR SELECT TO nst_app USING (((judge_user_id = public.current_user_id()) OR public.hackathon_scope(campus_id, ARRAY['HEAD'::text, 'CAMPUS_REP'::text, 'FACULTY_COORDINATOR'::text])));
+
+--
+-- Name: hackathon_judging_panels read_judging_panels; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY read_judging_panels ON public.hackathon_judging_panels FOR SELECT TO nst_app USING (public.hackathon_scope(campus_id, ARRAY['HEAD'::text, 'CAMPUS_REP'::text, 'FACULTY_COORDINATOR'::text]));
+
+--
+-- Name: hackathon_meal_claims read_meal_claims; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY read_meal_claims ON public.hackathon_meal_claims FOR SELECT TO nst_app USING ((EXISTS ( SELECT
+   FROM public.hackathon_meal_slots s
+  WHERE (s.id = hackathon_meal_claims.slot_id))));
+
+--
+-- Name: hackathon_meal_slots read_meal_slots; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY read_meal_slots ON public.hackathon_meal_slots FOR SELECT TO nst_app USING (public.hackathon_scope(campus_id, ARRAY['HEAD'::text, 'SUBHEAD'::text, 'VOLUNTEER'::text]));
+
+--
+-- Name: hackathon_mentor_requests read_mentor_requests; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY read_mentor_requests ON public.hackathon_mentor_requests FOR SELECT TO nst_app USING ((public.is_team_member(team_id, public.current_user_id()) OR public.hackathon_scope(campus_id, ARRAY['HEAD'::text, 'SUBHEAD'::text, 'MENTOR'::text])));
+
+--
+-- Name: hackathon_participants read_participants; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY read_participants ON public.hackathon_participants FOR SELECT TO nst_app USING (((user_id = public.current_user_id()) OR public.hackathon_scope(campus_id, ARRAY['HEAD'::text])));
+
+--
+-- Name: hackathon_problem_statements read_problem_statements; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY read_problem_statements ON public.hackathon_problem_statements FOR SELECT TO nst_app USING ((EXISTS ( SELECT
+   FROM public.hackathon_editions e
+  WHERE (e.id = hackathon_problem_statements.edition_id))));
+
+--
+-- Name: hackathon_rep_reports read_rep_reports; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY read_rep_reports ON public.hackathon_rep_reports FOR SELECT TO nst_app USING (public.hackathon_scope(campus_id, ARRAY['HEAD'::text, 'CAMPUS_REP'::text, 'FACULTY_COORDINATOR'::text]));
+
+--
+-- Name: hackathon_rubric_criteria read_rubric_criteria; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY read_rubric_criteria ON public.hackathon_rubric_criteria FOR SELECT TO nst_app USING ((EXISTS ( SELECT
+   FROM public.hackathon_rubrics r
+  WHERE (r.id = hackathon_rubric_criteria.rubric_id))));
+
+--
+-- Name: hackathon_rubrics read_rubrics; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY read_rubrics ON public.hackathon_rubrics FOR SELECT TO nst_app USING ((EXISTS ( SELECT
+   FROM public.hackathon_editions e
+  WHERE (e.id = hackathon_rubrics.edition_id))));
+
+--
+-- Name: hackathon_submissions read_submissions; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY read_submissions ON public.hackathon_submissions FOR SELECT TO nst_app USING ((public.is_team_member(team_id, public.current_user_id()) OR public.hackathon_scope(campus_id, ARRAY['HEAD'::text, 'CAMPUS_REP'::text, 'FACULTY_COORDINATOR'::text]) OR public.hackathon_judges_team(team_id, round)));
+
+--
+-- Name: hackathon_team_meta read_team_meta; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY read_team_meta ON public.hackathon_team_meta FOR SELECT TO nst_app USING ((public.is_team_member(team_id, public.current_user_id()) OR public.hackathon_scope(campus_id, ARRAY['HEAD'::text, 'CAMPUS_REP'::text, 'FACULTY_COORDINATOR'::text]) OR public.hackathon_scope(campus_id, ARRAY['HEAD'::text, 'SUBHEAD'::text, 'MENTOR'::text])));
+
+--
+-- Name: hackathon_twists read_twists; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY read_twists ON public.hackathon_twists FOR SELECT TO nst_app USING ((public.hackathon_scope(campus_id, ARRAY[]::text[]) OR ((release_at <= now()) AND (EXISTS ( SELECT
+   FROM (public.hackathon_campuses c
+     JOIN public.check_ins ci ON ((ci.event_id = c.event_id)))
+  WHERE ((c.id = hackathon_twists.campus_id) AND (ci.user_id = public.current_user_id())))))));
+
+--
+-- Name: hackathon_winner_logistics read_winner_logistics; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY read_winner_logistics ON public.hackathon_winner_logistics FOR SELECT TO nst_app USING (((public.is_team_member(team_id, public.current_user_id()) OR public.hackathon_ed_admin(edition_id)) AND (EXISTS ( SELECT
+   FROM public.hackathon_team_meta m
+  WHERE ((m.team_id = hackathon_winner_logistics.team_id) AND (m.track_status = 'WINNER'::text))))));
+
+--
+-- Name: hackathon_winner_member_docs read_winner_member_docs; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY read_winner_member_docs ON public.hackathon_winner_member_docs FOR SELECT TO nst_app USING ((EXISTS ( SELECT
+   FROM public.hackathon_winner_logistics l
+  WHERE (l.id = hackathon_winner_member_docs.logistics_id))));
 
 --
 -- Name: refresh_tokens; Type: ROW SECURITY; Schema: public; Owner: -
@@ -14599,6 +17273,122 @@ ALTER TABLE public.tekron_registrations ENABLE ROW LEVEL SECURITY;
 CREATE POLICY ticket_conflict_key ON public.consumed_sse_tickets FOR SELECT TO nst_app USING (true);
 
 --
+-- Name: hackathon_appeals update_appeals; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY update_appeals ON public.hackathon_appeals FOR UPDATE TO nst_app USING ((public.is_team_member(team_id, public.current_user_id()) OR public.hackathon_scope(campus_id, ARRAY[]::text[]))) WITH CHECK ((public.is_team_member(team_id, public.current_user_id()) OR public.hackathon_scope(campus_id, ARRAY[]::text[])));
+
+--
+-- Name: hackathon_campuses update_campuses; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY update_campuses ON public.hackathon_campuses FOR UPDATE TO nst_app USING (public.hackathon_scope(id, ARRAY['HEAD'::text, 'SUBHEAD'::text])) WITH CHECK (public.hackathon_scope(id, ARRAY['HEAD'::text, 'SUBHEAD'::text]));
+
+--
+-- Name: hackathon_editions update_editions; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY update_editions ON public.hackathon_editions FOR UPDATE TO nst_app USING (public.is_src(fest_id)) WITH CHECK (public.is_src(fest_id));
+
+--
+-- Name: hackathon_evaluations update_evaluations; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY update_evaluations ON public.hackathon_evaluations FOR UPDATE TO nst_app USING ((public.hackathon_scope(campus_id, ARRAY['HEAD'::text]) OR ((judge_user_id = public.current_user_id()) AND public.hackathon_judges_team(team_id, round)))) WITH CHECK ((public.hackathon_scope(campus_id, ARRAY['HEAD'::text]) OR ((judge_user_id = public.current_user_id()) AND public.hackathon_judges_team(team_id, round))));
+
+--
+-- Name: hackathon_judge_assignments update_judge_assignments; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY update_judge_assignments ON public.hackathon_judge_assignments FOR UPDATE TO nst_app USING ((public.hackathon_scope(campus_id, ARRAY['HEAD'::text]) OR (user_id = public.current_user_id()))) WITH CHECK ((public.hackathon_scope(campus_id, ARRAY['HEAD'::text]) OR (user_id = public.current_user_id())));
+
+--
+-- Name: hackathon_judge_team_assignments update_judge_team_assignments; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY update_judge_team_assignments ON public.hackathon_judge_team_assignments FOR UPDATE TO nst_app USING (((judge_user_id = public.current_user_id()) OR public.hackathon_scope(campus_id, ARRAY['HEAD'::text]))) WITH CHECK (((judge_user_id = public.current_user_id()) OR public.hackathon_scope(campus_id, ARRAY['HEAD'::text])));
+
+--
+-- Name: hackathon_judging_panels update_judging_panels; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY update_judging_panels ON public.hackathon_judging_panels FOR UPDATE TO nst_app USING (public.hackathon_scope(campus_id, ARRAY['HEAD'::text])) WITH CHECK (public.hackathon_scope(campus_id, ARRAY['HEAD'::text]));
+
+--
+-- Name: hackathon_meal_slots update_meal_slots; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY update_meal_slots ON public.hackathon_meal_slots FOR UPDATE TO nst_app USING (public.hackathon_scope(campus_id, ARRAY['HEAD'::text, 'SUBHEAD'::text, 'VOLUNTEER'::text])) WITH CHECK (public.hackathon_scope(campus_id, ARRAY['HEAD'::text, 'SUBHEAD'::text, 'VOLUNTEER'::text]));
+
+--
+-- Name: hackathon_mentor_requests update_mentor_requests; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY update_mentor_requests ON public.hackathon_mentor_requests FOR UPDATE TO nst_app USING ((public.is_team_member(team_id, public.current_user_id()) OR public.hackathon_scope(campus_id, ARRAY['HEAD'::text, 'SUBHEAD'::text, 'MENTOR'::text]))) WITH CHECK ((public.is_team_member(team_id, public.current_user_id()) OR public.hackathon_scope(campus_id, ARRAY['HEAD'::text, 'SUBHEAD'::text, 'MENTOR'::text])));
+
+--
+-- Name: hackathon_problem_statements update_problem_statements; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY update_problem_statements ON public.hackathon_problem_statements FOR UPDATE TO nst_app USING (public.hackathon_ed_admin(edition_id)) WITH CHECK (public.hackathon_ed_admin(edition_id));
+
+--
+-- Name: hackathon_rep_reports update_rep_reports; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY update_rep_reports ON public.hackathon_rep_reports FOR UPDATE TO nst_app USING (public.hackathon_scope(campus_id, ARRAY['CAMPUS_REP'::text])) WITH CHECK (public.hackathon_scope(campus_id, ARRAY['CAMPUS_REP'::text]));
+
+--
+-- Name: hackathon_rubric_criteria update_rubric_criteria; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY update_rubric_criteria ON public.hackathon_rubric_criteria FOR UPDATE TO nst_app USING ((EXISTS ( SELECT
+   FROM public.hackathon_rubrics r
+  WHERE ((r.id = hackathon_rubric_criteria.rubric_id) AND public.hackathon_ed_admin(r.edition_id))))) WITH CHECK ((EXISTS ( SELECT
+   FROM public.hackathon_rubrics r
+  WHERE ((r.id = hackathon_rubric_criteria.rubric_id) AND public.hackathon_ed_admin(r.edition_id)))));
+
+--
+-- Name: hackathon_rubrics update_rubrics; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY update_rubrics ON public.hackathon_rubrics FOR UPDATE TO nst_app USING (public.hackathon_ed_admin(edition_id)) WITH CHECK (public.hackathon_ed_admin(edition_id));
+
+--
+-- Name: hackathon_submissions update_submissions; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY update_submissions ON public.hackathon_submissions FOR UPDATE TO nst_app USING ((public.is_team_member(team_id, public.current_user_id()) OR public.hackathon_scope(campus_id, ARRAY['HEAD'::text]))) WITH CHECK ((public.is_team_member(team_id, public.current_user_id()) OR public.hackathon_scope(campus_id, ARRAY['HEAD'::text])));
+
+--
+-- Name: hackathon_team_meta update_team_meta; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY update_team_meta ON public.hackathon_team_meta FOR UPDATE TO nst_app USING ((public.is_team_member(team_id, public.current_user_id()) OR public.hackathon_scope(campus_id, ARRAY['HEAD'::text]))) WITH CHECK ((public.is_team_member(team_id, public.current_user_id()) OR public.hackathon_scope(campus_id, ARRAY['HEAD'::text])));
+
+--
+-- Name: hackathon_twists update_twists; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY update_twists ON public.hackathon_twists FOR UPDATE TO nst_app USING (public.hackathon_scope(campus_id, ARRAY[]::text[])) WITH CHECK (public.hackathon_scope(campus_id, ARRAY[]::text[]));
+
+--
+-- Name: hackathon_winner_logistics update_winner_logistics; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY update_winner_logistics ON public.hackathon_winner_logistics FOR UPDATE TO nst_app USING ((public.is_team_member(team_id, public.current_user_id()) OR public.hackathon_ed_admin(edition_id))) WITH CHECK ((public.is_team_member(team_id, public.current_user_id()) OR public.hackathon_ed_admin(edition_id)));
+
+--
+-- Name: hackathon_winner_member_docs update_winner_member_docs; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY update_winner_member_docs ON public.hackathon_winner_member_docs FOR UPDATE TO nst_app USING ((EXISTS ( SELECT
+   FROM public.hackathon_winner_logistics l
+  WHERE (l.id = hackathon_winner_member_docs.logistics_id)))) WITH CHECK ((EXISTS ( SELECT
+   FROM public.hackathon_winner_logistics l
+  WHERE (l.id = hackathon_winner_member_docs.logistics_id))));
+
+--
 -- Name: user_academic_profiles; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -14647,6 +17437,54 @@ CREATE POLICY worker_event_registrations_update ON public.event_registrations FO
 CREATE POLICY worker_events_select ON public.events FOR SELECT TO nst_worker USING (true);
 
 --
+-- Name: hackathon_campuses worker_hack_campuses; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY worker_hack_campuses ON public.hackathon_campuses FOR SELECT TO nst_worker USING ((EXISTS ( SELECT e.id
+   FROM public.hackathon_editions e
+  WHERE (e.id = hackathon_campuses.edition_id))));
+
+--
+-- Name: hackathon_editions worker_hack_editions; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY worker_hack_editions ON public.hackathon_editions FOR SELECT TO nst_worker USING (((status = 'ACTIVE'::text) AND auto_advance));
+
+--
+-- Name: hackathon_submissions worker_hack_locks; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY worker_hack_locks ON public.hackathon_submissions FOR UPDATE TO nst_worker USING (((status = 'SUBMITTED'::text) AND (EXISTS ( SELECT c.id
+   FROM public.hackathon_campuses c
+  WHERE (c.id = hackathon_submissions.campus_id))))) WITH CHECK (((status = 'LOCKED'::text) AND (EXISTS ( SELECT c.id
+   FROM public.hackathon_campuses c
+  WHERE (c.id = hackathon_submissions.campus_id)))));
+
+--
+-- Name: events worker_hack_schedule; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY worker_hack_schedule ON public.events FOR UPDATE TO nst_worker USING ((EXISTS ( SELECT c.id
+   FROM public.hackathon_campuses c
+  WHERE (c.event_id = events.id))));
+
+--
+-- Name: hackathon_submissions worker_hack_submissions; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY worker_hack_submissions ON public.hackathon_submissions FOR SELECT TO nst_worker USING ((EXISTS ( SELECT c.id
+   FROM public.hackathon_campuses c
+  WHERE (c.id = hackathon_submissions.campus_id))));
+
+--
+-- Name: hackathon_campuses worker_hack_timers; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY worker_hack_timers ON public.hackathon_campuses FOR UPDATE TO nst_worker USING ((EXISTS ( SELECT e.id
+   FROM public.hackathon_editions e
+  WHERE (e.id = hackathon_campuses.edition_id))));
+
+--
 -- Name: payments worker_payments_select; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -14672,1413 +17510,6 @@ CREATE POLICY worker_tekron_event_registrations_select ON public.event_registrat
    FROM public.events e
   WHERE ((e.id = event_registrations.event_id) AND (e.fest_id IS NOT NULL)))));
 
--- The student role sees only its own registration. Match process_waitlist's
--- ordering without returning any other student's registration data.
-CREATE OR REPLACE FUNCTION public.campus_my_waitlist_position(p_event_id uuid)
-RETURNS integer
-LANGUAGE sql STABLE SECURITY DEFINER
-SET search_path = pg_catalog, public
-AS $$
-  WITH mine AS (
-    SELECT r.id, r.team_id, r.registered_at
-    FROM public.event_registrations r
-    JOIN public.events e ON e.id = r.event_id
-    WHERE r.event_id = p_event_id AND r.user_id = public.current_user_id()
-      AND r.registration_status = 'WAITLISTED' AND r.deleted_at IS NULL
-      AND e.fest_id IS NULL AND e.deleted_at IS NULL
-  )
-  SELECT CASE WHEN m.team_id IS NULL THEN (
-    SELECT 1 + count(*)::integer FROM public.event_registrations r
-    WHERE r.event_id = p_event_id AND r.team_id IS NULL
-      AND r.registration_status = 'WAITLISTED' AND r.deleted_at IS NULL
-      AND (r.registered_at, r.id) < (m.registered_at, m.id)
-  ) ELSE (
-    SELECT place FROM (
-      SELECT t.id, row_number() OVER (ORDER BY min(r.registered_at), t.id)::integer AS place
-      FROM public.teams t JOIN public.event_registrations r ON r.team_id = t.id
-      WHERE t.event_id = p_event_id AND t.status = 'WAITLISTED'
-        AND t.deleted_at IS NULL AND r.deleted_at IS NULL
-      GROUP BY t.id
-    ) ranked WHERE ranked.id = m.team_id
-  ) END FROM mine m
-$$;
-
 --
 -- PostgreSQL database dump complete
 --
-
--- Tekron hackathon schema from 20261229164500_tekron_hackathon_full
--- ---------------------------------------------------------------------------
--- 1. Editions, Campuses, Problem Statements, Participants & Team Metadata
--- ---------------------------------------------------------------------------
-
-CREATE TABLE public.hackathon_editions (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    fest_id uuid NOT NULL REFERENCES public.fests(id) ON DELETE RESTRICT,
-    slug text NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9-]+$'),
-    name text NOT NULL CHECK (char_length(btrim(name)) BETWEEN 3 AND 160),
-    theme text NOT NULL DEFAULT 'Agentic AI',
-    description text NOT NULL DEFAULT '',
-    team_min integer NOT NULL DEFAULT 3 CHECK (team_min >= 1),
-    team_max integer NOT NULL DEFAULT 4 CHECK (team_max >= team_min),
-    reg_opens_at timestamptz,
-    reg_closes_at timestamptz,
-    r1_opens_at timestamptz,
-    r1_closes_at timestamptz,
-    r1_eval_opens_at timestamptz,
-    r1_eval_closes_at timestamptz,
-    r2_confirm_by timestamptz,
-    logistics_cutoff_at timestamptz,
-    CHECK (reg_opens_at < reg_closes_at),
-    CHECK (r1_opens_at < r1_closes_at),
-    CHECK (r1_eval_opens_at < r1_eval_closes_at),
-    allow_late_r1 boolean NOT NULL DEFAULT false,
-    blind_judging_r1 boolean NOT NULL DEFAULT true,
-    blind_judging_r2 boolean NOT NULL DEFAULT false,
-    appeal_window_minutes integer NOT NULL DEFAULT 120 CHECK (appeal_window_minutes >= 0),
-    third_judge_diff_threshold numeric(5,2) NOT NULL DEFAULT 20.00 CHECK (third_judge_diff_threshold > 0),
-    status text NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT','ACTIVE','ARCHIVED')),
-    created_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    updated_at timestamptz NOT NULL DEFAULT now()
-);
-
-CREATE TABLE public.hackathon_campuses (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    edition_id uuid NOT NULL REFERENCES public.hackathon_editions(id) ON DELETE CASCADE,
-    event_id uuid NOT NULL UNIQUE REFERENCES public.events(id) ON DELETE RESTRICT,
-    code text NOT NULL CHECK (code ~ '^[a-z0-9_-]+$'),
-    display_name text NOT NULL CHECK (char_length(btrim(display_name)) BETWEEN 2 AND 100),
-    email_domains text[] NOT NULL DEFAULT '{}',
-    is_outstation boolean NOT NULL DEFAULT true,
-    shortlist_target_min integer NOT NULL DEFAULT 10 CHECK (shortlist_target_min >= 1),
-    shortlist_target_max integer NOT NULL DEFAULT 15 CHECK (shortlist_target_max >= shortlist_target_min),
-    waitlist_limit integer NOT NULL DEFAULT 5 CHECK (waitlist_limit >= 0),
-    hackathon_starts_at timestamptz,
-    hackathon_ends_at timestamptz,
-    current_phase text NOT NULL DEFAULT 'REGISTRATION' CHECK (
-        current_phase IN (
-            'REGISTRATION','R1_SUBMISSION','R1_EVAL','SHORTLISTED',
-            'CHECKIN','OPENING','PS_BRIEFING','HACKING',
-            'FINAL_SUBMISSION','DEMOS','JUDGING','COMPLETED'
-        )
-    ),
-    phase_started_at timestamptz,
-    phase_ends_at timestamptz,
-    phase_paused_at timestamptz,
-    phase_paused_remaining_sec integer,
-    require_shortlist_for_checkin boolean NOT NULL DEFAULT true,
-    ps_locked boolean NOT NULL DEFAULT false,
-    lead_user_id uuid REFERENCES public.users(id) ON DELETE SET NULL,
-    faculty_user_id uuid REFERENCES public.users(id) ON DELETE SET NULL,
-    rep_user_id uuid REFERENCES public.users(id) ON DELETE SET NULL,
-    sort_order integer NOT NULL DEFAULT 0,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    updated_at timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (edition_id, code)
-);
-CREATE INDEX hackathon_campuses_edition_idx ON public.hackathon_campuses(edition_id, sort_order);
-
-CREATE TABLE public.hackathon_participants (
-    edition_id uuid NOT NULL REFERENCES public.hackathon_editions(id) ON DELETE CASCADE,
-    user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-    campus_id uuid NOT NULL REFERENCES public.hackathon_campuses(id) ON DELETE RESTRICT,
-    roll_no text NOT NULL CHECK (char_length(btrim(roll_no)) BETWEEN 2 AND 40),
-    phone text NOT NULL DEFAULT '',
-    verified_at timestamptz,
-    verified_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (edition_id, user_id),
-    UNIQUE (campus_id, roll_no)
-);
-CREATE INDEX hackathon_participants_campus_idx ON public.hackathon_participants(campus_id);
-
-CREATE TABLE public.hackathon_problem_statements (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    edition_id uuid NOT NULL REFERENCES public.hackathon_editions(id) ON DELETE CASCADE,
-    code text NOT NULL CHECK (char_length(btrim(code)) BETWEEN 2 AND 30),
-    domain text NOT NULL CHECK (char_length(btrim(domain)) BETWEEN 2 AND 100),
-    title text NOT NULL CHECK (char_length(btrim(title)) BETWEEN 3 AND 160),
-    description text NOT NULL DEFAULT '',
-    demo_test text NOT NULL DEFAULT '',
-    expected_capabilities text[] NOT NULL DEFAULT '{}',
-    api_guidelines text NOT NULL DEFAULT '',
-    max_teams_per_campus integer CHECK (max_teams_per_campus IS NULL OR max_teams_per_campus > 0),
-    active boolean NOT NULL DEFAULT true,
-    sort_order integer NOT NULL DEFAULT 0,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (edition_id, code)
-);
-CREATE INDEX hackathon_ps_edition_idx ON public.hackathon_problem_statements(edition_id, sort_order);
-
-CREATE TABLE public.hackathon_team_meta (
-    team_id uuid PRIMARY KEY REFERENCES public.teams(id) ON DELETE CASCADE,
-    edition_id uuid NOT NULL REFERENCES public.hackathon_editions(id) ON DELETE CASCADE,
-    campus_id uuid NOT NULL REFERENCES public.hackathon_campuses(id) ON DELETE RESTRICT,
-    problem_statement_id uuid REFERENCES public.hackathon_problem_statements(id) ON DELETE SET NULL,
-    ps_selected_at timestamptz,
-    ps_locked boolean NOT NULL DEFAULT false,
-    track_status text NOT NULL DEFAULT 'FORMING' CHECK (
-        track_status IN (
-            'FORMING','REGISTERED','R1_SUBMITTED','BYPASSED_DIRECT',
-            'SHORTLISTED','WAITLISTED','R2_CONFIRMED','R2_DECLINED',
-            'R2_CHECKED_IN','FINAL_SUBMITTED','DISQUALIFIED','WINNER'
-        )
-    ),
-    direct_entry_reason text,
-    direct_entry_approved_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
-    direct_entry_approved_at timestamptz,
-    dq_reason text,
-    dq_campus_approved_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
-    dq_central_approved_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
-    r2_confirmed_at timestamptz,
-    r2_confirmed_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
-    demo_slot_order integer,
-    demo_starts_at timestamptz,
-    demo_ends_at timestamptz,
-    demo_room text,
-    demo_panel_id uuid,
-    id_verified_at timestamptz,
-    id_verified_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
-    api_credit_ref text,
-    api_credit_issued_at timestamptz,
-    version integer NOT NULL DEFAULT 1,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    updated_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX hackathon_team_meta_campus_status_idx ON public.hackathon_team_meta(campus_id, track_status);
-
--- ---------------------------------------------------------------------------
--- 2. URL-Only Submissions (Round 1 PPT & Round 2 Final Project)
--- ---------------------------------------------------------------------------
-
-CREATE TABLE public.hackathon_submissions (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    team_id uuid NOT NULL REFERENCES public.teams(id) ON DELETE CASCADE,
-    edition_id uuid NOT NULL REFERENCES public.hackathon_editions(id) ON DELETE CASCADE,
-    campus_id uuid NOT NULL REFERENCES public.hackathon_campuses(id) ON DELETE RESTRICT,
-    round text NOT NULL CHECK (round IN ('ROUND_1_PPT','ROUND_2_FINAL')),
-    status text NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT','SUBMITTED','LOCKED','LATE','FLAGGED')),
-    version integer NOT NULL DEFAULT 1,
-    -- Round 1 proposal fields
-    problem_summary text NOT NULL DEFAULT '',
-    target_users text NOT NULL DEFAULT '',
-    solution_summary text NOT NULL DEFAULT '',
-    agentic_approach text NOT NULL DEFAULT '',
-    architecture_notes text NOT NULL DEFAULT '',
-    tech_stack text[] NOT NULL DEFAULT '{}',
-    impact_feasibility text NOT NULL DEFAULT '',
-    assumptions text NOT NULL DEFAULT '',
-    external_deck_url text CHECK (external_deck_url IS NULL OR external_deck_url = '' OR external_deck_url LIKE 'https://%'),
-    -- Round 2 final project fields
-    repo_url text CHECK (repo_url IS NULL OR repo_url = '' OR repo_url LIKE 'https://%'),
-    commit_sha text,
-    demo_url text CHECK (demo_url IS NULL OR demo_url = '' OR demo_url LIKE 'https://%'),
-    video_url text CHECK (video_url IS NULL OR video_url = '' OR video_url LIKE 'https://%'),
-    final_deck_url text CHECK (final_deck_url IS NULL OR final_deck_url = '' OR final_deck_url LIKE 'https://%'),
-    third_party_apis_used text NOT NULL DEFAULT '',
-    setup_instructions text NOT NULL DEFAULT '',
-    submitted_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
-    submitted_at timestamptz,
-    is_late boolean NOT NULL DEFAULT false,
-    late_override_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
-    late_override_reason text,
-    checklist_complete boolean NOT NULL DEFAULT false,
-    locked_at timestamptz,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    updated_at timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (team_id, round)
-);
-CREATE INDEX hackathon_submissions_campus_round_idx ON public.hackathon_submissions(campus_id, round, status);
-
--- ---------------------------------------------------------------------------
--- 3. Judging, Weighted Rubrics, COI, Multi-Judge Evaluations & Appeals
--- ---------------------------------------------------------------------------
-
-CREATE TABLE public.hackathon_rubrics (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    edition_id uuid NOT NULL REFERENCES public.hackathon_editions(id) ON DELETE CASCADE,
-    round text NOT NULL CHECK (round IN ('ROUND_1_PPT','ROUND_2_FINAL')),
-    name text NOT NULL CHECK (char_length(btrim(name)) BETWEEN 3 AND 140),
-    eligibility_rule text NOT NULL DEFAULT '',
-    eligibility_short text NOT NULL DEFAULT '',
-    max_score integer NOT NULL DEFAULT 5 CHECK (max_score BETWEEN 1 AND 10),
-    total_marks integer NOT NULL DEFAULT 100 CHECK (total_marks > 0),
-    tie_break_keys text[] NOT NULL DEFAULT '{}',
-    locked boolean NOT NULL DEFAULT false,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    updated_at timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (edition_id, round)
-);
-
-CREATE TABLE public.hackathon_rubric_criteria (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    rubric_id uuid NOT NULL REFERENCES public.hackathon_rubrics(id) ON DELETE CASCADE,
-    code text NOT NULL CHECK (code ~ '^[a-z0-9_]+$'),
-    label text NOT NULL CHECK (char_length(btrim(label)) BETWEEN 2 AND 120),
-    description text NOT NULL DEFAULT '',
-    level_descriptions text[] NOT NULL DEFAULT '{}',
-    weight_pct numeric(5,2) NOT NULL CHECK (weight_pct > 0 AND weight_pct <= 100),
-    sort_order integer NOT NULL DEFAULT 0,
-    UNIQUE (rubric_id, code)
-);
-
-CREATE TABLE public.hackathon_judging_panels (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    campus_id uuid NOT NULL REFERENCES public.hackathon_campuses(id) ON DELETE CASCADE,
-    name text NOT NULL CHECK (char_length(btrim(name)) BETWEEN 2 AND 80),
-    room text NOT NULL DEFAULT '',
-    starts_at timestamptz,
-    ends_at timestamptz,
-    created_at timestamptz NOT NULL DEFAULT now()
-);
-
-CREATE TABLE public.hackathon_judge_assignments (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    edition_id uuid NOT NULL REFERENCES public.hackathon_editions(id) ON DELETE CASCADE,
-    campus_id uuid NOT NULL REFERENCES public.hackathon_campuses(id) ON DELETE CASCADE,
-    round text NOT NULL CHECK (round IN ('ROUND_1_PPT','ROUND_2_FINAL')),
-    user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-    panel_id uuid REFERENCES public.hackathon_judging_panels(id) ON DELETE SET NULL,
-    is_backup boolean NOT NULL DEFAULT false,
-    coi_declared boolean NOT NULL DEFAULT false,
-    coi_has_conflict boolean NOT NULL DEFAULT false,
-    coi_note text,
-    coi_declared_at timestamptz,
-    active boolean NOT NULL DEFAULT true,
-    assigned_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (campus_id, round, user_id)
-);
-CREATE INDEX hackathon_judge_assignments_user_idx ON public.hackathon_judge_assignments(user_id, active);
-
-CREATE TABLE public.hackathon_judge_team_assignments (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    campus_id uuid NOT NULL REFERENCES public.hackathon_campuses(id) ON DELETE CASCADE,
-    round text NOT NULL CHECK (round IN ('ROUND_1_PPT','ROUND_2_FINAL')),
-    judge_user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-    team_id uuid NOT NULL REFERENCES public.teams(id) ON DELETE CASCADE,
-    status text NOT NULL DEFAULT 'ASSIGNED' CHECK (status IN ('ASSIGNED','DRAFT','SUBMITTED','LOCKED','CONFLICT')),
-    excluded_due_to_coi boolean NOT NULL DEFAULT false,
-    coi_reason text,
-    is_third_judge boolean NOT NULL DEFAULT false,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    updated_at timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (round, judge_user_id, team_id)
-);
-CREATE INDEX hackathon_jta_judge_idx ON public.hackathon_judge_team_assignments(judge_user_id, round, status);
-CREATE INDEX hackathon_jta_campus_idx ON public.hackathon_judge_team_assignments(campus_id, round);
-
-CREATE TABLE public.hackathon_evaluations (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    rubric_id uuid NOT NULL REFERENCES public.hackathon_rubrics(id) ON DELETE RESTRICT,
-    campus_id uuid NOT NULL REFERENCES public.hackathon_campuses(id) ON DELETE CASCADE,
-    team_id uuid NOT NULL REFERENCES public.teams(id) ON DELETE CASCADE,
-    round text NOT NULL CHECK (round IN ('ROUND_1_PPT','ROUND_2_FINAL')),
-    judge_user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-    status text NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT','SUBMITTED','REOPENED','LOCKED')),
-    criterion_scores jsonb NOT NULL DEFAULT '{}'::jsonb,
-    weighted_total numeric(6,2),
-    eligibility_pass boolean,
-    overall_comment text NOT NULL DEFAULT '',
-    private_organizer_note text NOT NULL DEFAULT '',
-    submitted_at timestamptz,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    updated_at timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (round, team_id, judge_user_id)
-);
-CREATE INDEX hackathon_evaluations_campus_round_idx ON public.hackathon_evaluations(campus_id, round, status);
-
--- Dedicated score-change history kept separate from general audit_logs so ops/volunteers cannot see marks.
-CREATE TABLE public.hackathon_evaluation_changes (
-    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    evaluation_id uuid NOT NULL REFERENCES public.hackathon_evaluations(id) ON DELETE CASCADE,
-    field text NOT NULL,
-    before_value text,
-    after_value text,
-    reason text,
-    changed_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
-    changed_by_email text,
-    changed_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX hackathon_eval_changes_eval_idx ON public.hackathon_evaluation_changes(evaluation_id, changed_at DESC);
-
-CREATE TABLE public.hackathon_appeals (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    team_id uuid NOT NULL REFERENCES public.teams(id) ON DELETE CASCADE,
-    campus_id uuid NOT NULL REFERENCES public.hackathon_campuses(id) ON DELETE CASCADE,
-    round text NOT NULL CHECK (round IN ('ROUND_1_PPT','ROUND_2_FINAL')),
-    reason text NOT NULL CHECK (char_length(btrim(reason)) BETWEEN 10 AND 1200),
-    status text NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','REVIEWING','RESOLVED','REJECTED')),
-    resolution text,
-    submitted_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
-    resolved_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    updated_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX hackathon_appeals_campus_idx ON public.hackathon_appeals(campus_id, status);
-
--- ---------------------------------------------------------------------------
--- 4. 12-Hour Hack Day: Twists, Meals & Mentor Queue
--- ---------------------------------------------------------------------------
-
-CREATE TABLE public.hackathon_twists (
-    campus_id uuid PRIMARY KEY REFERENCES public.hackathon_campuses(id) ON DELETE CASCADE,
-    title text NOT NULL DEFAULT 'Hack Day Twist',
-    body text NOT NULL DEFAULT '',
-    release_at timestamptz NOT NULL,
-    updated_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
-    updated_at timestamptz NOT NULL DEFAULT now()
-);
-
-CREATE TABLE public.hackathon_meal_slots (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    campus_id uuid NOT NULL REFERENCES public.hackathon_campuses(id) ON DELETE CASCADE,
-    code text NOT NULL CHECK (code ~ '^[a-z0-9_-]+$'),
-    label text NOT NULL CHECK (char_length(btrim(label)) BETWEEN 2 AND 80),
-    opens_at timestamptz,
-    closes_at timestamptz,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (campus_id, code)
-);
-
-CREATE TABLE public.hackathon_meal_claims (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    slot_id uuid NOT NULL REFERENCES public.hackathon_meal_slots(id) ON DELETE CASCADE,
-    registration_id uuid NOT NULL REFERENCES public.event_registrations(id) ON DELETE CASCADE,
-    claimed_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
-    claimed_at timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (slot_id, registration_id)
-);
-
-CREATE TABLE public.hackathon_mentor_requests (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    campus_id uuid NOT NULL REFERENCES public.hackathon_campuses(id) ON DELETE CASCADE,
-    team_id uuid NOT NULL REFERENCES public.teams(id) ON DELETE CASCADE,
-    requested_by uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-    category text NOT NULL CHECK (category IN ('ARCHITECTURE','API_CLOUD','AGENT_FRAMEWORK','DEBUGGING','PITCH','OTHER')),
-    summary text NOT NULL CHECK (char_length(btrim(summary)) BETWEEN 4 AND 400),
-    table_location text NOT NULL DEFAULT '',
-    priority text NOT NULL DEFAULT 'NORMAL' CHECK (priority IN ('LOW','NORMAL','HIGH')),
-    status text NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','CLAIMED','IN_PROGRESS','RESOLVED','CANCELLED')),
-    mentor_user_id uuid REFERENCES public.users(id) ON DELETE SET NULL,
-    claimed_at timestamptz,
-    resolved_at timestamptz,
-    resolution_note text,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    updated_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX hackathon_mentor_req_campus_idx ON public.hackathon_mentor_requests(campus_id, status, created_at);
-
--- ---------------------------------------------------------------------------
--- 5. Winner Logistics, Outstation Rep Reports & Broadcasts
--- ---------------------------------------------------------------------------
-
-CREATE TABLE public.hackathon_winner_logistics (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    edition_id uuid NOT NULL REFERENCES public.hackathon_editions(id) ON DELETE CASCADE,
-    campus_id uuid NOT NULL REFERENCES public.hackathon_campuses(id) ON DELETE RESTRICT,
-    team_id uuid NOT NULL UNIQUE REFERENCES public.teams(id) ON DELETE CASCADE,
-    verification_status text NOT NULL DEFAULT 'PENDING' CHECK (verification_status IN ('PENDING','DOCS_SUBMITTED','VERIFIED','ISSUE')),
-    tekron_pass_status text NOT NULL DEFAULT 'PENDING' CHECK (tekron_pass_status IN ('PENDING','ALLOCATED','ISSUED')),
-    accommodation_required boolean NOT NULL DEFAULT true,
-    accommodation_status text NOT NULL DEFAULT 'PENDING' CHECK (accommodation_status IN ('N_A','PENDING','CONFIRMED','CANCELLED')),
-    accommodation_details text NOT NULL DEFAULT '',
-    travel_support_approved boolean NOT NULL DEFAULT false,
-    travel_status text NOT NULL DEFAULT 'NOT_INCLUDED' CHECK (travel_status IN ('NOT_INCLUDED','PENDING','BOOKED','CONFIRMED')),
-    arrival_at timestamptz,
-    departure_at timestamptz,
-    arrival_mode text,
-    pnr_ref text,
-    emergency_contact_name text NOT NULL DEFAULT '',
-    emergency_contact_phone text NOT NULL DEFAULT '',
-    showcase_opt_in boolean NOT NULL DEFAULT false,
-    showcase_slot text,
-    verified_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
-    verified_at timestamptz,
-    locked_at timestamptz,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    updated_at timestamptz NOT NULL DEFAULT now()
-);
-
-CREATE TABLE public.hackathon_winner_member_docs (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    logistics_id uuid NOT NULL REFERENCES public.hackathon_winner_logistics(id) ON DELETE CASCADE,
-    user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-    id_doc_url text CHECK (id_doc_url IS NULL OR id_doc_url = '' OR id_doc_url LIKE 'https://%'),
-    verified_full_name text NOT NULL DEFAULT '',
-    phone text NOT NULL DEFAULT '',
-    roll_no text NOT NULL DEFAULT '',
-    tshirt_size text,
-    dietary_note text,
-    verified boolean NOT NULL DEFAULT false,
-    UNIQUE (logistics_id, user_id)
-);
-
-CREATE TABLE public.hackathon_rep_reports (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    campus_id uuid NOT NULL REFERENCES public.hackathon_campuses(id) ON DELETE CASCADE,
-    author_user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-    report_type text NOT NULL CHECK (report_type IN ('PRE_EVENT_CHECKLIST','LIVE_CHECKIN','DEVIATION_ESCALATION','WINNER_VERIFICATION','POST_EVENT_REPORT')),
-    severity text NOT NULL DEFAULT 'INFO' CHECK (severity IN ('INFO','LOW','MEDIUM','HIGH','CRITICAL')),
-    checklist jsonb NOT NULL DEFAULT '{}'::jsonb,
-    summary text NOT NULL CHECK (char_length(btrim(summary)) BETWEEN 3 AND 2000),
-    resolution text,
-    status text NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','ACKNOWLEDGED','RESOLVED','SUBMITTED')),
-    created_at timestamptz NOT NULL DEFAULT now(),
-    updated_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX hackathon_rep_reports_campus_idx ON public.hackathon_rep_reports(campus_id, created_at DESC);
-
-CREATE TABLE public.hackathon_broadcasts (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    edition_id uuid NOT NULL REFERENCES public.hackathon_editions(id) ON DELETE CASCADE,
-    campus_id uuid REFERENCES public.hackathon_campuses(id) ON DELETE SET NULL,
-    audience text NOT NULL CHECK (audience IN (
-        'ALL_REGISTERED','NO_PPT_YET','R1_SUBMITTED','SHORTLISTED',
-        'R2_CONFIRMED','NOT_FINAL_SUBMITTED','WINNERS','JUDGES','MENTORS','LOCAL_STAFF'
-    )),
-    subject text NOT NULL CHECK (char_length(btrim(subject)) BETWEEN 3 AND 160),
-    body text NOT NULL CHECK (char_length(btrim(body)) BETWEEN 3 AND 4000),
-    channels text[] NOT NULL DEFAULT ARRAY['IN_APP','EMAIL'],
-    recipient_count integer NOT NULL DEFAULT 0,
-    sent_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
-    sent_at timestamptz NOT NULL DEFAULT now(),
-    job_id uuid
-);
-CREATE INDEX hackathon_broadcasts_edition_idx ON public.hackathon_broadcasts(edition_id, sent_at DESC);
-
--- ---------------------------------------------------------------------------
--- 6. Grants & RLS Policies
--- ---------------------------------------------------------------------------
-
--- A participant lock follows active registrations in all registration paths,
--- including the Tekron registration functions and soft cancellations.
-ALTER TABLE public.hackathon_participants ALTER COLUMN roll_no DROP NOT NULL;
-ALTER TABLE public.hackathon_participants ADD COLUMN registration_id uuid UNIQUE
-    REFERENCES public.event_registrations(id) ON DELETE CASCADE;
-ALTER TABLE public.hackathon_judge_team_assignments ADD COLUMN assignment_id uuid NOT NULL
-    REFERENCES public.hackathon_judge_assignments(id) ON DELETE CASCADE;
-CREATE INDEX hackathon_assignment_source ON public.hackathon_judge_team_assignments(assignment_id);
-ALTER TABLE public.hackathon_evaluations ADD COLUMN revision integer NOT NULL DEFAULT 0;
-ALTER TABLE public.hackathon_submissions ADD COLUMN late_allowed_until timestamptz;
-
-
-CREATE FUNCTION public.hackathon_register() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-DECLARE c public.hackathon_campuses%ROWTYPE;
-BEGIN
-  IF TG_OP='UPDATE' AND (NEW.event_id,NEW.user_id,NEW.team_id,NEW.deleted_at,NEW.registration_status)
-    IS NOT DISTINCT FROM (OLD.event_id,OLD.user_id,OLD.team_id,OLD.deleted_at,OLD.registration_status) THEN
-    RETURN NEW;
-  END IF;
-  IF TG_OP='UPDATE' AND (NEW.deleted_at IS NOT NULL OR NEW.team_id IS NULL
-    OR NEW.registration_status NOT IN ('REGISTERED','PENDING_PAYMENT','WAITLISTED')
-    OR (OLD.event_id,OLD.user_id) IS DISTINCT FROM (NEW.event_id,NEW.user_id)) THEN
-    DELETE FROM public.hackathon_participants WHERE registration_id=OLD.id;
-  END IF;
-  IF NEW.deleted_at IS NULL AND NEW.team_id IS NOT NULL
-     AND NEW.registration_status IN ('REGISTERED','PENDING_PAYMENT','WAITLISTED') THEN
-    SELECT * INTO c FROM public.hackathon_campuses WHERE event_id=NEW.event_id;
-    IF FOUND THEN
-      IF NOT EXISTS (SELECT FROM public.teams WHERE id=NEW.team_id AND event_id=c.event_id AND deleted_at IS NULL) THEN
-        RAISE EXCEPTION 'Team outside campus' USING ERRCODE='23514';
-      END IF;
-      PERFORM pg_advisory_xact_lock(hashtextextended(NEW.user_id::text,1));
-      IF EXISTS (SELECT FROM public.hackathon_judge_assignments WHERE edition_id=c.edition_id AND user_id=NEW.user_id AND active) THEN
-        RAISE EXCEPTION 'Judge cannot compete' USING ERRCODE='23505';
-      END IF;
-      INSERT INTO public.hackathon_participants(edition_id,campus_id,user_id,registration_id)
-      VALUES(c.edition_id,c.id,NEW.user_id,NEW.id)
-      ON CONFLICT(registration_id) DO NOTHING;
-    END IF;
-  END IF;
-  RETURN NEW;
-END $$;
-CREATE TRIGGER hackathon_register AFTER INSERT OR UPDATE OF event_id,user_id,team_id,deleted_at,registration_status
-ON public.event_registrations FOR EACH ROW EXECUTE FUNCTION public.hackathon_register();
-
-CREATE FUNCTION public.hackathon_link_event() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-BEGIN
-  IF TG_OP='UPDATE' AND (OLD.event_id,OLD.edition_id) IS DISTINCT FROM (NEW.event_id,NEW.edition_id) THEN
-    RAISE EXCEPTION 'Campus event cannot be reassigned' USING ERRCODE='23514';
-  END IF;
-  IF NOT EXISTS (SELECT FROM public.events ev JOIN public.hackathon_editions e ON e.fest_id=ev.fest_id
-    WHERE ev.id=NEW.event_id AND ev.deleted_at IS NULL AND e.id=NEW.edition_id) THEN
-    RAISE EXCEPTION 'Event outside fest' USING ERRCODE='23514';
-  END IF;
-  IF TG_OP='INSERT' THEN
-    INSERT INTO public.hackathon_participants(edition_id,campus_id,user_id,registration_id)
-    SELECT NEW.edition_id,NEW.id,user_id,id FROM public.event_registrations
-    WHERE event_id=NEW.event_id AND team_id IS NOT NULL AND deleted_at IS NULL
-      AND registration_status IN ('REGISTERED','PENDING_PAYMENT','WAITLISTED');
-  END IF;
-  RETURN NEW;
-END $$;
-CREATE TRIGGER hackathon_link_event AFTER INSERT OR UPDATE OF event_id,edition_id ON public.hackathon_campuses
-FOR EACH ROW EXECUTE FUNCTION public.hackathon_link_event();
-
-CREATE FUNCTION public.hackathon_scope(cid uuid, roles text[]) RETURNS boolean
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-  SELECT EXISTS (SELECT FROM public.hackathon_campuses c
-    JOIN public.hackathon_editions e ON e.id=c.edition_id
-    JOIN public.events ev ON ev.id=c.event_id AND ev.fest_id=e.fest_id
-    JOIN public.fest_members m ON m.fest_id=e.fest_id AND m.active AND m.user_id=public.current_user_id()
-    WHERE c.id=cid AND ev.deleted_at IS NULL AND (m.fest_role::text IN ('SRC','SRC_1YR','SRC_2YR')
-      OR (m.department_id=ev.department_id AND m.fest_role::text=ANY(roles))));
-$$;
-
-CREATE FUNCTION public.hackathon_roster(tid uuid) RETURNS TABLE(user_id uuid,full_name text,checked_in boolean)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-  SELECT r.user_id,u.full_name,EXISTS(SELECT FROM public.check_ins ci WHERE ci.registration_id=r.id)
-  FROM public.event_registrations r JOIN public.teams t ON t.id=r.team_id AND t.event_id=r.event_id
-  JOIN public.hackathon_campuses c ON c.event_id=t.event_id JOIN public.users u ON u.id=r.user_id
-  WHERE t.id=tid AND t.deleted_at IS NULL AND r.deleted_at IS NULL AND r.registration_status='REGISTERED'
-    AND (public.is_team_member(tid,public.current_user_id()) OR t.leader_id=public.current_user_id()
-      OR public.hackathon_scope(c.id,ARRAY['HEAD','CAMPUS_REP','FACULTY_COORDINATOR']))
-  ORDER BY r.registered_at,r.id;
-$$;
-
-CREATE FUNCTION public.hackathon_public_counts(cid uuid) RETURNS TABLE(teams integer,submitted integer)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
- SELECT count(t.id)::int,count(s.id)::int FROM public.hackathon_campuses c
- JOIN public.hackathon_editions e ON e.id=c.edition_id AND e.status='ACTIVE'
- JOIN public.events ev ON ev.id=c.event_id AND ev.deleted_at IS NULL AND ev.fest_visibility='PUBLISHED'
- JOIN public.teams t ON t.event_id=c.event_id AND t.deleted_at IS NULL
- LEFT JOIN public.hackathon_submissions s ON s.team_id=t.id AND s.round='ROUND_1_PPT' AND s.status IN ('SUBMITTED','LOCKED','LATE')
- WHERE c.id=cid;
-$$;
-CREATE FUNCTION public.hackathon_public_winners(p_slug text)
-RETURNS TABLE(code text,display_name text,team_id uuid,team_name text,placement integer,label text,prize_note text,published_at timestamptz)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
- SELECT c.code,c.display_name,t.id,t.name,fre.placement,coalesce(fre.label,''),coalesce(fre.prize_note,''),fr.published_at
- FROM public.hackathon_editions e JOIN public.hackathon_campuses c ON c.edition_id=e.id
- JOIN public.events ev ON ev.id=c.event_id AND ev.deleted_at IS NULL AND ev.fest_visibility='PUBLISHED'
- JOIN public.fest_results fr ON fr.event_id=c.event_id AND fr.kind='FINAL' AND fr.status='PUBLISHED'
- JOIN public.fest_result_entries fre ON fre.result_id=fr.id JOIN public.teams t ON t.id=fre.team_id AND t.event_id=c.event_id
- WHERE e.slug=p_slug AND e.status='ACTIVE' AND t.deleted_at IS NULL ORDER BY c.sort_order,fre.placement NULLS LAST;
-$$;
-
-CREATE FUNCTION public.hackathon_ticket(cid uuid,token text) RETURNS TABLE(reg_id uuid,attendee text)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
- SELECT r.id,u.full_name FROM public.event_registrations r JOIN public.users u ON u.id=r.user_id
- JOIN public.hackathon_campuses c ON c.event_id=r.event_id
- WHERE c.id=cid AND r.ticket_token=token AND r.deleted_at IS NULL AND r.registration_status='REGISTERED'
- AND public.hackathon_scope(cid,ARRAY['HEAD','SUBHEAD','VOLUNTEER']);
-$$;
-
-CREATE FUNCTION public.hackathon_judge_user(cid uuid,p_email text) RETURNS uuid
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
- SELECT u.id FROM public.users u WHERE lower(u.email)=p_email AND u.deleted_at IS NULL
- AND public.hackathon_scope(cid,ARRAY['HEAD']);
-$$;
-CREATE FUNCTION public.hackathon_active_judge(aid uuid) RETURNS boolean
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
- SELECT EXISTS(SELECT FROM public.hackathon_judge_assignments a
- JOIN public.hackathon_editions e ON e.id=a.edition_id AND e.status='ACTIVE'
- JOIN public.hackathon_campuses c ON c.id=a.campus_id AND c.edition_id=e.id
- JOIN public.events ev ON ev.id=c.event_id AND ev.fest_id=e.fest_id
- JOIN public.fest_members m ON m.fest_id=e.fest_id AND m.user_id=a.user_id AND m.active
- WHERE a.id=aid AND a.active AND m.fest_role::text='JUDGE' AND m.department_id IS NOT DISTINCT FROM ev.department_id
- AND NOT EXISTS(SELECT FROM public.hackathon_participants p WHERE p.edition_id=a.edition_id AND p.user_id=a.user_id));
-$$;
-
-CREATE FUNCTION public.hackathon_review_open(cid uuid,rnd text) RETURNS boolean
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
- SELECT EXISTS(SELECT FROM public.hackathon_campuses c JOIN public.hackathon_editions e ON e.id=c.edition_id
- WHERE c.id=cid AND e.status='ACTIVE' AND
- ((rnd='ROUND_1_PPT' AND c.current_phase='R1_EVAL' AND (e.r1_eval_opens_at IS NULL OR now()>=e.r1_eval_opens_at)
- AND (e.r1_eval_closes_at IS NULL OR now()<e.r1_eval_closes_at))
- OR (rnd='ROUND_2_FINAL' AND c.current_phase IN ('DEMOS','JUDGING')))
- AND NOT EXISTS(SELECT FROM public.fest_results fr WHERE fr.event_id=c.event_id AND fr.status='PUBLISHED'
- AND fr.kind::text=CASE WHEN rnd='ROUND_1_PPT' THEN 'SHORTLIST' ELSE 'FINAL' END));
-$$;
-
-CREATE FUNCTION public.hackathon_ed_admin(eid uuid) RETURNS boolean
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
- SELECT EXISTS(SELECT FROM public.hackathon_editions WHERE id=eid AND public.is_src(fest_id));
-$$;
-
-CREATE FUNCTION public.hackathon_judges_team(tid uuid,rnd text) RETURNS boolean
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
- SELECT EXISTS(SELECT FROM public.hackathon_judge_team_assignments j
- JOIN public.hackathon_judge_assignments a ON a.id=j.assignment_id AND a.user_id=j.judge_user_id AND a.round=j.round
- WHERE j.team_id=tid AND j.round=rnd AND j.judge_user_id=public.current_user_id()
- AND NOT j.excluded_due_to_coi AND a.coi_declared AND NOT a.coi_has_conflict AND public.hackathon_active_judge(a.id)
- AND public.hackathon_review_open(j.campus_id,j.round));
-$$;
-
-CREATE FUNCTION public.hackathon_broadcast_users(eid uuid,cid uuid,aud text) RETURNS TABLE(user_id uuid)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
- WITH campuses AS (
-   SELECT c.id,c.event_id,e.fest_id,ev.department_id FROM public.hackathon_campuses c
-   JOIN public.hackathon_editions e ON e.id=c.edition_id JOIN public.events ev ON ev.id=c.event_id AND ev.fest_id=e.fest_id
-   WHERE e.id=eid AND (cid IS NULL OR c.id=cid)
-   AND (public.is_src(e.fest_id) OR (cid IS NOT NULL AND public.hackathon_scope(cid,ARRAY['HEAD'])))
- )
- SELECT r.user_id FROM campuses c JOIN public.event_registrations r ON r.event_id=c.event_id
- LEFT JOIN public.hackathon_team_meta m ON m.team_id=r.team_id
- LEFT JOIN public.hackathon_submissions s ON s.team_id=r.team_id AND s.round='ROUND_1_PPT'
- WHERE r.deleted_at IS NULL AND r.registration_status='REGISTERED' AND (
- aud='ALL_REGISTERED' OR (aud='NO_PPT_YET' AND (s.id IS NULL OR s.status='DRAFT'))
- OR (aud='R1_SUBMITTED' AND s.status IN ('SUBMITTED','LOCKED','LATE'))
- OR (aud='SHORTLISTED' AND m.track_status IN ('SHORTLISTED','BYPASSED_DIRECT','R2_CONFIRMED','R2_CHECKED_IN','FINAL_SUBMITTED','WINNER'))
- OR (aud='R2_CONFIRMED' AND m.track_status IN ('R2_CONFIRMED','R2_CHECKED_IN','FINAL_SUBMITTED','WINNER'))
- OR (aud='NOT_FINAL_SUBMITTED' AND m.track_status IN ('R2_CONFIRMED','R2_CHECKED_IN'))
- OR (aud='WINNERS' AND m.track_status='WINNER'))
- UNION SELECT a.user_id FROM campuses c JOIN public.hackathon_judge_assignments a ON a.campus_id=c.id
- WHERE aud='JUDGES' AND public.hackathon_active_judge(a.id)
- UNION SELECT fm.user_id FROM campuses c JOIN public.fest_members fm ON fm.department_id=c.department_id AND fm.fest_id=c.fest_id
- WHERE fm.active AND fm.user_id IS NOT NULL AND ((aud='MENTORS' AND fm.fest_role::text='MENTOR') OR
- (aud='LOCAL_STAFF' AND fm.fest_role::text IN ('HEAD','SUBHEAD','VOLUNTEER','CAMPUS_REP','FACULTY_COORDINATOR')));
-$$;
-
--- Only published results change participant status. Keep the ordinary fest
--- attendance checks on finals and do not require on-site presence for R1.
-CREATE FUNCTION public.hackathon_competing(eid uuid,uid uuid) RETURNS boolean
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
- SELECT EXISTS(SELECT FROM public.hackathon_participants p JOIN public.hackathon_campuses c ON c.edition_id=p.edition_id
- WHERE p.edition_id=eid AND p.user_id=uid AND public.hackathon_scope(c.id,ARRAY['HEAD']));
-$$;
-CREATE FUNCTION public.hackathon_valid_review(aid uuid) RETURNS boolean
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
- SELECT EXISTS(SELECT FROM public.hackathon_judge_assignments a WHERE a.id=aid
- AND public.hackathon_active_judge(a.id) AND a.coi_declared AND NOT a.coi_has_conflict);
-$$;
-
--- One failed eligibility check excludes the whole team. Do not average just
--- the passing sheets. Use the same rule for ranking and publishing.
-CREATE FUNCTION public.hackathon_team_eligible(tid uuid,rnd text) RETURNS boolean
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
- SELECT coalesce(bool_and(v.eligibility_pass IS TRUE),false)
- FROM public.hackathon_evaluations v JOIN public.hackathon_judge_team_assignments j
- ON j.team_id=v.team_id AND j.round=v.round AND j.judge_user_id=v.judge_user_id
- WHERE v.team_id=tid AND v.round=rnd AND v.status IN ('SUBMITTED','LOCKED')
- AND NOT j.excluded_due_to_coi AND public.hackathon_valid_review(j.assignment_id)
- AND public.hackathon_scope(v.campus_id,ARRAY['HEAD','CAMPUS_REP','FACULTY_COORDINATOR']);
-$$;
-
-CREATE FUNCTION public.hackathon_ready(cid uuid,rnd text) RETURNS boolean
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
- WITH decisions AS (
- SELECT s.team_id,count(v.id) AS reviews,count(j.id) AS assigned,
- max(v.weighted_total)-min(v.weighted_total) AS spread,e.third_judge_diff_threshold AS threshold
- FROM public.hackathon_submissions s JOIN public.hackathon_editions e ON e.id=s.edition_id
- LEFT JOIN public.hackathon_judge_team_assignments j ON j.team_id=s.team_id AND j.round=s.round
- AND NOT j.excluded_due_to_coi AND public.hackathon_active_judge(j.assignment_id)
- LEFT JOIN public.hackathon_evaluations v ON v.team_id=s.team_id AND v.round=s.round AND v.judge_user_id=j.judge_user_id
- AND v.status IN ('SUBMITTED','LOCKED') AND v.weighted_total IS NOT NULL AND v.eligibility_pass IS NOT NULL AND public.hackathon_valid_review(j.assignment_id)
- WHERE s.campus_id=cid AND s.round=rnd AND s.status IN ('SUBMITTED','LOCKED','LATE')
- GROUP BY s.team_id,e.third_judge_diff_threshold
- )
- SELECT public.hackathon_scope(cid,ARRAY['HEAD']) AND count(*)>0 AND bool_and(reviews=assigned AND (reviews>=3 OR (reviews=2 AND spread<=threshold))) FROM decisions;
-$$;
-
-CREATE FUNCTION public.hackathon_lock_rubric() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-BEGIN
- UPDATE public.hackathon_rubrics SET locked=true WHERE id=NEW.rubric_id AND NOT locked;
- RETURN NEW;
-END $$;
-CREATE TRIGGER hackathon_lock_rubric BEFORE INSERT ON public.hackathon_evaluations
-FOR EACH ROW EXECUTE FUNCTION public.hackathon_lock_rubric();
-
-CREATE FUNCTION public.hackathon_result_change() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-DECLARE c public.hackathon_campuses%ROWTYPE;
-BEGIN
- SELECT * INTO c FROM public.hackathon_campuses WHERE event_id=NEW.event_id;
- IF NOT FOUND OR NEW.status=OLD.status THEN RETURN NEW; END IF;
- IF NEW.status='PUBLISHED' THEN
-   -- A review may have been reopened and resubmitted after promotion.
-   IF EXISTS (SELECT FROM public.hackathon_evaluations v WHERE v.campus_id=c.id
-              AND v.round=CASE WHEN NEW.kind='FINAL' THEN 'ROUND_2_FINAL' ELSE 'ROUND_1_PPT' END
-              AND v.updated_at>OLD.updated_at AND v.status IN ('SUBMITTED','LOCKED')) THEN
-     RAISE EXCEPTION 'Scores changed after promotion' USING ERRCODE='23514';
-   END IF;
-   IF NOT public.hackathon_ready(c.id,CASE WHEN NEW.kind='FINAL' THEN 'ROUND_2_FINAL' ELSE 'ROUND_1_PPT' END)
-   OR EXISTS(SELECT FROM public.fest_result_entries x WHERE x.result_id=NEW.id AND
-      (SELECT count(*) FROM public.hackathon_evaluations v JOIN public.hackathon_judge_team_assignments j
-       ON j.team_id=v.team_id AND j.round=v.round AND j.judge_user_id=v.judge_user_id
-       WHERE v.team_id=x.team_id AND v.campus_id=c.id AND v.status IN ('SUBMITTED','LOCKED')
-       AND v.round=CASE WHEN NEW.kind='FINAL' THEN 'ROUND_2_FINAL' ELSE 'ROUND_1_PPT' END
-       AND public.hackathon_valid_review(j.assignment_id) AND NOT j.excluded_due_to_coi
-       AND public.hackathon_team_eligible(v.team_id,v.round) AND v.weighted_total IS NOT NULL
-       AND EXISTS (SELECT FROM public.hackathon_submissions s WHERE s.team_id=v.team_id AND s.round=v.round
-         AND s.campus_id=c.id AND s.status IN ('SUBMITTED','LOCKED','LATE')))<2) THEN
-     RAISE EXCEPTION 'Incomplete or ineligible hackathon scores' USING ERRCODE='23514';
-   END IF;
-   IF NOT EXISTS(SELECT FROM public.fest_result_entries WHERE result_id=NEW.id)
-   OR EXISTS(SELECT FROM public.fest_result_entries x LEFT JOIN public.teams t ON t.id=x.team_id AND t.event_id=c.event_id AND t.deleted_at IS NULL
-     WHERE x.result_id=NEW.id AND (t.id IS NULL OR x.user_id IS NOT NULL))
-   OR EXISTS(SELECT FROM public.fest_result_entries WHERE result_id=NEW.id GROUP BY team_id HAVING count(*)>1) THEN
-     RAISE EXCEPTION 'Invalid hackathon result entries' USING ERRCODE='23514';
-   END IF;
-   INSERT INTO public.hackathon_team_meta(team_id,campus_id,edition_id,track_status)
-   SELECT x.team_id,c.id,c.edition_id,CASE WHEN NEW.kind='FINAL' THEN 'WINNER' ELSE 'SHORTLISTED' END
-   FROM public.fest_result_entries x WHERE x.result_id=NEW.id
-   ON CONFLICT(team_id) DO UPDATE SET track_status=excluded.track_status,updated_at=now();
-   IF NEW.kind='FINAL' THEN
-     INSERT INTO public.hackathon_winner_logistics(edition_id,campus_id,team_id,accommodation_required,accommodation_status)
-     SELECT c.edition_id,c.id,x.team_id,c.is_outstation,CASE WHEN c.is_outstation THEN 'PENDING' ELSE 'N_A' END
-     FROM public.fest_result_entries x WHERE x.result_id=NEW.id ON CONFLICT(team_id) DO NOTHING;
-   END IF;
- ELSIF OLD.status='PUBLISHED' THEN
-   UPDATE public.hackathon_team_meta SET track_status=CASE WHEN NEW.kind='FINAL' THEN 'FINAL_SUBMITTED' ELSE 'R1_SUBMITTED' END,
-     updated_at=now() WHERE campus_id=c.id AND team_id IN (SELECT team_id FROM public.fest_result_entries WHERE result_id=NEW.id)
-     AND ((NEW.kind='FINAL' AND track_status='WINNER') OR (NEW.kind='SHORTLIST' AND track_status IN ('SHORTLISTED','R2_CONFIRMED','R2_DECLINED')));
- END IF;
- RETURN NEW;
-END $$;
-CREATE TRIGGER hackathon_result_change AFTER UPDATE OF status ON public.fest_results
-FOR EACH ROW EXECUTE FUNCTION public.hackathon_result_change();
-
--- Security-definer helpers have fixed search paths and narrowly scoped callers.
-
-
-ALTER TABLE public.hackathon_editions ENABLE ROW LEVEL SECURITY;
-CREATE POLICY read_editions ON public.hackathon_editions FOR SELECT TO nst_app USING (status='ACTIVE' OR public.is_fest_member(fest_id));
-CREATE POLICY insert_editions ON public.hackathon_editions FOR INSERT TO nst_app WITH CHECK (public.is_src(fest_id));
-CREATE POLICY update_editions ON public.hackathon_editions FOR UPDATE TO nst_app USING (public.is_src(fest_id)) WITH CHECK (public.is_src(fest_id));
-CREATE POLICY delete_editions ON public.hackathon_editions FOR DELETE TO nst_app USING (public.is_src(fest_id));
-
-ALTER TABLE public.hackathon_campuses ENABLE ROW LEVEL SECURITY;
-CREATE POLICY read_campuses ON public.hackathon_campuses FOR SELECT TO nst_app USING (EXISTS(SELECT FROM public.hackathon_editions e WHERE e.id=edition_id));
-CREATE POLICY insert_campuses ON public.hackathon_campuses FOR INSERT TO nst_app WITH CHECK (public.hackathon_ed_admin(edition_id));
-CREATE POLICY update_campuses ON public.hackathon_campuses FOR UPDATE TO nst_app USING (public.hackathon_scope(id,ARRAY['HEAD','SUBHEAD'])) WITH CHECK (public.hackathon_scope(id,ARRAY['HEAD','SUBHEAD']));
-CREATE POLICY delete_campuses ON public.hackathon_campuses FOR DELETE TO nst_app USING (public.hackathon_ed_admin(edition_id));
-
-ALTER TABLE public.hackathon_problem_statements ENABLE ROW LEVEL SECURITY;
-CREATE POLICY read_problem_statements ON public.hackathon_problem_statements FOR SELECT TO nst_app USING (EXISTS(SELECT FROM public.hackathon_editions e WHERE e.id=edition_id));
-CREATE POLICY insert_problem_statements ON public.hackathon_problem_statements FOR INSERT TO nst_app WITH CHECK (public.hackathon_ed_admin(edition_id));
-CREATE POLICY update_problem_statements ON public.hackathon_problem_statements FOR UPDATE TO nst_app USING (public.hackathon_ed_admin(edition_id)) WITH CHECK (public.hackathon_ed_admin(edition_id));
-CREATE POLICY delete_problem_statements ON public.hackathon_problem_statements FOR DELETE TO nst_app USING (public.hackathon_ed_admin(edition_id));
-
-ALTER TABLE public.hackathon_rubrics ENABLE ROW LEVEL SECURITY;
-CREATE POLICY read_rubrics ON public.hackathon_rubrics FOR SELECT TO nst_app USING (EXISTS(SELECT FROM public.hackathon_editions e WHERE e.id=edition_id));
-CREATE POLICY insert_rubrics ON public.hackathon_rubrics FOR INSERT TO nst_app WITH CHECK (public.hackathon_ed_admin(edition_id));
-CREATE POLICY update_rubrics ON public.hackathon_rubrics FOR UPDATE TO nst_app USING (public.hackathon_ed_admin(edition_id)) WITH CHECK (public.hackathon_ed_admin(edition_id));
-CREATE POLICY delete_rubrics ON public.hackathon_rubrics FOR DELETE TO nst_app USING (public.hackathon_ed_admin(edition_id));
-
-ALTER TABLE public.hackathon_rubric_criteria ENABLE ROW LEVEL SECURITY;
-CREATE POLICY read_rubric_criteria ON public.hackathon_rubric_criteria FOR SELECT TO nst_app USING (EXISTS(SELECT FROM public.hackathon_rubrics r WHERE r.id=rubric_id));
-CREATE POLICY insert_rubric_criteria ON public.hackathon_rubric_criteria FOR INSERT TO nst_app WITH CHECK (EXISTS(SELECT FROM public.hackathon_rubrics r WHERE r.id=rubric_id AND public.hackathon_ed_admin(r.edition_id)));
-CREATE POLICY update_rubric_criteria ON public.hackathon_rubric_criteria FOR UPDATE TO nst_app USING (EXISTS(SELECT FROM public.hackathon_rubrics r WHERE r.id=rubric_id AND public.hackathon_ed_admin(r.edition_id))) WITH CHECK (EXISTS(SELECT FROM public.hackathon_rubrics r WHERE r.id=rubric_id AND public.hackathon_ed_admin(r.edition_id)));
-CREATE POLICY delete_rubric_criteria ON public.hackathon_rubric_criteria FOR DELETE TO nst_app USING (EXISTS(SELECT FROM public.hackathon_rubrics r WHERE r.id=rubric_id AND public.hackathon_ed_admin(r.edition_id)));
-
-ALTER TABLE public.hackathon_participants ENABLE ROW LEVEL SECURITY;
-CREATE POLICY read_participants ON public.hackathon_participants FOR SELECT TO nst_app USING (user_id=public.current_user_id() OR public.hackathon_scope(campus_id,ARRAY['HEAD']::text[]));
-
-ALTER TABLE public.hackathon_team_meta ENABLE ROW LEVEL SECURITY;
-CREATE POLICY read_team_meta ON public.hackathon_team_meta FOR SELECT TO nst_app USING (public.is_team_member(team_id,public.current_user_id()) OR public.hackathon_scope(campus_id,ARRAY['HEAD','CAMPUS_REP','FACULTY_COORDINATOR']::text[]) OR public.hackathon_scope(campus_id,ARRAY['HEAD','SUBHEAD','MENTOR']::text[]));
-CREATE POLICY insert_team_meta ON public.hackathon_team_meta FOR INSERT TO nst_app WITH CHECK (public.is_team_member(team_id,public.current_user_id()) OR public.hackathon_scope(campus_id,ARRAY['HEAD']::text[]));
-CREATE POLICY update_team_meta ON public.hackathon_team_meta FOR UPDATE TO nst_app USING (public.is_team_member(team_id,public.current_user_id()) OR public.hackathon_scope(campus_id,ARRAY['HEAD']::text[])) WITH CHECK (public.is_team_member(team_id,public.current_user_id()) OR public.hackathon_scope(campus_id,ARRAY['HEAD']::text[]));
-
-ALTER TABLE public.hackathon_submissions ENABLE ROW LEVEL SECURITY;
-CREATE POLICY read_submissions ON public.hackathon_submissions FOR SELECT TO nst_app USING (public.is_team_member(team_id,public.current_user_id()) OR public.hackathon_scope(campus_id,ARRAY['HEAD','CAMPUS_REP','FACULTY_COORDINATOR']::text[]) OR public.hackathon_judges_team(team_id,round));
-CREATE POLICY insert_submissions ON public.hackathon_submissions FOR INSERT TO nst_app WITH CHECK (public.is_team_member(team_id,public.current_user_id()) OR public.hackathon_scope(campus_id,ARRAY['HEAD']::text[]));
-CREATE POLICY update_submissions ON public.hackathon_submissions FOR UPDATE TO nst_app USING (public.is_team_member(team_id,public.current_user_id()) OR public.hackathon_scope(campus_id,ARRAY['HEAD']::text[])) WITH CHECK (public.is_team_member(team_id,public.current_user_id()) OR public.hackathon_scope(campus_id,ARRAY['HEAD']::text[]));
-
-ALTER TABLE public.hackathon_judging_panels ENABLE ROW LEVEL SECURITY;
-CREATE POLICY read_judging_panels ON public.hackathon_judging_panels FOR SELECT TO nst_app USING (public.hackathon_scope(campus_id,ARRAY['HEAD','CAMPUS_REP','FACULTY_COORDINATOR']::text[]));
-CREATE POLICY insert_judging_panels ON public.hackathon_judging_panels FOR INSERT TO nst_app WITH CHECK (public.hackathon_scope(campus_id,ARRAY['HEAD']::text[]));
-CREATE POLICY update_judging_panels ON public.hackathon_judging_panels FOR UPDATE TO nst_app USING (public.hackathon_scope(campus_id,ARRAY['HEAD']::text[])) WITH CHECK (public.hackathon_scope(campus_id,ARRAY['HEAD']::text[]));
-CREATE POLICY delete_judging_panels ON public.hackathon_judging_panels FOR DELETE TO nst_app USING (public.hackathon_scope(campus_id,ARRAY['HEAD']::text[]));
-
-ALTER TABLE public.hackathon_judge_assignments ENABLE ROW LEVEL SECURITY;
-CREATE POLICY read_judge_assignments ON public.hackathon_judge_assignments FOR SELECT TO nst_app USING (user_id=public.current_user_id() OR public.hackathon_scope(campus_id,ARRAY['HEAD','CAMPUS_REP','FACULTY_COORDINATOR']::text[]));
-CREATE POLICY insert_judge_assignments ON public.hackathon_judge_assignments FOR INSERT TO nst_app WITH CHECK (public.hackathon_scope(campus_id,ARRAY['HEAD']::text[]));
-CREATE POLICY update_judge_assignments ON public.hackathon_judge_assignments FOR UPDATE TO nst_app USING (public.hackathon_scope(campus_id,ARRAY['HEAD']::text[]) OR user_id=public.current_user_id()) WITH CHECK (public.hackathon_scope(campus_id,ARRAY['HEAD']::text[]) OR user_id=public.current_user_id());
-
-ALTER TABLE public.hackathon_judge_team_assignments ENABLE ROW LEVEL SECURITY;
-CREATE POLICY read_judge_team_assignments ON public.hackathon_judge_team_assignments FOR SELECT TO nst_app USING (judge_user_id=public.current_user_id() OR public.hackathon_scope(campus_id,ARRAY['HEAD','CAMPUS_REP','FACULTY_COORDINATOR']::text[]));
-CREATE POLICY insert_judge_team_assignments ON public.hackathon_judge_team_assignments FOR INSERT TO nst_app WITH CHECK (public.hackathon_scope(campus_id,ARRAY['HEAD']::text[]));
-CREATE POLICY update_judge_team_assignments ON public.hackathon_judge_team_assignments FOR UPDATE TO nst_app USING (judge_user_id=public.current_user_id() OR public.hackathon_scope(campus_id,ARRAY['HEAD']::text[])) WITH CHECK (judge_user_id=public.current_user_id() OR public.hackathon_scope(campus_id,ARRAY['HEAD']::text[]));
-
-ALTER TABLE public.hackathon_evaluations ENABLE ROW LEVEL SECURITY;
-CREATE POLICY read_evaluations ON public.hackathon_evaluations FOR SELECT TO nst_app USING (public.hackathon_scope(campus_id,ARRAY['HEAD','CAMPUS_REP','FACULTY_COORDINATOR']::text[]) OR (judge_user_id=public.current_user_id() AND public.hackathon_judges_team(team_id,round)));
-CREATE POLICY insert_evaluations ON public.hackathon_evaluations FOR INSERT TO nst_app WITH CHECK (public.hackathon_scope(campus_id,ARRAY['HEAD']::text[]) OR (judge_user_id=public.current_user_id() AND public.hackathon_judges_team(team_id,round)));
-CREATE POLICY update_evaluations ON public.hackathon_evaluations FOR UPDATE TO nst_app USING (public.hackathon_scope(campus_id,ARRAY['HEAD']::text[]) OR (judge_user_id=public.current_user_id() AND public.hackathon_judges_team(team_id,round))) WITH CHECK (public.hackathon_scope(campus_id,ARRAY['HEAD']::text[]) OR (judge_user_id=public.current_user_id() AND public.hackathon_judges_team(team_id,round)));
-
-ALTER TABLE public.hackathon_evaluation_changes ENABLE ROW LEVEL SECURITY;
-CREATE POLICY read_evaluation_changes ON public.hackathon_evaluation_changes FOR SELECT TO nst_app USING (EXISTS(SELECT FROM public.hackathon_evaluations e WHERE e.id=evaluation_id AND public.hackathon_scope(e.campus_id,ARRAY[]::text[])));
-CREATE POLICY insert_evaluation_changes ON public.hackathon_evaluation_changes FOR INSERT TO nst_app WITH CHECK (changed_by=public.current_user_id() AND EXISTS(SELECT FROM public.hackathon_evaluations e WHERE e.id=evaluation_id));
-
-ALTER TABLE public.hackathon_appeals ENABLE ROW LEVEL SECURITY;
-CREATE POLICY read_appeals ON public.hackathon_appeals FOR SELECT TO nst_app USING (public.is_team_member(team_id,public.current_user_id()) OR public.hackathon_scope(campus_id,ARRAY['HEAD','CAMPUS_REP','FACULTY_COORDINATOR']::text[]));
-CREATE POLICY insert_appeals ON public.hackathon_appeals FOR INSERT TO nst_app WITH CHECK (public.is_team_member(team_id,public.current_user_id()) OR public.hackathon_scope(campus_id,ARRAY[]::text[]));
-CREATE POLICY update_appeals ON public.hackathon_appeals FOR UPDATE TO nst_app USING (public.is_team_member(team_id,public.current_user_id()) OR public.hackathon_scope(campus_id,ARRAY[]::text[])) WITH CHECK (public.is_team_member(team_id,public.current_user_id()) OR public.hackathon_scope(campus_id,ARRAY[]::text[]));
-
-ALTER TABLE public.hackathon_twists ENABLE ROW LEVEL SECURITY;
-CREATE POLICY read_twists ON public.hackathon_twists FOR SELECT TO nst_app USING (public.hackathon_scope(campus_id,ARRAY[]::text[]) OR (release_at<=now() AND EXISTS(SELECT FROM public.hackathon_campuses c JOIN public.check_ins ci ON ci.event_id=c.event_id WHERE c.id=campus_id AND ci.user_id=public.current_user_id())));
-CREATE POLICY insert_twists ON public.hackathon_twists FOR INSERT TO nst_app WITH CHECK (public.hackathon_scope(campus_id,ARRAY[]::text[]));
-CREATE POLICY update_twists ON public.hackathon_twists FOR UPDATE TO nst_app USING (public.hackathon_scope(campus_id,ARRAY[]::text[])) WITH CHECK (public.hackathon_scope(campus_id,ARRAY[]::text[]));
-CREATE POLICY delete_twists ON public.hackathon_twists FOR DELETE TO nst_app USING (public.hackathon_scope(campus_id,ARRAY[]::text[]));
-
-ALTER TABLE public.hackathon_meal_slots ENABLE ROW LEVEL SECURITY;
-CREATE POLICY read_meal_slots ON public.hackathon_meal_slots FOR SELECT TO nst_app USING (public.hackathon_scope(campus_id,ARRAY['HEAD','SUBHEAD','VOLUNTEER']::text[]));
-CREATE POLICY insert_meal_slots ON public.hackathon_meal_slots FOR INSERT TO nst_app WITH CHECK (public.hackathon_scope(campus_id,ARRAY['HEAD','SUBHEAD','VOLUNTEER']::text[]));
-CREATE POLICY update_meal_slots ON public.hackathon_meal_slots FOR UPDATE TO nst_app USING (public.hackathon_scope(campus_id,ARRAY['HEAD','SUBHEAD','VOLUNTEER']::text[])) WITH CHECK (public.hackathon_scope(campus_id,ARRAY['HEAD','SUBHEAD','VOLUNTEER']::text[]));
-CREATE POLICY delete_meal_slots ON public.hackathon_meal_slots FOR DELETE TO nst_app USING (public.hackathon_scope(campus_id,ARRAY['HEAD','SUBHEAD','VOLUNTEER']::text[]));
-
-ALTER TABLE public.hackathon_meal_claims ENABLE ROW LEVEL SECURITY;
-CREATE POLICY read_meal_claims ON public.hackathon_meal_claims FOR SELECT TO nst_app USING (EXISTS(SELECT FROM public.hackathon_meal_slots s WHERE s.id=slot_id));
-CREATE POLICY insert_meal_claims ON public.hackathon_meal_claims FOR INSERT TO nst_app WITH CHECK (EXISTS(SELECT FROM public.hackathon_meal_slots s WHERE s.id=slot_id) AND claimed_by=public.current_user_id());
-
-ALTER TABLE public.hackathon_mentor_requests ENABLE ROW LEVEL SECURITY;
-CREATE POLICY read_mentor_requests ON public.hackathon_mentor_requests FOR SELECT TO nst_app USING (public.is_team_member(team_id,public.current_user_id()) OR public.hackathon_scope(campus_id,ARRAY['HEAD','SUBHEAD','MENTOR']::text[]));
-CREATE POLICY insert_mentor_requests ON public.hackathon_mentor_requests FOR INSERT TO nst_app WITH CHECK (public.is_team_member(team_id,public.current_user_id()) OR public.hackathon_scope(campus_id,ARRAY['HEAD','SUBHEAD','MENTOR']::text[]));
-CREATE POLICY update_mentor_requests ON public.hackathon_mentor_requests FOR UPDATE TO nst_app USING (public.is_team_member(team_id,public.current_user_id()) OR public.hackathon_scope(campus_id,ARRAY['HEAD','SUBHEAD','MENTOR']::text[])) WITH CHECK (public.is_team_member(team_id,public.current_user_id()) OR public.hackathon_scope(campus_id,ARRAY['HEAD','SUBHEAD','MENTOR']::text[]));
-
-ALTER TABLE public.hackathon_winner_logistics ENABLE ROW LEVEL SECURITY;
-CREATE POLICY read_winner_logistics ON public.hackathon_winner_logistics FOR SELECT TO nst_app USING ((public.is_team_member(team_id,public.current_user_id()) OR public.hackathon_ed_admin(edition_id)) AND EXISTS(SELECT FROM public.hackathon_team_meta m WHERE m.team_id=hackathon_winner_logistics.team_id AND m.track_status='WINNER'));
-CREATE POLICY update_winner_logistics ON public.hackathon_winner_logistics FOR UPDATE TO nst_app USING (public.is_team_member(team_id,public.current_user_id()) OR public.hackathon_ed_admin(edition_id)) WITH CHECK (public.is_team_member(team_id,public.current_user_id()) OR public.hackathon_ed_admin(edition_id));
-
-ALTER TABLE public.hackathon_winner_member_docs ENABLE ROW LEVEL SECURITY;
-CREATE POLICY read_winner_member_docs ON public.hackathon_winner_member_docs FOR SELECT TO nst_app USING (EXISTS(SELECT FROM public.hackathon_winner_logistics l WHERE l.id=logistics_id));
-CREATE POLICY insert_winner_member_docs ON public.hackathon_winner_member_docs FOR INSERT TO nst_app WITH CHECK (EXISTS(SELECT FROM public.hackathon_winner_logistics l WHERE l.id=logistics_id));
-CREATE POLICY update_winner_member_docs ON public.hackathon_winner_member_docs FOR UPDATE TO nst_app USING (EXISTS(SELECT FROM public.hackathon_winner_logistics l WHERE l.id=logistics_id)) WITH CHECK (EXISTS(SELECT FROM public.hackathon_winner_logistics l WHERE l.id=logistics_id));
-
-ALTER TABLE public.hackathon_rep_reports ENABLE ROW LEVEL SECURITY;
-CREATE POLICY read_rep_reports ON public.hackathon_rep_reports FOR SELECT TO nst_app USING (public.hackathon_scope(campus_id,ARRAY['HEAD','CAMPUS_REP','FACULTY_COORDINATOR']::text[]));
-CREATE POLICY insert_rep_reports ON public.hackathon_rep_reports FOR INSERT TO nst_app WITH CHECK (public.hackathon_scope(campus_id,ARRAY['CAMPUS_REP']::text[]));
-CREATE POLICY update_rep_reports ON public.hackathon_rep_reports FOR UPDATE TO nst_app USING (public.hackathon_scope(campus_id,ARRAY['CAMPUS_REP']::text[])) WITH CHECK (public.hackathon_scope(campus_id,ARRAY['CAMPUS_REP']::text[]));
-
-ALTER TABLE public.hackathon_broadcasts ENABLE ROW LEVEL SECURITY;
-CREATE POLICY read_broadcasts ON public.hackathon_broadcasts FOR SELECT TO nst_app USING (public.hackathon_ed_admin(edition_id) OR public.hackathon_scope(campus_id,ARRAY['HEAD']::text[]));
-CREATE POLICY insert_broadcasts ON public.hackathon_broadcasts FOR INSERT TO nst_app WITH CHECK (public.hackathon_ed_admin(edition_id) OR public.hackathon_scope(campus_id,ARRAY['HEAD']::text[]));
-
-CREATE FUNCTION public.tekron_staff_transactions(event_filter text, status_filter text, term text) RETURNS TABLE(id uuid, registration_id uuid, participant text, email text, event_id uuid, title text, dept uuid, gateway text, order_id text, payment_id text, refund_id text, reason text, refund_error text, amount bigint, is_test boolean, status text, created_at timestamp with time zone)
-    LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO 'pg_catalog', 'pg_temp'
-    AS $$
- SELECT p.id,p.registration_id,u.full_name,u.email,e.id,e.title,e.department_id,p.gateway,p.gateway_order_id,
-        p.gateway_payment_id,p.gateway_refund_id,p.refund_reason,p.refund_error,p.amount_paise,p.is_test,p.status::text,p.created_at
- FROM public.payments p JOIN public.event_registrations r ON r.id=p.registration_id
- JOIN public.users u ON u.id=r.user_id JOIN public.events e ON e.id=r.event_id
- JOIN public.fests f ON f.id=e.fest_id AND f.slug='tekron'
- WHERE public.tekron_event_lead(e.id) AND (event_filter='' OR e.id::text=event_filter)
-   AND (status_filter='' OR p.status::text=status_filter)
-   AND (term='' OR strpos(lower(u.full_name),term)>0 OR strpos(lower(u.email),term)>0 OR strpos(lower(p.gateway_order_id),term)>0 OR strpos(lower(p.gateway_payment_id),term)>0 OR strpos(lower(p.gateway_refund_id),term)>0 OR p.id::text=term)
-;
-$$;
-ALTER TABLE public.staff_tasks
- ADD COLUMN checklist jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(checklist)='array' AND jsonb_array_length(checklist)<=30),
- ADD COLUMN depends_on uuid REFERENCES public.staff_tasks(id) ON DELETE SET NULL,
- ADD CONSTRAINT staff_tasks_no_self_dependency CHECK (depends_on IS DISTINCT FROM id);
-CREATE INDEX staff_tasks_depends_on_idx ON public.staff_tasks(depends_on);
-
--- Operators may need the status of a prerequisite managed by someone else.
--- Only return a boolean for a record the current user is entitled to read.
-CREATE FUNCTION public.tekron_task_ready(task_id uuid) RETURNS boolean
- LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'pg_temp'
- AS $$
- SELECT EXISTS (
-  SELECT FROM public.staff_tasks t LEFT JOIN public.staff_tasks p ON p.id=t.depends_on
-   WHERE t.id=task_id AND public.can_view_staff_task(t.fest_id,t.department_id,t.assigned_to,t.created_by)
-   AND (t.depends_on IS NULL OR (p.fest_id=t.fest_id AND p.status='COMPLETED'))
- )
-$$;
-REVOKE ALL ON FUNCTION public.tekron_task_ready(uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.tekron_task_ready(uuid) TO nst_app;
--- Only enrich the visible participant page. Payment references and contact fields stay out of this projection.
-CREATE FUNCTION public.tekron_desk_details(ev uuid, registrations uuid[])
- RETURNS TABLE(registration_id uuid,kit_at timestamptz,payment text,certificates bigint,tickets bigint)
- LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','pg_temp'
- AS $$
- SELECT r.id,r.swag_claimed_at,
- (SELECT p.status::text FROM public.payments p WHERE p.registration_id=r.id AND NOT p.is_test AND public.tekron_event_lead(ev) ORDER BY p.created_at DESC,p.id LIMIT 1),
- (SELECT count(*) FROM public.certificates c WHERE c.user_id=r.user_id AND c.event_id=ev AND c.revoked_at IS NULL),
- (SELECT count(*) FROM public.support_tickets s WHERE s.user_id=r.user_id AND s.event_id=ev AND s.status<>'RESOLVED')
- FROM public.event_registrations r WHERE r.event_id=ev AND r.deleted_at IS NULL AND r.id=ANY(registrations)
- AND cardinality(registrations)<=50 AND public.tekron_desk_manager(ev)
-$$;
-REVOKE ALL ON FUNCTION public.tekron_desk_details(uuid,uuid[]) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.tekron_desk_details(uuid,uuid[]) TO nst_app;
-
--- Staff may see event totals without access to individual registrations or payments.
-CREATE OR REPLACE FUNCTION public.tekron_staff_event_totals(ev uuid)
-RETURNS TABLE(confirmed bigint, pending bigint, waitlisted bigint, checked_in bigint, teams bigint, individuals bigint, paid bigint)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
- SELECT count(*) FILTER (WHERE registration_status='REGISTERED'),
-        count(*) FILTER (WHERE registration_status='PENDING_PAYMENT' AND hold_expires_at>now()),
-        count(*) FILTER (WHERE registration_status='WAITLISTED'),
-        count(*) FILTER (WHERE checked_in_at IS NOT NULL),
-        count(DISTINCT team_id) FILTER (WHERE registration_status IN ('REGISTERED','PENDING_PAYMENT')),
-        count(*) FILTER (WHERE team_id IS NULL AND registration_status IN ('REGISTERED','PENDING_PAYMENT')),
-        (SELECT count(*) FROM public.payments p JOIN public.event_registrations pr ON pr.id=p.registration_id
-         WHERE pr.event_id=ev AND pr.deleted_at IS NULL AND p.status IN ('PAID','REFUND_PENDING'))
- FROM public.event_registrations r
- WHERE r.event_id=ev AND r.deleted_at IS NULL
- HAVING EXISTS (
-   SELECT FROM public.events e JOIN public.users u ON u.id=public.current_user_id() AND u.deleted_at IS NULL
-   WHERE e.id=ev AND e.deleted_at IS NULL AND (u.global_role='PLATFORM_ADMIN' OR EXISTS (
-     SELECT FROM public.fest_members fm WHERE fm.user_id=u.id AND fm.fest_id=e.fest_id AND fm.active
-     AND (fm.fest_role IN ('SRC','SRC_1YR','SRC_2YR') OR
-          (fm.fest_role IN ('HEAD','SUBHEAD') AND fm.department_id=e.department_id))
-   ))
- )
-$$;
-REVOKE ALL ON FUNCTION public.tekron_staff_event_totals(uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.tekron_staff_event_totals(uuid) TO nst_app;
-
--- A registration count update must not invalidate a schedule review.
-CREATE OR REPLACE FUNCTION public.tekron_schedule_revision(starts timestamptz, ends timestamptz, opens timestamptz, closes timestamptz)
-RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path=pg_catalog,pg_temp AS $$
- SELECT extract(epoch FROM starts)::text || '/' || extract(epoch FROM ends)::text || '/' ||
-        coalesce(extract(epoch FROM opens)::text,'-') || '/' || coalesce(extract(epoch FROM closes)::text,'-')
-$$;
-GRANT EXECUTE ON FUNCTION public.tekron_schedule_revision(timestamptz,timestamptz,timestamptz,timestamptz) TO nst_app;
-
--- Private eligibility set shared by preview and issuance. Never expose names to the application.
-CREATE OR REPLACE FUNCTION public.tekron_pending_participation(p_event_id uuid)
-RETURNS TABLE(user_id uuid, full_name text)
-LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
- SELECT eligible.user_id, eligible.full_name::text FROM (
-    SELECT DISTINCT u.id AS user_id, u.full_name
-    FROM public.check_ins ci
-    JOIN public.event_registrations r
-      ON r.id = ci.registration_id
-     AND r.registration_status = 'REGISTERED'
-     AND r.deleted_at IS NULL
-    JOIN public.users u
-      ON u.id = ci.user_id
-     AND u.deleted_at IS NULL
-    WHERE ci.event_id = p_event_id
-
-    UNION
-
-    SELECT DISTINCT u.id AS user_id, u.full_name
-    FROM public.hackathon_campuses hc
-    JOIN public.hackathon_submissions hs
-      ON hs.campus_id = hc.id
-     AND hs.round = 'ROUND_1_PPT'
-     AND hs.status IN ('SUBMITTED', 'LOCKED', 'LATE')
-    JOIN public.event_registrations r
-      ON r.event_id = hc.event_id
-     AND r.team_id = hs.team_id
-     AND r.registration_status = 'REGISTERED'
-     AND r.deleted_at IS NULL
-    JOIN public.users u
-      ON u.id = r.user_id
-     AND u.deleted_at IS NULL
-    WHERE hc.event_id = p_event_id
- ) eligible
- WHERE NOT EXISTS (SELECT FROM public.certificates cert WHERE cert.event_id=p_event_id
-   AND cert.user_id=eligible.user_id AND cert.kind='PARTICIPATION')
-$$;
-REVOKE ALL ON FUNCTION public.tekron_pending_participation(uuid) FROM PUBLIC, nst_app;
-
-CREATE OR REPLACE FUNCTION public.tekron_participation_preview(ev uuid)
-RETURNS integer LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
- SELECT CASE WHEN public.tekron_event_lead(ev) THEN
-   (SELECT count(*)::integer FROM public.tekron_pending_participation(ev)) END
-$$;
-REVOKE ALL ON FUNCTION public.tekron_participation_preview(uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.tekron_participation_preview(uuid) TO nst_app;
-
--- Allow hackathon participation certificates to be issued to every registered
--- team member whose team submitted at least Round 1 PPT (SUBMITTED, LOCKED, or LATE),
--- even when Round 1 is online and participants were not physically checked in.
-CREATE OR REPLACE FUNCTION public.tekron_issue_participation_certificates(
-  p_event_id uuid,
-  p_actor_id uuid,
-  p_ip_address text DEFAULT ''::text
-)
- RETURNS integer
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'pg_catalog', 'pg_temp'
-AS $function$
-DECLARE
-  v_actor_id uuid;
-  v_cert_enabled boolean;
-  v_end_time timestamptz;
-  v_is_hackathon boolean := false;
-  v_issued integer := 0;
-BEGIN
-  v_actor_id := public.current_user_id();
-  IF v_actor_id IS NULL THEN
-    RAISE EXCEPTION 'UNAUTHORIZED' USING ERRCODE = '42501';
-  END IF;
-
-  IF p_actor_id IS NOT NULL AND p_actor_id IS DISTINCT FROM v_actor_id THEN
-    RAISE EXCEPTION 'ACTOR_MISMATCH' USING ERRCODE = '42501';
-  END IF;
-
-  IF NOT public.tekron_event_lead(p_event_id) THEN
-    RAISE EXCEPTION 'FORBIDDEN' USING ERRCODE = '42501';
-  END IF;
-
-  SELECT e.cert_enabled, e.end_time
-    INTO v_cert_enabled, v_end_time
-  FROM public.events e
-  WHERE e.id = p_event_id
-    AND e.deleted_at IS NULL
-  FOR SHARE;
-
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'EVENT_NOT_FOUND' USING ERRCODE = 'P0002';
-  END IF;
-
-  IF NOT v_cert_enabled THEN
-    RAISE EXCEPTION 'CERTIFICATES_DISABLED' USING ERRCODE = 'U0060';
-  END IF;
-
-  IF clock_timestamp() < v_end_time THEN
-    RAISE EXCEPTION 'EVENT_NOT_ENDED' USING ERRCODE = 'U0061';
-  END IF;
-
-  SELECT EXISTS (
-    SELECT 1 FROM public.hackathon_campuses hc WHERE hc.event_id = p_event_id
-  ) INTO v_is_hackathon;
-
-  INSERT INTO public.certificates (id, event_id, user_id, kind, name_snapshot, issued_at)
-  SELECT gen_random_uuid(), p_event_id, eligible.user_id, 'PARTICIPATION', eligible.full_name, clock_timestamp()
-  FROM public.tekron_pending_participation(p_event_id) eligible
-  ON CONFLICT (event_id, user_id, kind) DO NOTHING;
-
-  GET DIAGNOSTICS v_issued = ROW_COUNT;
-
-  IF v_issued > 0 THEN
-    INSERT INTO public.audit_logs (
-      actor_id,
-      action,
-      entity_type,
-      entity_id,
-      new_state,
-      ip_address
-    ) VALUES (
-      v_actor_id,
-      'CERTIFICATES_ISSUED',
-      'TEKRON_EVENT',
-      p_event_id,
-      jsonb_build_object(
-        'issued', v_issued,
-        'kind', 'PARTICIPATION',
-        'includesHackathonPpt', v_is_hackathon
-      ),
-      NULLIF(btrim(p_ip_address), '')
-    );
-  END IF;
-
-  RETURN v_issued;
-END;
-$function$;
-
-REVOKE ALL ON FUNCTION public.tekron_issue_participation_certificates(uuid, uuid, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.tekron_issue_participation_certificates(uuid, uuid, text) TO nst_app;
-
--- Resolve only the email already on an authorized roster write. User profile
--- visibility must not affect whether an invited account receives its duties.
-CREATE OR REPLACE FUNCTION public.tekron_bind_active_member()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-BEGIN
-  IF NEW.active AND NEW.user_id IS NULL THEN
-    SELECT u.id INTO NEW.user_id FROM public.users u
-    WHERE lower(u.email)=lower(NEW.email) AND u.deleted_at IS NULL
-    ORDER BY u.id LIMIT 1;
-  END IF;
-  RETURN NEW;
-END;
-$$;
-REVOKE ALL ON FUNCTION public.tekron_bind_active_member() FROM PUBLIC, nst_app;
-CREATE TRIGGER tekron_bind_active_member BEFORE INSERT OR UPDATE OF active ON public.fest_members
-FOR EACH ROW EXECUTE FUNCTION public.tekron_bind_active_member();
-
--- Hackathon lifecycle
--- Coordinate invitations, admission and final handover across all service instances.
-ALTER TABLE public.hackathon_team_meta ADD COLUMN reserve_until timestamptz;
-
-CREATE FUNCTION public.hackathon_entry_allowed(ev uuid,reg uuid) RETURNS boolean
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
- SELECT NOT EXISTS(SELECT FROM public.hackathon_campuses WHERE event_id=ev)
- OR EXISTS(SELECT FROM public.hackathon_campuses c JOIN public.hackathon_editions e ON e.id=c.edition_id
- JOIN public.event_registrations r ON r.event_id=c.event_id
- JOIN public.teams t ON t.id=r.team_id AND t.event_id=r.event_id AND t.deleted_at IS NULL
- JOIN public.hackathon_team_meta m ON m.team_id=t.id AND m.campus_id=c.id AND m.edition_id=e.id
- WHERE c.event_id=ev AND e.status='ACTIVE' AND r.id=reg AND r.deleted_at IS NULL AND r.registration_status='REGISTERED'
- AND c.current_phase IN ('CHECKIN','OPENING','PS_BRIEFING','HACKING','FINAL_SUBMISSION','DEMOS','JUDGING')
- AND m.track_status IN ('R2_CONFIRMED','R2_CHECKED_IN','FINAL_SUBMITTED','WINNER'));
-$$;
-REVOKE ALL ON FUNCTION public.hackathon_entry_allowed(uuid,uuid) FROM PUBLIC;
-
-CREATE FUNCTION public.hackathon_guard_checkin() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-BEGIN
- IF NOT public.hackathon_entry_allowed(NEW.event_id,NEW.registration_id) THEN
-   RAISE EXCEPTION 'Check campus phase, registration and confirmed RSVP' USING ERRCODE='23514';
- END IF;
- RETURN NEW;
-END $$;
-CREATE TRIGGER hackathon_guard_checkin BEFORE INSERT ON public.check_ins
-FOR EACH ROW EXECUTE FUNCTION public.hackathon_guard_checkin();
-
-CREATE OR REPLACE FUNCTION public.tekron_gate_admit(ev uuid, reg uuid, via public."CheckInMethod", device text, memo text) RETURNS TABLE(id uuid, server_time timestamp with time zone)
-    LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO 'pg_catalog', 'pg_temp'
-    AS $$
-DECLARE
-  actor uuid := public.current_user_id();
-  participant uuid;
-  award boolean;
-BEGIN
-  IF public.tekron_gate_allowed(ev,'scan') AND NOT public.hackathon_entry_allowed(ev,reg) THEN
-    RAISE EXCEPTION 'Hackathon seat not confirmed' USING ERRCODE='P1003';
-  END IF;
-  SELECT r.user_id,e.award_participation_points INTO participant,award
-    FROM public.event_registrations r JOIN public.events e ON r.event_id=e.id
-    WHERE r.id=reg AND r.event_id=ev AND r.user_id<>actor AND r.registration_status='REGISTERED'
-      AND r.deleted_at IS NULL AND r.checked_in_at IS NULL AND e.state='PUBLISHED'
-      AND e.fest_visibility='PUBLISHED' AND clock_timestamp()>=e.start_time-interval '1 hour'
-      AND clock_timestamp()<e.end_time AND public.tekron_gate_allowed(ev,'scan')
-    FOR UPDATE OF r;
-  IF NOT FOUND THEN RETURN; END IF;
-  INSERT INTO public.check_ins AS ci (event_id,user_id,registration_id,method,by_user_id,device_id,note)
-    VALUES (ev,participant,reg,via,actor,device,memo)
-    ON CONFLICT (event_id,user_id) DO NOTHING RETURNING ci.id,ci.server_time INTO id,server_time;
-  IF NOT FOUND THEN RETURN; END IF;
-  UPDATE public.event_registrations r SET checked_in_at=server_time WHERE r.id=reg;
-  IF award THEN
-    INSERT INTO public.points_ledger (event_id,user_id,source,points)
-      VALUES (ev,participant,'PARTICIPATION',1) ON CONFLICT (event_id,user_id,source) DO NOTHING;
-  END IF;
-  INSERT INTO public.audit_logs(actor_id,action,entity_type,entity_id,new_state)
-    VALUES(actor,'CHECK_IN_CREATED','CHECK_IN',id,jsonb_build_object('registrationId',reg,'method',via));
-  RETURN NEXT;
-END
-$$;
-
-CREATE OR REPLACE FUNCTION public.tekron_gate_claim(ev uuid, reg uuid) RETURNS boolean
-    LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO 'pg_catalog', 'pg_temp'
-    AS $$
-DECLARE actor uuid := public.current_user_id();
-BEGIN
-  UPDATE public.event_registrations r SET swag_claimed_at=clock_timestamp()
-    WHERE public.hackathon_entry_allowed(ev,reg) AND r.id=reg AND r.event_id=ev AND r.user_id<>actor AND r.registration_status='REGISTERED'
-      AND r.deleted_at IS NULL AND r.swag_claimed_at IS NULL AND r.checked_in_at IS NOT NULL
-      AND EXISTS (SELECT FROM public.check_ins ci WHERE ci.registration_id=reg AND ci.event_id=ev AND ci.user_id=r.user_id)
-      AND public.tekron_gate_allowed(ev,'swag');
-  IF NOT FOUND THEN RETURN false; END IF;
-  INSERT INTO public.audit_logs(actor_id,action,entity_type,entity_id)
-    VALUES(actor,'SWAG_CLAIMED','EVENT_REGISTRATION',reg);
-  RETURN true;
-END
-$$;
-
-CREATE OR REPLACE FUNCTION public.hackathon_ticket(cid uuid,token text) RETURNS TABLE(reg_id uuid,attendee text)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
- SELECT r.id,u.full_name FROM public.event_registrations r JOIN public.users u ON u.id=r.user_id
- JOIN public.hackathon_campuses c ON c.event_id=r.event_id
- WHERE public.hackathon_entry_allowed(r.event_id,r.id) AND r.checked_in_at IS NOT NULL AND c.id=cid AND r.ticket_token=token AND r.deleted_at IS NULL AND r.registration_status='REGISTERED'
- AND public.hackathon_scope(cid,ARRAY['HEAD','SUBHEAD','VOLUNTEER']);
-$$;
-
-CREATE OR REPLACE FUNCTION public.hackathon_public_winners(p_slug text)
-RETURNS TABLE(code text,display_name text,team_id uuid,team_name text,placement integer,label text,prize_note text,published_at timestamptz)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
- SELECT c.code,c.display_name,t.id,t.name,fre.placement,coalesce(fre.label,''),coalesce(fre.prize_note,''),fr.published_at
- FROM public.hackathon_editions e JOIN public.hackathon_campuses c ON c.edition_id=e.id
- JOIN public.events ev ON ev.id=c.event_id AND ev.deleted_at IS NULL AND ev.fest_visibility='PUBLISHED'
- JOIN public.fest_results fr ON fr.event_id=c.event_id AND fr.kind='FINAL' AND fr.status='PUBLISHED'
- JOIN public.fest_result_entries fre ON fre.result_id=fr.id JOIN public.teams t ON t.id=fre.team_id AND t.event_id=c.event_id
- WHERE e.slug=p_slug AND e.status IN ('ACTIVE','ARCHIVED') AND t.deleted_at IS NULL ORDER BY c.sort_order,fre.placement NULLS LAST;
-$$;
-
-CREATE OR REPLACE FUNCTION public.hackathon_register() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-DECLARE c public.hackathon_campuses%ROWTYPE;
-BEGIN
-  IF TG_OP='UPDATE' AND (NEW.event_id,NEW.user_id,NEW.team_id,NEW.deleted_at,NEW.registration_status)
-    IS NOT DISTINCT FROM (OLD.event_id,OLD.user_id,OLD.team_id,OLD.deleted_at,OLD.registration_status) THEN
-    RETURN NEW;
-  END IF;
-  IF TG_OP='UPDATE' AND (NEW.deleted_at IS NOT NULL OR NEW.team_id IS NULL
-    OR NEW.registration_status NOT IN ('REGISTERED','PENDING_PAYMENT','WAITLISTED')
-    OR (OLD.event_id,OLD.user_id) IS DISTINCT FROM (NEW.event_id,NEW.user_id)) THEN
-    DELETE FROM public.hackathon_participants WHERE registration_id=OLD.id;
-  END IF;
-  IF NEW.deleted_at IS NULL AND NEW.team_id IS NOT NULL
-     AND NEW.registration_status IN ('REGISTERED','PENDING_PAYMENT','WAITLISTED') THEN
-    SELECT * INTO c FROM public.hackathon_campuses WHERE event_id=NEW.event_id;
-    IF FOUND THEN
-      IF (TG_OP='INSERT' OR OLD.deleted_at IS NOT NULL OR OLD.team_id IS DISTINCT FROM NEW.team_id
-          OR OLD.registration_status NOT IN ('REGISTERED','PENDING_PAYMENT','WAITLISTED'))
-         AND NOT EXISTS(SELECT FROM public.hackathon_editions e WHERE e.id=c.edition_id AND e.status='ACTIVE'
-           AND (e.reg_opens_at IS NULL OR now()>=e.reg_opens_at) AND (e.reg_closes_at IS NULL OR now()<e.reg_closes_at)
-           AND c.current_phase IN ('REGISTRATION','R1_SUBMISSION')) THEN
-        RAISE EXCEPTION 'Hackathon registration is closed' USING ERRCODE='23514';
-      END IF;
-      IF NOT EXISTS (SELECT FROM public.teams WHERE id=NEW.team_id AND event_id=c.event_id AND deleted_at IS NULL) THEN
-        RAISE EXCEPTION 'Team outside campus' USING ERRCODE='23514';
-      END IF;
-      PERFORM pg_advisory_xact_lock(hashtextextended(NEW.user_id::text,1));
-      IF EXISTS (SELECT FROM public.hackathon_judge_assignments WHERE edition_id=c.edition_id AND user_id=NEW.user_id AND active) THEN
-        RAISE EXCEPTION 'Judge cannot compete' USING ERRCODE='23505';
-      END IF;
-      INSERT INTO public.hackathon_participants(edition_id,campus_id,user_id,registration_id)
-      VALUES(c.edition_id,c.id,NEW.user_id,NEW.id)
-      ON CONFLICT(registration_id) DO NOTHING;
-    END IF;
-  END IF;
-  RETURN NEW;
-END $$;
-
-CREATE OR REPLACE FUNCTION public.hackathon_result_change() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-DECLARE c public.hackathon_campuses%ROWTYPE;
-BEGIN
- SELECT * INTO c FROM public.hackathon_campuses WHERE event_id=NEW.event_id;
- IF NOT FOUND OR NEW.status=OLD.status THEN RETURN NEW; END IF;
- IF NOT EXISTS (SELECT FROM public.hackathon_editions WHERE id=c.edition_id AND status='ACTIVE') THEN
-   RAISE EXCEPTION 'Edition is not active' USING ERRCODE='23514';
- END IF;
- IF NEW.status='PUBLISHED' THEN
-   IF NEW.kind='FINAL' AND (c.current_phase NOT IN ('DEMOS','JUDGING') OR
-      (SELECT count(*) FROM public.fest_result_entries WHERE result_id=NEW.id)<>1 OR
-      NOT EXISTS(SELECT FROM public.fest_result_entries WHERE result_id=NEW.id AND placement=1)) THEN
-     RAISE EXCEPTION 'One first-place winner required per campus' USING ERRCODE='23514';
-   END IF;
-   IF NEW.kind='SHORTLIST' AND (c.current_phase<>'R1_EVAL' OR
-      (SELECT count(*) FROM public.fest_result_entries WHERE result_id=NEW.id)+
-      (SELECT count(*) FROM public.hackathon_team_meta WHERE campus_id=c.id AND direct_entry_approved_at IS NOT NULL)>c.shortlist_target_max OR
-      EXISTS(SELECT FROM public.fest_result_entries x JOIN public.hackathon_team_meta m ON m.team_id=x.team_id
-        WHERE x.result_id=NEW.id AND m.direct_entry_approved_at IS NOT NULL)) THEN
-     RAISE EXCEPTION 'Invalid shortlist phase or capacity' USING ERRCODE='23514';
-   END IF;
-   -- A review may have been reopened and resubmitted after promotion.
-   IF EXISTS (SELECT FROM public.hackathon_evaluations v WHERE v.campus_id=c.id
-              AND v.round=CASE WHEN NEW.kind='FINAL' THEN 'ROUND_2_FINAL' ELSE 'ROUND_1_PPT' END
-              AND v.updated_at>OLD.updated_at AND v.status IN ('SUBMITTED','LOCKED')) THEN
-     RAISE EXCEPTION 'Scores changed after promotion' USING ERRCODE='23514';
-   END IF;
-   IF NOT public.hackathon_ready(c.id,CASE WHEN NEW.kind='FINAL' THEN 'ROUND_2_FINAL' ELSE 'ROUND_1_PPT' END)
-   OR EXISTS(SELECT FROM public.fest_result_entries x WHERE x.result_id=NEW.id AND
-      (SELECT count(*) FROM public.hackathon_evaluations v JOIN public.hackathon_judge_team_assignments j
-       ON j.team_id=v.team_id AND j.round=v.round AND j.judge_user_id=v.judge_user_id
-       WHERE v.team_id=x.team_id AND v.campus_id=c.id AND v.status IN ('SUBMITTED','LOCKED')
-       AND v.round=CASE WHEN NEW.kind='FINAL' THEN 'ROUND_2_FINAL' ELSE 'ROUND_1_PPT' END
-       AND public.hackathon_valid_review(j.assignment_id) AND NOT j.excluded_due_to_coi
-       AND public.hackathon_team_eligible(v.team_id,v.round) AND v.weighted_total IS NOT NULL
-       AND EXISTS (SELECT FROM public.hackathon_submissions s WHERE s.team_id=v.team_id AND s.round=v.round
-         AND s.campus_id=c.id AND s.status IN ('SUBMITTED','LOCKED','LATE')))<2) THEN
-     RAISE EXCEPTION 'Incomplete or ineligible hackathon scores' USING ERRCODE='23514';
-   END IF;
-   IF NOT EXISTS(SELECT FROM public.fest_result_entries WHERE result_id=NEW.id)
-   OR EXISTS(SELECT FROM public.fest_result_entries x LEFT JOIN public.teams t ON t.id=x.team_id AND t.event_id=c.event_id AND t.deleted_at IS NULL
-     WHERE x.result_id=NEW.id AND (t.id IS NULL OR x.user_id IS NOT NULL))
-   OR EXISTS(SELECT FROM public.fest_result_entries WHERE result_id=NEW.id GROUP BY team_id HAVING count(*)>1) THEN
-     RAISE EXCEPTION 'Invalid hackathon result entries' USING ERRCODE='23514';
-   END IF;
-   INSERT INTO public.hackathon_team_meta(team_id,campus_id,edition_id,track_status)
-   SELECT x.team_id,c.id,c.edition_id,CASE WHEN NEW.kind='FINAL' THEN 'WINNER' ELSE 'SHORTLISTED' END
-   FROM public.fest_result_entries x WHERE x.result_id=NEW.id
-   ON CONFLICT(team_id) DO UPDATE SET track_status=excluded.track_status,updated_at=now();
-   IF NEW.kind='FINAL' THEN
-     INSERT INTO public.hackathon_winner_logistics(edition_id,campus_id,team_id,accommodation_required,accommodation_status)
-     SELECT c.edition_id,c.id,x.team_id,c.is_outstation,CASE WHEN c.is_outstation THEN 'PENDING' ELSE 'N_A' END
-     FROM public.fest_result_entries x WHERE x.result_id=NEW.id ON CONFLICT(team_id) DO NOTHING;
-   END IF;
-   INSERT INTO public.notifications(id,user_id,title,body,type,metadata,idempotency_key)
-   SELECT gen_random_uuid(),r.user_id,CASE WHEN NEW.kind='FINAL' THEN 'Campus result published' ELSE 'Round 1 decision' END,
-     CASE WHEN NEW.kind='FINAL' THEN 'The campus result is available. Check your team hub for next steps.'
-     WHEN m.track_status IN ('SHORTLISTED','BYPASSED_DIRECT') THEN 'Your team has a Round 2 invitation. Confirm attendance in the team hub when RSVP opens.'
-     ELSE 'Your team was not selected in this shortlist. Check the hub for any reserve offer.' END,
-     'TEKRON_HACKATHON',jsonb_build_object('schema_version',1,'routing',jsonb_build_object('target','/tekron/hackathon/me?edition='||e.slug)),
-     'hack-result:'||NEW.id::text||':'||NEW.published_at::text||':'||r.user_id::text
-   FROM public.event_registrations r JOIN public.hackathon_editions e ON e.id=c.edition_id
-   LEFT JOIN public.hackathon_team_meta m ON m.team_id=r.team_id AND m.campus_id=c.id
-   WHERE r.event_id=c.event_id AND r.registration_status='REGISTERED' AND r.deleted_at IS NULL;
- ELSIF OLD.status='PUBLISHED' THEN
-   PERFORM 1 FROM public.hackathon_winner_logistics WHERE campus_id=c.id FOR UPDATE;
-   IF NEW.kind='FINAL' AND EXISTS(SELECT FROM public.hackathon_winner_logistics WHERE campus_id=c.id AND
-     (locked_at IS NOT NULL OR tekron_pass_status='ISSUED' OR accommodation_status='CONFIRMED' OR travel_status IN ('BOOKED','CONFIRMED'))) THEN
-      RAISE EXCEPTION 'Cannot withdraw fulfilled awards' USING ERRCODE='23514';
-   END IF;
-   IF NEW.kind='SHORTLIST' THEN
-     IF c.current_phase NOT IN ('R1_EVAL','SHORTLISTED') THEN
-       RAISE EXCEPTION 'Admission roster is frozen' USING ERRCODE='23514';
-     END IF;
-     UPDATE public.hackathon_team_meta SET track_status='R1_SUBMITTED',reserve_until=NULL,r2_confirmed_at=NULL,r2_confirmed_by=NULL,updated_at=now()
-       WHERE campus_id=c.id AND direct_entry_approved_at IS NULL AND track_status IN ('SHORTLISTED','R2_CONFIRMED','R2_DECLINED','WAITLISTED');
-     UPDATE public.hackathon_campuses SET current_phase='R1_EVAL',phase_started_at=now(),phase_ends_at=NULL WHERE id=c.id;
-   ELSIF c.current_phase='COMPLETED' THEN
-     UPDATE public.hackathon_campuses SET current_phase='JUDGING',phase_started_at=now(),phase_ends_at=NULL WHERE id=c.id;
-   END IF;
-   UPDATE public.hackathon_team_meta SET track_status=CASE WHEN NEW.kind='FINAL' THEN 'FINAL_SUBMITTED' ELSE 'R1_SUBMITTED' END,
-     updated_at=now() WHERE campus_id=c.id AND team_id IN (SELECT team_id FROM public.fest_result_entries WHERE result_id=NEW.id)
-     AND ((NEW.kind='FINAL' AND track_status='WINNER') OR (NEW.kind='SHORTLIST' AND track_status IN ('SHORTLISTED','R2_CONFIRMED','R2_DECLINED')));
- END IF;
- RETURN NEW;
-END $$;
-
-CREATE FUNCTION public.hackathon_award_ready(tid uuid) RETURNS boolean
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
- SELECT EXISTS(SELECT FROM public.hackathon_team_meta m JOIN public.hackathon_editions e ON e.id=m.edition_id
- JOIN public.hackathon_campuses c ON c.id=m.campus_id JOIN public.fest_results f ON f.event_id=c.event_id
- WHERE m.team_id=tid AND m.track_status='WINNER' AND e.status='ACTIVE' AND f.kind='FINAL' AND f.status='PUBLISHED'
- AND now()>=f.published_at+make_interval(mins=>e.appeal_window_minutes)
- AND NOT EXISTS(SELECT FROM public.hackathon_appeals a WHERE a.campus_id=c.id AND a.status IN ('OPEN','REVIEWING'))
- AND public.hackathon_scope(c.id,ARRAY['HEAD']));
-$$;
-REVOKE ALL ON FUNCTION public.hackathon_award_ready(uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.hackathon_award_ready(uuid) TO nst_app;
-
-CREATE FUNCTION public.hackathon_guard_handover() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-BEGIN
- IF NOT EXISTS(SELECT FROM public.fest_results f JOIN public.hackathon_campuses c ON c.event_id=f.event_id WHERE f.id=NEW.result_id) THEN RETURN NEW; END IF;
- IF NOT NEW.prize_handed_over OR NOT public.hackathon_award_ready(NEW.team_id)
- OR NOT EXISTS(SELECT FROM public.fest_results WHERE id=NEW.result_id AND kind='FINAL' AND status='PUBLISHED') THEN
-   RAISE EXCEPTION 'Handover requires settled final awards' USING ERRCODE='23514';
- END IF;
- UPDATE public.hackathon_winner_logistics SET locked_at=now(),updated_at=now()
- WHERE team_id=NEW.team_id AND verification_status='VERIFIED' AND tekron_pass_status='ISSUED'
- AND (NOT accommodation_required OR accommodation_status IN ('CONFIRMED','CANCELLED')) AND locked_at IS NULL;
- IF NOT FOUND THEN RAISE EXCEPTION 'Check winner documents, passes and accommodation' USING ERRCODE='23514'; END IF;
- RETURN NEW;
-END $$;
-CREATE TRIGGER hackathon_guard_handover BEFORE UPDATE OF prize_handed_over ON public.fest_result_entries
-FOR EACH ROW WHEN (NEW.prize_handed_over IS DISTINCT FROM OLD.prize_handed_over) EXECUTE FUNCTION public.hackathon_guard_handover();
-
--- Add zero-touch schedule automation toggle on hackathon editions.
-ALTER TABLE public.hackathon_editions
-  ADD COLUMN IF NOT EXISTS auto_advance boolean NOT NULL DEFAULT true;
-
-CREATE FUNCTION public.tekron_publish_registration() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-BEGIN
- IF NEW.slug='nst-tekron-2027-agentic-ai' AND NEW.status='ACTIVE' AND NEW.reg_opens_at < NEW.reg_closes_at THEN
-  UPDATE public.events ev SET registration_start_time=NEW.reg_opens_at,registration_end_time=NEW.reg_closes_at,
-    registration_state=CASE WHEN ev.registration_state='SCHEDULED' AND now()>=NEW.reg_opens_at AND now()<NEW.reg_closes_at THEN 'OPEN' WHEN ev.registration_state='OPEN' AND now()<NEW.reg_opens_at THEN 'SCHEDULED' ELSE ev.registration_state END,updated_at=now()
-  FROM public.hackathon_campuses c
-  WHERE c.edition_id=NEW.id AND c.event_id=ev.id AND ev.fest_id=NEW.fest_id AND ev.deleted_at IS NULL
-    AND c.code IN ('ru','rishihood','delhi','blr','bangalore','bengaluru','hyd','hyderabad')
-    AND (ev.registration_start_time IS DISTINCT FROM NEW.reg_opens_at OR ev.registration_end_time IS DISTINCT FROM NEW.reg_closes_at OR ev.registration_state='SCHEDULED');
- END IF;
- RETURN NEW;
-END $$;
-CREATE TRIGGER tekron_publish_registration AFTER UPDATE OF status,reg_opens_at,reg_closes_at ON public.hackathon_editions
-FOR EACH ROW EXECUTE FUNCTION public.tekron_publish_registration();
-
--- The worker needs only the schedule, the submission state and the timer columns.
-GRANT SELECT(id,status,auto_advance,reg_opens_at,reg_closes_at,r1_opens_at,r1_closes_at,r1_eval_opens_at)
- ON public.hackathon_editions TO nst_worker;
-CREATE POLICY worker_hack_editions ON public.hackathon_editions FOR SELECT TO nst_worker USING (status='ACTIVE' AND auto_advance);
-GRANT SELECT(id,event_id,edition_id,current_phase,hackathon_starts_at,hackathon_ends_at,phase_ends_at),
- UPDATE(current_phase,phase_started_at,phase_ends_at,updated_at) ON public.hackathon_campuses TO nst_worker;
-CREATE POLICY worker_hack_campuses ON public.hackathon_campuses FOR SELECT TO nst_worker
- USING (EXISTS(SELECT e.id FROM public.hackathon_editions e WHERE e.id=edition_id));
-CREATE POLICY worker_hack_timers ON public.hackathon_campuses FOR UPDATE TO nst_worker
- USING (EXISTS(SELECT e.id FROM public.hackathon_editions e WHERE e.id=edition_id));
-GRANT SELECT(campus_id,round,status,late_allowed_until,locked_at), UPDATE(status,locked_at,updated_at) ON public.hackathon_submissions TO nst_worker;
-CREATE POLICY worker_hack_submissions ON public.hackathon_submissions FOR SELECT TO nst_worker
- USING (EXISTS(SELECT c.id FROM public.hackathon_campuses c WHERE c.id=campus_id));
-CREATE POLICY worker_hack_locks ON public.hackathon_submissions FOR UPDATE TO nst_worker
- USING (status='SUBMITTED' AND EXISTS(SELECT c.id FROM public.hackathon_campuses c WHERE c.id=campus_id))
- WITH CHECK (status='LOCKED' AND EXISTS(SELECT c.id FROM public.hackathon_campuses c WHERE c.id=campus_id));
-GRANT UPDATE(registration_start_time,registration_end_time,registration_state,updated_at) ON public.events TO nst_worker;
-CREATE POLICY worker_hack_schedule ON public.events FOR UPDATE TO nst_worker
- USING (EXISTS(SELECT c.id FROM public.hackathon_campuses c WHERE c.event_id=events.id));

@@ -508,7 +508,8 @@ func (h *Handler) updateEdition(w http.ResponseWriter, r *http.Request) {
 		if err := tx.QueryRow(ctx, `SELECT status FROM hackathon_editions WHERE id=$1 FOR UPDATE`, editionID).Scan(&previous); err != nil {
 			return err
 		}
-		if previous == "ARCHIVED" || (body.Status != nil && *body.Status != previous && !(previous == "DRAFT" && *body.Status == "ACTIVE" || previous == "ACTIVE" && *body.Status == "ARCHIVED")) {
+		validTransition := (previous == "DRAFT" && *body.Status == "ACTIVE") || (previous == "ACTIVE" && *body.Status == "ARCHIVED")
+		if previous == "ARCHIVED" || (body.Status != nil && *body.Status != previous && !validTransition) {
 			return httputil.Conflict("EDITION_STATE", "Refresh the edition before changing status")
 		}
 		_, uErr := tx.Exec(ctx, `

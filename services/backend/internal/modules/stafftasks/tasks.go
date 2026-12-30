@@ -472,6 +472,10 @@ func (h *Handler) createTask(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		stepsJSON, err := json.Marshal(steps)
+		if err != nil {
+			return err
+		}
 		var prerequisite *uuid.UUID
 		if body.Dependency != "" {
 			prerequisite, err = validateDependency(ctx, tx, f.ID, uuid.Nil, targetDept, body.Dependency)
@@ -481,9 +485,9 @@ func (h *Handler) createTask(w http.ResponseWriter, r *http.Request) {
 		}
 		row := tx.QueryRow(ctx, `
  INSERT INTO staff_tasks (fest_id, title, description, status, priority, created_by, assigned_to, department_id, event_id, location, due_at,checklist,depends_on)
-			VALUES ($1, $2, $3, 'OPEN', $4, $5, $6, $7, $8, $9, $10,$11,$12)
+			VALUES ($1, $2, $3, 'OPEN', $4, $5, $6, $7, $8, $9, $10,$11::jsonb,$12)
 			RETURNING id
-		`, f.ID, title, strings.TrimSpace(body.Description), priority, uid, assigneeID, targetDept, eventID, body.Location, body.DueAt, steps, prerequisite)
+		`, f.ID, title, strings.TrimSpace(body.Description), priority, uid, assigneeID, targetDept, eventID, body.Location, body.DueAt, string(stepsJSON), prerequisite)
 		var newID uuid.UUID
 		if err := row.Scan(&newID); err != nil {
 			return err
@@ -648,12 +652,16 @@ func (h *Handler) updateTask(w http.ResponseWriter, r *http.Request) {
 		if body.DueAt != nil {
 			newDue = body.DueAt
 		}
+		stepsJSON, mErr := json.Marshal(steps)
+		if mErr != nil {
+			return mErr
+		}
 		if _, uErr := tx.Exec(ctx, `
 			UPDATE staff_tasks
-			SET title = $2, description = $3, priority = $4, location = $5, due_at = $6,checklist=$7,depends_on=$8,
+			SET title = $2, description = $3, priority = $4, location = $5, due_at = $6,checklist=$7::jsonb,depends_on=$8,
 			    version = version + 1, updated_at = NOW()
 			WHERE id = $1
-		`, taskID, newTitle, newDesc, newPrio, newLoc, newDue, steps, prerequisite); uErr != nil {
+		`, taskID, newTitle, newDesc, newPrio, newLoc, newDue, string(stepsJSON), prerequisite); uErr != nil {
 			return uErr
 		}
 		actorRole, _ := primaryRoleForFest(subj, festID)
@@ -854,7 +862,11 @@ func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request) {
 				return httputil.BadRequest("Choose a current item on an open task")
 			}
 			steps[idx].Done = !steps[idx].Done
-			if _, err := tx.Exec(ctx, `UPDATE staff_tasks SET checklist=$2,version=version+1,updated_at=now() WHERE id=$1`, taskID, steps); err != nil {
+			stepsJSON, mErr := json.Marshal(steps)
+			if mErr != nil {
+				return mErr
+			}
+			if _, err := tx.Exec(ctx, `UPDATE staff_tasks SET checklist=$2::jsonb,version=version+1,updated_at=now() WHERE id=$1`, taskID, string(stepsJSON)); err != nil {
 				return err
 			}
 			role, _ := primaryRoleForFest(subj, festID)

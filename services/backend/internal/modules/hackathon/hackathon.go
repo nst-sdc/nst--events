@@ -24,8 +24,10 @@ import (
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/judging"
 )
 
+// Handler serves public, participant, mentor, rep, and staff hackathon endpoints.
 type Handler struct{ pool *database.AppPool }
 
+// NewHandler constructs a hackathon HTTP handler backed by pool.
 func NewHandler(pool *database.AppPool) *Handler { return &Handler{pool: pool} }
 
 // MountRoutes registers public, participant, mentor, rep, and central/campus staff routes under /v1.
@@ -104,12 +106,12 @@ func ValidateHTTPSURL(raw string, required bool) (string, error) {
 	return u.String(), nil
 }
 
-func (h *Handler) requireCap(ctx context.Context, tx pgx.Tx, userID, festID uuid.UUID, deptID *uuid.UUID, cap festauthz.Capability) error {
+func (h *Handler) requireCap(ctx context.Context, tx pgx.Tx, userID, festID uuid.UUID, deptID *uuid.UUID, capability festauthz.Capability) error {
 	subj, err := festauthz.LoadSubject(ctx, tx, userID)
 	if err != nil {
 		return err
 	}
-	if !festauthz.Allow(subj, cap, festauthz.Target{FestID: festID, DepartmentID: deptID}) {
+	if !festauthz.Allow(subj, capability, festauthz.Target{FestID: festID, DepartmentID: deptID}) {
 		return httputil.Forbidden("Insufficient permissions for this hackathon action")
 	}
 	return nil
@@ -875,7 +877,7 @@ func (w submissionWindow) validate(now time.Time, round string) error {
 		(w.status != "R2_CONFIRMED" && w.status != "R2_CHECKED_IN") || !w.checkedIn {
 		return httputil.Conflict("NOT_ELIGIBLE", "Round 2 requires a qualified, checked-in team during hack day")
 	}
-	if w.closes != nil && !now.Before(*w.closes) && !(round == "ROUND_1_PPT" && w.allowLate) && (w.override == nil || !now.Before(*w.override)) {
+	if w.closes != nil && !now.Before(*w.closes) && (round != "ROUND_1_PPT" || !w.allowLate) && (w.override == nil || !now.Before(*w.override)) {
 		return httputil.Conflict("DEADLINE_PASSED", "Submission deadline has passed")
 	}
 	return nil

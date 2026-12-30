@@ -331,7 +331,7 @@ func TestEventStaffAuthorizationAndRLSIntegration(t *testing.T) {
 	if _, err := rawPool.Exec(ctx, `INSERT INTO fest_members(fest_id,email,fest_role,active) VALUES($1,$2,'VOLUNTEER',false)`, festID, email); err != nil {
 		t.Fatal(err)
 	}
-	reactivate := httptest.NewRequest(http.MethodPost, "/staff/roster", strings.NewReader(`{"festId":"`+festID.String()+`","email":"`+email+`","festRole":"VOLUNTEER","phoneVisible":false}`))
+	reactivate := httptest.NewRequestWithContext(ctx, http.MethodPost, "/staff/roster", strings.NewReader(`{"festId":"`+festID.String()+`","email":"`+email+`","festRole":"VOLUNTEER","phoneVisible":false}`))
 	reactivate = reactivate.WithContext(middleware.WithAuthenticatedUserID(ctx, srcID))
 	reply := httptest.NewRecorder()
 	r.ServeHTTP(reply, reactivate)

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 )
 
+// Hackathon evaluation round identifiers.
 const (
 	Round1PPT   = "ROUND_1_PPT"
 	Round2Final = "ROUND_2_FINAL"
@@ -21,7 +22,8 @@ var (
 	// ErrInvalidWeights is returned when rubric criterion weights do not sum to 100.
 	ErrInvalidWeights = errors.New("criterion weights must sum to 100")
 	// ErrCutoffTie is returned when promoting top N teams would split a tie.
-	ErrCutoffTie      = errors.New("cutoff falls inside a tie")
+	ErrCutoffTie = errors.New("cutoff falls inside a tie")
+	// ErrReviewsPending is returned when one or more required judge reviews are missing.
 	ErrReviewsPending = errors.New("required reviews are missing")
 	// ErrInsufficientTeams is returned when fewer than N teams are fully scored.
 	ErrInsufficientTeams = errors.New("not enough fully scored teams")
