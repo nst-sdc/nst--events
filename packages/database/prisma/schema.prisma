@@ -2975,7 +2975,7 @@ model HackathonJudgeTeamAssignment {
   team       Team                     @relation("HackathonJudgeTeamAssignmentTeam", fields: [teamId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   assignment HackathonJudgeAssignment @relation("HackathonJudgeTeamAssignmentAssignment", fields: [assignmentId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
-  @@unique([round, judgeUserId, teamId])
+  @@unique([round, judgeUserId, teamId], map: "hackathon_judge_team_assignment_round_judge_user_id_team_id_key")
   @@index([judgeUserId, round, status], map: "hackathon_jta_judge_idx")
   @@index([campusId, round], map: "hackathon_jta_campus_idx")
   @@index([assignmentId], map: "hackathon_assignment_source")

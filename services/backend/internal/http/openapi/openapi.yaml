@@ -9852,7 +9852,7 @@ components:
         editionId: { type: string }
         displayName: { type: string }
         currentPhase: { type: string }
-        phaseEndsAt: { type: string, nullable: true }
+        phaseEndsAt: { type: [string, 'null'] }
         timer: { type: boolean }
         meals: { type: boolean }
         mentor: { type: boolean }
