@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -114,7 +115,11 @@ func (h *Handler) operations(w http.ResponseWriter, r *http.Request) {
 		var newState = "OPEN"
 		switch r.Method {
 		case http.MethodGet:
-			return loadOperations(ctx, tx, f.ID, uid, &board)
+			offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+			if offset < 0 || offset > 1000000 || len(r.URL.Query().Get("q")) > 150 {
+				return httputil.BadRequest("Invalid page")
+			}
+			return loadOperations(ctx, tx, f.ID, uid, &board, offset, r.URL.Query().Get("record"), strings.TrimSpace(r.URL.Query().Get("q")), r.URL.Query().Get("kind"), r.URL.Query().Get("open") == "1")
 		case http.MethodPost:
 			var permitted bool
 			manage := in.Kind == "NOTICE" || in.Kind == "URGENT" || in.Kind == "CHECKLIST" || in.Kind == "INVENTORY" || (in.Kind == "HANDOVER" && in.Department == nil)
@@ -219,7 +224,7 @@ func operationTransition(kind string, qty int, mine bool, in operationInput) (st
 	return "", 0, httputil.BadRequest("Invalid action for this entry")
 }
 
-func loadOperations(ctx context.Context, tx pgx.Tx, festID, uid uuid.UUID, b *operationBoard) error {
+func loadOperations(ctx context.Context, tx pgx.Tx, festID, uid uuid.UUID, b *operationBoard, offset int, record, term, kind string, open bool) error {
 	rows, err := tx.Query(ctx, `SELECT NULL::uuid,'All staff',public.tekron_ops_scope($1,NULL,true)
  UNION ALL SELECT id,name,public.tekron_ops_scope($1,id,true) FROM departments WHERE fest_id=$1 AND NOT archived AND public.tekron_ops_scope($1,id,false)`, festID)
 	if err != nil {
@@ -239,7 +244,9 @@ func loadOperations(ctx context.Context, tx pgx.Tx, festID, uid uuid.UUID, b *op
 	items, err := tx.Query(ctx, `SELECT o.id,o.kind,o.department_id,o.title,o.detail,o.quantity,o.state,o.version,o.updated_at,o.created_at,
  coalesce(u.full_name,'Staff'),o.author_id=$2,coalesce(bool_or(r.user_id=$2),false),count(r.user_id)
  FROM staff_operations o LEFT JOIN users u ON u.id=o.author_id LEFT JOIN staff_operation_reads r ON r.operation_id=o.id
- WHERE o.fest_id=$1 GROUP BY o.id,u.full_name ORDER BY (o.state='OPEN') DESC,o.updated_at DESC LIMIT 500`, festID, uid)
+ WHERE o.fest_id=$1 AND ($3::text='' OR o.id::text=$3)
+ AND ($5::text='' OR strpos(lower(concat_ws(' ',o.title,o.detail,u.full_name)),lower($5))>0)
+ AND ($6::text='' OR o.kind=$6) AND (NOT $7::boolean OR o.state='OPEN') GROUP BY o.id,u.full_name ORDER BY (o.state='OPEN') DESC,o.updated_at DESC,o.id LIMIT 200 OFFSET $4`, festID, uid, record, offset, term, kind, open)
 	if err != nil {
 		return err
 	}

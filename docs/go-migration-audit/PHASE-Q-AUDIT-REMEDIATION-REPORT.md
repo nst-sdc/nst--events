@@ -47,3 +47,4 @@ The following `WithSystemTx` call sites were audited and intentionally retained:
 - `make ci-verify-registry`: **PASS** (`38 suites, all workspace/test targets covered`).
 - `./scripts/ci/validate-workflows.sh`: **PASS** (`actionlint: all workflows valid`).
 - `pnpm --filter @nst/shared typecheck && pnpm --filter @nst/dashboard typecheck && pnpm --filter @nst/mobile typecheck`: **PASS**.
+

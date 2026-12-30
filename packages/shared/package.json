@@ -23,7 +23,7 @@
   },
   "devDependencies": {
     "@nst/config": "workspace:*",
-    "@types/node": "26.2.0",
-    "typescript": "7.0.2"
+    "@types/node": "20.19.43",
+    "typescript": "5.9.3"
   }
 }

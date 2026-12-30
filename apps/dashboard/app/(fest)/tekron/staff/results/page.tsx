@@ -1,5 +1,6 @@
 'use client';
 
+import { StaffConfirmModal } from '@/components/tekron/staff/ui';
 import Link from 'next/link';
 import React, { useCallback, useEffect, useState } from 'react';
 import { tekronFetch } from '../../../../../lib/tekron-fetch';
@@ -30,6 +31,7 @@ interface ResultGroup {
   id: string;
   kind: 'SHORTLIST' | 'FINAL';
   status: string;
+  revision?: string;
   version: number;
   publishedAt?: string | null;
   entries: Array<{
@@ -75,6 +77,7 @@ export default function TekronStaffResultsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [eligible, setEligible] = useState<number | null>(null);
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
   const [withdrawReason, setWithdrawReason] = useState('');
   const [handoverNotes, setHandoverNotes] = useState<Record<string, string>>({});
@@ -100,7 +103,12 @@ export default function TekronStaffResultsPage() {
         const data = await res.json();
         const list: StaffEvent[] = Array.isArray(data?.events) ? data.events : [];
         setEvents(list);
-        if (list.length > 0) setSelectedEventId(list[0].id);
+        const params = new URLSearchParams(window.location.search);
+        const requested = params.get('eventId');
+        if (requested && !list.some((e) => e.id === requested))
+          setError('This event is unavailable.');
+        else if (list.length) setSelectedEventId(requested || list[0].id);
+        if (params.get('kind') === 'FINAL') setKind('FINAL');
       })
       .catch(() => {
         if (active) setError('Network error while loading events.');
@@ -203,7 +211,7 @@ export default function TekronStaffResultsPage() {
                 prizeHandedOver: e.prizeHandedOver,
                 handoverNote: e.handoverNote,
               }))
-            : []
+            : [],
         );
       })
       .catch(() => {
@@ -232,11 +240,19 @@ export default function TekronStaffResultsPage() {
 
   const handleSaveDraft = async () => {
     if (!selectedEventId || !resultsReady || busy) return;
-    if (!draftEntries.length || draftEntries.some((entry) =>
-      Boolean(entry.userId) === Boolean(entry.teamId) || !Number.isInteger(entry.points) || entry.points < 0 ||
-      (entry.placement !== null && (!Number.isInteger(entry.placement) || entry.placement < 1))
-    )) {
-      setError('Choose one participant or team per row, a positive whole rank and non-negative whole points.');
+    if (
+      !draftEntries.length ||
+      draftEntries.some(
+        (entry) =>
+          Boolean(entry.userId) === Boolean(entry.teamId) ||
+          !Number.isInteger(entry.points) ||
+          entry.points < 0 ||
+          (entry.placement !== null && (!Number.isInteger(entry.placement) || entry.placement < 1)),
+      )
+    ) {
+      setError(
+        'Choose one participant or team per row, a positive whole rank and non-negative whole points.',
+      );
       return;
     }
     setBusy(true);
@@ -244,6 +260,7 @@ export default function TekronStaffResultsPage() {
     setNotice(null);
     try {
       const payload = {
+        revision: activeGroup?.revision ?? 'new',
         entries: draftEntries.map((e) => ({
           placement: e.placement,
           label: e.label.trim() || null,
@@ -280,6 +297,9 @@ export default function TekronStaffResultsPage() {
     setNotice(null);
     try {
       const res = await tekronFetch(`/v1/staff/events/${selectedEventId}/results/${kind}/publish`, {
+        headers: activeGroup.revision
+          ? { 'If-Match': JSON.stringify(activeGroup.revision) }
+          : undefined,
         method: 'POST',
       });
       const data = await res.json();
@@ -290,7 +310,7 @@ export default function TekronStaffResultsPage() {
       setNotice(
         kind === 'FINAL'
           ? 'FINAL results published! Points awarded and WINNER certificates issued.'
-          : 'SHORTLIST results published.'
+          : 'SHORTLIST results published.',
       );
       await fetchEventResults();
     } catch {
@@ -306,11 +326,14 @@ export default function TekronStaffResultsPage() {
     setError(null);
     setNotice(null);
     try {
-      const res = await tekronFetch(`/v1/staff/events/${selectedEventId}/results/${kind}/withdraw`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason: withdrawReason.trim() || 'Withdrawn by event staff' }),
-      });
+      const res = await tekronFetch(
+        `/v1/staff/events/${selectedEventId}/results/${kind}/withdraw`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason: withdrawReason.trim() || 'Withdrawn by event staff' }),
+        },
+      );
       const data = await res.json();
       if (!res.ok) {
         setError(data?.detail || data?.title || 'Failed to withdraw results.');
@@ -318,7 +341,9 @@ export default function TekronStaffResultsPage() {
       }
       setConfirmWithdraw(false);
       setWithdrawReason('');
-      setNotice(`${kind} results withdrawn. Associated result points and winner certificates updated.`);
+      setNotice(
+        `${kind} results withdrawn. Associated result points and winner certificates updated.`,
+      );
       await fetchEventResults();
     } catch {
       setError('Network error while withdrawing results.');
@@ -327,12 +352,21 @@ export default function TekronStaffResultsPage() {
     }
   };
 
-  const handleIssueParticipationCerts = async () => {
+  const handleIssueParticipationCerts = async (issue = false) => {
     if (!selectedEventId || !resultsReady || busy) return;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
+      if (!issue) {
+        const res = await tekronFetch(`/v1/staff/events/${selectedEventId}/certificates/preview`);
+        const data = await res.json();
+        if (!res.ok || !Number.isInteger(data.eligible))
+          return setError(data.detail || 'Could not check eligibility.');
+        if (!data.eligible) return setNotice('No new participation certificates are due.');
+        setEligible(data.eligible);
+        return;
+      }
       const res = await tekronFetch(`/v1/staff/events/${selectedEventId}/certificates/issue`, {
         method: 'POST',
       });
@@ -341,10 +375,13 @@ export default function TekronStaffResultsPage() {
         setError(data?.detail || data?.title || 'Failed to issue participation certificates.');
         return;
       }
-      setNotice(`Issued ${data?.issued ?? 0} new participation certificates to checked-in attendees.`);
+      setNotice(
+        `Issued ${data?.issued ?? 0} new participation certificates to eligible participants.`,
+      );
     } catch {
-      setError('Network error while issuing certificates.');
+      setError('Certificate request could not be confirmed. Check eligibility again.');
     } finally {
+      if (issue) setEligible(null);
       setBusy(false);
     }
   };
@@ -353,7 +390,9 @@ export default function TekronStaffResultsPage() {
     if (!selectedEventId || !resultsReady || busy) return;
     const note = (handoverNotes[entryId] || '').trim();
     if (nextValue && !note) {
-      setError('Please enter a handover note (e.g. receipt number or desk verifier) before marking handed over.');
+      setError(
+        'Please enter a handover note (e.g. receipt number or desk verifier) before marking handed over.',
+      );
       return;
     }
     setBusy(true);
@@ -368,7 +407,7 @@ export default function TekronStaffResultsPage() {
             prizeHandedOver: nextValue,
             note: note || 'Marked pending',
           }),
-        }
+        },
       );
       const data = await res.json();
       if (!res.ok) {
@@ -390,29 +429,52 @@ export default function TekronStaffResultsPage() {
       <div className="mx-auto max-w-6xl space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800 pb-5">
           <div>
-            <Link href="/tekron/staff" className="text-xs font-medium text-blue-400 hover:underline">
+            <Link
+              href="/tekron/staff"
+              className="text-xs font-medium text-blue-400 hover:underline"
+            >
               ← Back to Staff Portal
             </Link>
-            <h1 className="mt-1 text-2xl font-extrabold text-white">Results, Certificates &amp; Prizes</h1>
+            <h1 className="mt-1 text-2xl font-extrabold text-white">
+              Results, Certificates &amp; Prizes
+            </h1>
             <p className="mt-1 text-xs text-zinc-400">
-              Publish SHORTLIST/FINAL results from checked-in participants, award points, issue certificates, and track prize handovers.
+              Publish SHORTLIST/FINAL results from checked-in participants, award points, issue
+              certificates, and track prize handovers.
             </p>
           </div>
           <button
             type="button"
             disabled={busy || !resultsReady || !selectedEventId}
+            title="Issues participation certificates to checked-in attendees and hackathon teams who submitted at least Round 1 PPT."
             onClick={() => void handleIssueParticipationCerts()}
             className="rounded-lg border border-blue-500/40 bg-blue-600/15 px-3.5 py-2 text-xs font-semibold text-blue-300 hover:bg-blue-600/25 disabled:opacity-50"
           >
-            Issue Participation Certificates
+            Review participation certificates
           </button>
         </div>
 
+        <StaffConfirmModal
+          open={eligible !== null}
+          busy={busy}
+          title={'Issue ' + eligible + ' participation certificates?'}
+          description={
+            (events.find((e) => e.id === selectedEventId)?.title ?? 'Selected event') +
+            ' · Includes checked-in attendees and registered hackathon team members with a submitted Round 1 presentation. Existing certificates are excluded. Eligibility is checked again when issuing.'
+          }
+          confirmLabel="Issue certificates"
+          onClose={() => setEligible(null)}
+          onConfirm={() => void handleIssueParticipationCerts(true)}
+        />
         {error && (
-          <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">{error}</div>
+          <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+            {error}
+          </div>
         )}
         {notice && (
-          <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">{notice}</div>
+          <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+            {notice}
+          </div>
         )}
 
         {loading ? (
@@ -472,11 +534,21 @@ export default function TekronStaffResultsPage() {
             {!selectedEventId ? (
               <p>No events available for results.</p>
             ) : !resultsReady ? (
-              error ? <button type="button" onClick={fetchEventResults}>Retry</button> : <p>Loading results…</p>
+              error ? (
+                <button type="button" onClick={fetchEventResults}>
+                  Retry
+                </button>
+              ) : (
+                <p>Loading results…</p>
+              )
             ) : (
               <>
                 <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-5 space-y-4">
-                  <fieldset className="min-w-0 space-y-4" disabled={busy || activeGroup?.status === 'PUBLISHED'} onChange={() => setDirty(true)}>
+                  <fieldset
+                    className="min-w-0 space-y-4"
+                    disabled={busy || activeGroup?.status === 'PUBLISHED'}
+                    onChange={() => setDirty(true)}
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h2 className="text-sm font-bold text-white">{kind} Result Entries</h2>
                       <button
@@ -489,11 +561,16 @@ export default function TekronStaffResultsPage() {
                     </div>
 
                     {draftEntries.length === 0 ? (
-                      <p className="text-xs text-zinc-400">No entries yet. Click “+ Add Row” to add checked-in participants or teams.</p>
+                      <p className="text-xs text-zinc-400">
+                        No entries yet. Click “+ Add Row” to add checked-in participants or teams.
+                      </p>
                     ) : (
                       <div className="space-y-3">
                         {draftEntries.map((entry, idx) => (
-                          <div key={entry.id ?? `new-${idx}`} className="grid gap-2 rounded-lg border border-zinc-800 bg-zinc-950 p-3 md:grid-cols-6">
+                          <div
+                            key={entry.id ?? `new-${idx}`}
+                            className="grid gap-2 rounded-lg border border-zinc-800 bg-zinc-950 p-3 md:grid-cols-6"
+                          >
                             <input
                               type="number"
                               min={1}
@@ -501,7 +578,9 @@ export default function TekronStaffResultsPage() {
                               value={entry.placement ?? ''}
                               onChange={(e) => {
                                 const val = e.target.value ? Number(e.target.value) : null;
-                                setDraftEntries((prev) => prev.map((r, i) => (i === idx ? { ...r, placement: val } : r)));
+                                setDraftEntries((prev) =>
+                                  prev.map((r, i) => (i === idx ? { ...r, placement: val } : r)),
+                                );
                               }}
                               placeholder="Rank"
                               className="rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-white"
@@ -510,7 +589,11 @@ export default function TekronStaffResultsPage() {
                               type="text"
                               value={entry.label}
                               onChange={(e) =>
-                                setDraftEntries((prev) => prev.map((r, i) => (i === idx ? { ...r, label: e.target.value } : r)))
+                                setDraftEntries((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx ? { ...r, label: e.target.value } : r,
+                                  ),
+                                )
                               }
                               placeholder="Award Label"
                               className="rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-white"
@@ -519,7 +602,11 @@ export default function TekronStaffResultsPage() {
                               aria-label={`Participant row ${idx + 1}`}
                               value={entry.userId}
                               onChange={(e) =>
-                                setDraftEntries((prev) => prev.map((r, i) => (i === idx ? { ...r, userId: e.target.value, teamId: '' } : r)))
+                                setDraftEntries((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx ? { ...r, userId: e.target.value, teamId: '' } : r,
+                                  ),
+                                )
                               }
                               className="rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-white"
                             >
@@ -534,7 +621,11 @@ export default function TekronStaffResultsPage() {
                               aria-label={`Team row ${idx + 1}`}
                               value={entry.teamId}
                               onChange={(e) =>
-                                setDraftEntries((prev) => prev.map((r, i) => (i === idx ? { ...r, teamId: e.target.value, userId: '' } : r)))
+                                setDraftEntries((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx ? { ...r, teamId: e.target.value, userId: '' } : r,
+                                  ),
+                                )
                               }
                               className="rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-white"
                             >
@@ -550,7 +641,11 @@ export default function TekronStaffResultsPage() {
                               min={0}
                               value={entry.points}
                               onChange={(e) =>
-                                setDraftEntries((prev) => prev.map((r, i) => (i === idx ? { ...r, points: Number(e.target.value) } : r)))
+                                setDraftEntries((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx ? { ...r, points: Number(e.target.value) } : r,
+                                  ),
+                                )
                               }
                               placeholder="Points"
                               className="rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-white"
@@ -560,14 +655,21 @@ export default function TekronStaffResultsPage() {
                                 type="text"
                                 value={entry.prizeNote}
                                 onChange={(e) =>
-                                  setDraftEntries((prev) => prev.map((r, i) => (i === idx ? { ...r, prizeNote: e.target.value } : r)))
+                                  setDraftEntries((prev) =>
+                                    prev.map((r, i) =>
+                                      i === idx ? { ...r, prizeNote: e.target.value } : r,
+                                    ),
+                                  )
                                 }
                                 placeholder="Prize note"
                                 className="min-w-0 flex-1 rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-white"
                               />
                               <button
                                 type="button"
-                                onClick={() => { setDirty(true); setDraftEntries((prev) => prev.filter((_, i) => i !== idx)); }}
+                                onClick={() => {
+                                  setDirty(true);
+                                  setDraftEntries((prev) => prev.filter((_, i) => i !== idx));
+                                }}
                                 className="text-xs text-red-400 hover:underline"
                               >
                                 Remove
@@ -611,13 +713,19 @@ export default function TekronStaffResultsPage() {
 
                 {activeGroup?.status === 'PUBLISHED' && activeGroup.entries.length > 0 && (
                   <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-5">
-                    <h2 className="text-sm font-bold text-white">Prize Handover Checklist ({kind})</h2>
+                    <h2 className="text-sm font-bold text-white">
+                      Prize Handover Checklist ({kind})
+                    </h2>
                     <div className="mt-3 divide-y divide-zinc-800 text-xs">
                       {activeGroup.entries.map((e) => (
-                        <div key={e.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                        <div
+                          key={e.id}
+                          className="flex flex-wrap items-center justify-between gap-3 py-3"
+                        >
                           <div>
                             <p className="font-semibold text-white">
-                              {e.label || `Rank #${e.placement ?? '-'}`} — {e.userName || e.teamName || 'Entry'}
+                              {e.label || `Rank #${e.placement ?? '-'}`} —{' '}
+                              {e.userName || e.teamName || 'Entry'}
                             </p>
                             <p className="text-zinc-400">
                               {e.prizeNote || 'No prize note'} • {e.points} pts
@@ -631,7 +739,9 @@ export default function TekronStaffResultsPage() {
                                 aria-label={`Handover note for ${e.userName || e.teamName || 'Entry'}`}
                                 placeholder="Handover note / receipt ref"
                                 value={handoverNotes[e.id] || ''}
-                                onChange={(ev) => setHandoverNotes((prev) => ({ ...prev, [e.id]: ev.target.value }))}
+                                onChange={(ev) =>
+                                  setHandoverNotes((prev) => ({ ...prev, [e.id]: ev.target.value }))
+                                }
                                 className="w-48 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-white"
                               />
                             )}
@@ -714,11 +824,16 @@ export default function TekronStaffResultsPage() {
         )}
 
         {confirmWithdraw && (
-          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          >
             <div className="w-full max-w-md rounded-2xl border border-zinc-700 bg-zinc-900 p-6">
               <h2 className="text-lg font-bold text-white">Withdraw {kind} Results?</h2>
               <p className="mt-2 text-xs text-zinc-400">
-                Withdrawing FINAL results reverses awarded RESULT points and revokes associated WINNER certificates.
+                Withdrawing FINAL results reverses awarded RESULT points and revokes associated
+                WINNER certificates.
               </p>
               <input
                 type="text"

@@ -31,6 +31,8 @@ import (
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/events"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/fest"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/fielddefs"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/hackathon"
+	"github.com/nst-sdc/nst--events/services/backend/internal/modules/judging"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/notifications"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/payment"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/policies"
@@ -162,6 +164,8 @@ func NewRouter(deps RouterDeps) http.Handler {
 			staffTasksHandler := stafftasks.NewHandler(deps.Pool)
 			staffShiftsHandler := staffshifts.NewHandler(deps.Pool)
 			staffIncidentsHandler := staffincidents.NewHandler(deps.Pool)
+			hackathonHandler := hackathon.NewHandler(deps.Pool)
+			judgingHandler := judging.NewHandler(deps.Pool)
 
 			r.Route("/v1", func(v1 chi.Router) {
 				v1.With(campusAuthn).Get("/academic-batches", acadHandler.ListBatches)
@@ -205,6 +209,8 @@ func NewRouter(deps RouterDeps) http.Handler {
 				staffTasksHandler.MountRoutes(v1, authn)
 				staffShiftsHandler.MountRoutes(v1, authn)
 				staffIncidentsHandler.MountRoutes(v1, authn)
+				hackathonHandler.MountRoutes(v1, authn)
+				judgingHandler.MountRoutes(v1, authn)
 
 				v1.Route("/events", func(er chi.Router) {
 					evHandler.Mount(er, authn, optAuthn, authz)

@@ -1,0 +1,8 @@
+global:
+  scrape_interval: 30s
+scrape_configs:
+  - job_name: nst
+    authorization:
+      credentials_file: /etc/prometheus/metrics-token
+    static_configs:
+      - targets: ["api:3001", "worker:3002"]

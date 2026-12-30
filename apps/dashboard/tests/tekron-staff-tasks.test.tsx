@@ -31,12 +31,66 @@ const HEAD_ROLES = {
 };
 
 const ROSTER_MEMBERS = [
-  { id: 'fm-1', userId: 'user-vol', email: 'vol@nst.edu', fullName: 'Priya Vol', festRole: 'VOLUNTEER', departmentId: 'dept-ops', departmentName: 'Operations', active: true },
-  { id: 'fm-2', userId: 'user-sub', email: 'sub@nst.edu', fullName: 'Rohan Sub', festRole: 'SUBHEAD', departmentId: 'dept-ops', departmentName: 'Operations', active: true },
-  { id: 'fm-3', userId: 'user-head', email: 'head@nst.edu', fullName: 'Peer Head', festRole: 'HEAD', departmentId: 'dept-ops', departmentName: 'Operations', active: true },
-  { id: 'fm-4', userId: 'user-other', email: 'other@nst.edu', fullName: 'Other Dept Vol', festRole: 'VOLUNTEER', departmentId: 'dept-tech', departmentName: 'Tech', active: true },
-  { id: 'fm-5', userId: null, email: 'pending@nst.edu', fullName: 'Pending Signup', festRole: 'VOLUNTEER', departmentId: 'dept-ops', departmentName: 'Operations', active: true },
-  { id: 'fm-6', userId: 'user-off', email: 'off@nst.edu', fullName: 'Inactive Vol', festRole: 'VOLUNTEER', departmentId: 'dept-ops', departmentName: 'Operations', active: false },
+  {
+    id: 'fm-1',
+    userId: 'user-vol',
+    email: 'vol@nst.edu',
+    fullName: 'Priya Vol',
+    festRole: 'VOLUNTEER',
+    departmentId: 'dept-ops',
+    departmentName: 'Operations',
+    active: true,
+  },
+  {
+    id: 'fm-2',
+    userId: 'user-sub',
+    email: 'sub@nst.edu',
+    fullName: 'Rohan Sub',
+    festRole: 'SUBHEAD',
+    departmentId: 'dept-ops',
+    departmentName: 'Operations',
+    active: true,
+  },
+  {
+    id: 'fm-3',
+    userId: 'user-head',
+    email: 'head@nst.edu',
+    fullName: 'Peer Head',
+    festRole: 'HEAD',
+    departmentId: 'dept-ops',
+    departmentName: 'Operations',
+    active: true,
+  },
+  {
+    id: 'fm-4',
+    userId: 'user-other',
+    email: 'other@nst.edu',
+    fullName: 'Other Dept Vol',
+    festRole: 'VOLUNTEER',
+    departmentId: 'dept-tech',
+    departmentName: 'Tech',
+    active: true,
+  },
+  {
+    id: 'fm-5',
+    userId: null,
+    email: 'pending@nst.edu',
+    fullName: 'Pending Signup',
+    festRole: 'VOLUNTEER',
+    departmentId: 'dept-ops',
+    departmentName: 'Operations',
+    active: true,
+  },
+  {
+    id: 'fm-6',
+    userId: 'user-off',
+    email: 'off@nst.edu',
+    fullName: 'Inactive Vol',
+    festRole: 'VOLUNTEER',
+    departmentId: 'dept-ops',
+    departmentName: 'Operations',
+    active: false,
+  },
 ];
 
 describe('StaffTasksPage', () => {
@@ -44,7 +98,17 @@ describe('StaffTasksPage', () => {
     vi.mocked(tekronFetch).mockImplementation(async (path: string) => {
       if (path.includes('/v1/staff/tasks/overview')) {
         return new Response(
-          JSON.stringify({ total: 4, open: 2, inProgress: 1, blocked: 0, completed: 1, cancelled: 0, overdue: 1, mineOpen: 2, canCreate: false }),
+          JSON.stringify({
+            total: 4,
+            open: 2,
+            inProgress: 1,
+            blocked: 0,
+            completed: 1,
+            cancelled: 0,
+            overdue: 1,
+            mineOpen: 2,
+            canCreate: false,
+          }),
           { status: 200 },
         );
       }
@@ -84,7 +148,9 @@ describe('StaffTasksPage', () => {
     });
     expect(screen.queryByText(/Tasks I Manage/)).toBeNull();
     expect(screen.queryByText('+ Create Task')).toBeNull();
-    expect(vi.mocked(tekronFetch).mock.calls.some(([p]) => String(p).includes('/v1/staff/roster'))).toBe(false);
+    expect(
+      vi.mocked(tekronFetch).mock.calls.some(([p]) => String(p).includes('/v1/staff/roster')),
+    ).toBe(false);
   });
 
   it('filters assignees by HEAD permissions and creates a task with readable dropdown', async () => {
@@ -105,7 +171,15 @@ describe('StaffTasksPage', () => {
         return new Response(JSON.stringify({ members: ROSTER_MEMBERS }), { status: 200 });
       }
       if (path === '/v1/staff/tasks' && init?.method === 'POST') {
-        return new Response(JSON.stringify({ id: 't-new', title: 'Setup registration desk', status: 'OPEN', version: 1 }), { status: 201 });
+        return new Response(
+          JSON.stringify({
+            id: 't-new',
+            title: 'Setup registration desk',
+            status: 'OPEN',
+            version: 1,
+          }),
+          { status: 201 },
+        );
       }
       return new Response('{}', { status: 404 });
     });
@@ -124,18 +198,26 @@ describe('StaffTasksPage', () => {
     expect(screen.queryByRole('option', { name: /Pending Signup/ })).toBeNull();
     expect(screen.queryByRole('option', { name: /Inactive Vol/ })).toBeNull();
 
-    fireEvent.change(screen.getByPlaceholderText(/Task title/i), { target: { value: 'Setup registration desk' } });
-    fireEvent.change(screen.getByPlaceholderText(/Clear action items/i), { target: { value: 'Place 4 scanners at Gate A' } });
+    fireEvent.change(screen.getByPlaceholderText(/Task title/i), {
+      target: { value: 'Setup registration desk' },
+    });
+    fireEvent.change(screen.getByPlaceholderText(/Clear action items/i), {
+      target: { value: 'Place 4 scanners at Gate A' },
+    });
     fireEvent.change(screen.getByLabelText('Priority'), { target: { value: 'HIGH' } });
     fireEvent.change(screen.getByLabelText('Due date'), { target: { value: '2027-01-29T10:00' } });
-    fireEvent.change(screen.getByLabelText('Assign staff member'), { target: { value: 'user-vol' } });
+    fireEvent.change(screen.getByLabelText('Assign staff member'), {
+      target: { value: 'user-vol' },
+    });
 
     fireEvent.click(screen.getByRole('button', { name: 'Create Task' }));
 
     await waitFor(() => {
       expect(screen.getByText('Task created and assigned.')).toBeTruthy();
     });
-    const postCall = vi.mocked(tekronFetch).mock.calls.find(([p, init]) => p === '/v1/staff/tasks' && init?.method === 'POST');
+    const postCall = vi
+      .mocked(tekronFetch)
+      .mock.calls.find(([p, init]) => p === '/v1/staff/tasks' && init?.method === 'POST');
     expect(postCall).toBeTruthy();
     const body = JSON.parse(String(postCall?.[1]?.body));
     expect(body.title).toBe('Setup registration desk');
@@ -163,7 +245,12 @@ describe('StaffTasksPage', () => {
         return new Response(JSON.stringify({ members: ROSTER_MEMBERS }), { status: 200 });
       }
       if (path === '/v1/staff/tasks' && init?.method === 'POST') {
-        return new Response(JSON.stringify({ detail: 'Insufficient permission to assign tasks to this staff member' }), { status: 403 });
+        return new Response(
+          JSON.stringify({
+            detail: 'Insufficient permission to assign tasks to this staff member',
+          }),
+          { status: 403 },
+        );
       }
       return new Response('{}', { status: 404 });
     });
@@ -176,16 +263,26 @@ describe('StaffTasksPage', () => {
 
     // Too-short title blocked client-side.
     fireEvent.change(screen.getByPlaceholderText(/Task title/i), { target: { value: 'Hi' } });
-    fireEvent.change(screen.getByLabelText('Assign staff member'), { target: { value: 'user-vol' } });
+    fireEvent.change(screen.getByLabelText('Assign staff member'), {
+      target: { value: 'user-vol' },
+    });
     fireEvent.submit(screen.getByRole('button', { name: 'Create Task' }).closest('form')!);
     expect(screen.getByRole('alert').textContent).toContain('3 and 160 characters');
-    expect(vi.mocked(tekronFetch).mock.calls.some(([p, init]) => p === '/v1/staff/tasks' && init?.method === 'POST')).toBe(false);
+    expect(
+      vi
+        .mocked(tekronFetch)
+        .mock.calls.some(([p, init]) => p === '/v1/staff/tasks' && init?.method === 'POST'),
+    ).toBe(false);
 
     // Backend error surfaced cleanly.
-    fireEvent.change(screen.getByPlaceholderText(/Task title/i), { target: { value: 'Valid task title' } });
+    fireEvent.change(screen.getByPlaceholderText(/Task title/i), {
+      target: { value: 'Valid task title' },
+    });
     fireEvent.submit(screen.getByRole('button', { name: 'Create Task' }).closest('form')!);
     await waitFor(() => {
-      expect(screen.getByRole('alert').textContent).toContain('Insufficient permission to assign tasks');
+      expect(screen.getByRole('alert').textContent).toContain(
+        'Insufficient permission to assign tasks',
+      );
     });
   });
 
@@ -217,7 +314,9 @@ describe('StaffTasksPage', () => {
 
     expect(screen.getByText(/No eligible active staff members/i)).toBeTruthy();
     expect((screen.getByLabelText('Assign staff member') as HTMLSelectElement).disabled).toBe(true);
-    expect((screen.getByRole('button', { name: 'Create Task' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: 'Create Task' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 
   it('renders forbidden state for non-staff (403)', async () => {

@@ -110,6 +110,35 @@ model User {
   entryReviews        TekronEntryReview[] @relation("EntryParticipant")
   requestedReviews    TekronEntryReview[] @relation("EntryRequester")
 
+  hackathonEditionsAsCreatedBy             HackathonEdition[]             @relation("HackathonEditionCreatedByUser")
+  hackathonCampusesAsLeadUser              HackathonCampus[]              @relation("HackathonCampusLeadUser")
+  hackathonCampusesAsFacultyUser           HackathonCampus[]              @relation("HackathonCampusFacultyUser")
+  hackathonCampusesAsRepUser               HackathonCampus[]              @relation("HackathonCampusRepUser")
+  hackathonParticipants                    HackathonParticipant[]         @relation("HackathonParticipantUser")
+  hackathonParticipantsAsVerifiedBy        HackathonParticipant[]         @relation("HackathonParticipantVerifiedByUser")
+  hackathonTeamMetaAsDirectEntryApprovedBy HackathonTeamMeta[]            @relation("HackathonTeamMetaDirectEntryApprovedByUser")
+  hackathonTeamMetaAsDqCampusApprovedBy    HackathonTeamMeta[]            @relation("HackathonTeamMetaDqCampusApprovedByUser")
+  hackathonTeamMetaAsDqCentralApprovedBy   HackathonTeamMeta[]            @relation("HackathonTeamMetaDqCentralApprovedByUser")
+  hackathonTeamMetaAsR2ConfirmedBy         HackathonTeamMeta[]            @relation("HackathonTeamMetaR2ConfirmedByUser")
+  hackathonTeamMetaAsIdVerifiedBy          HackathonTeamMeta[]            @relation("HackathonTeamMetaIdVerifiedByUser")
+  hackathonSubmissionsAsSubmittedBy        HackathonSubmission[]          @relation("HackathonSubmissionSubmittedByUser")
+  hackathonSubmissionsAsLateOverrideBy     HackathonSubmission[]          @relation("HackathonSubmissionLateOverrideByUser")
+  hackathonJudgeAssignments                HackathonJudgeAssignment[]     @relation("HackathonJudgeAssignmentUser")
+  hackathonJudgeAssignmentsAsAssignedBy    HackathonJudgeAssignment[]     @relation("HackathonJudgeAssignmentAssignedByUser")
+  hackathonJudgeTeamAssignmentsAsJudgeUser HackathonJudgeTeamAssignment[] @relation("HackathonJudgeTeamAssignmentJudgeUser")
+  hackathonEvaluationsAsJudgeUser          HackathonEvaluation[]          @relation("HackathonEvaluationJudgeUser")
+  hackathonEvaluationChangesAsChangedBy    HackathonEvaluationChange[]    @relation("HackathonEvaluationChangeChangedByUser")
+  hackathonAppealsAsSubmittedBy            HackathonAppeal[]              @relation("HackathonAppealSubmittedByUser")
+  hackathonAppealsAsResolvedBy             HackathonAppeal[]              @relation("HackathonAppealResolvedByUser")
+  hackathonTwistsAsUpdatedBy               HackathonTwist[]               @relation("HackathonTwistUpdatedByUser")
+  hackathonMealClaimsAsClaimedBy           HackathonMealClaim[]           @relation("HackathonMealClaimClaimedByUser")
+  hackathonMentorRequestsAsRequestedBy     HackathonMentorRequest[]       @relation("HackathonMentorRequestRequestedByUser")
+  hackathonMentorRequestsAsMentorUser      HackathonMentorRequest[]       @relation("HackathonMentorRequestMentorUser")
+  hackathonWinnerLogisticsAsVerifiedBy     HackathonWinnerLogistics[]     @relation("HackathonWinnerLogisticsVerifiedByUser")
+  hackathonWinnerMemberDocs                HackathonWinnerMemberDoc[]     @relation("HackathonWinnerMemberDocUser")
+  hackathonRepReportsAsAuthorUser          HackathonRepReport[]           @relation("HackathonRepReportAuthorUser")
+  hackathonBroadcastsAsSentBy              HackathonBroadcast[]           @relation("HackathonBroadcastSentByUser")
+
   @@index([email])
   @@index([googleSub])
   @@map("users")
@@ -259,6 +288,8 @@ model Event {
   staffTasks StaffTask[]
   entryReviews TekronEntryReview[]
 
+  hackathonCampuses HackathonCampus? @relation("HackathonCampusEvent")
+
   @@index([festId])
   @@index([departmentId])
 
@@ -297,6 +328,14 @@ model Team {
   awardRecipients                                                 AwardRecipient[]
   studentAchievements                                             StudentAchievement[]
   festResultEntries                                               FestResultEntry[]
+
+  hackathonTeamMeta             HackathonTeamMeta?             @relation("HackathonTeamMetaTeam")
+  hackathonSubmissions          HackathonSubmission[]          @relation("HackathonSubmissionTeam")
+  hackathonJudgeTeamAssignments HackathonJudgeTeamAssignment[] @relation("HackathonJudgeTeamAssignmentTeam")
+  hackathonEvaluations          HackathonEvaluation[]          @relation("HackathonEvaluationTeam")
+  hackathonAppeals              HackathonAppeal[]              @relation("HackathonAppealTeam")
+  hackathonMentorRequests       HackathonMentorRequest[]       @relation("HackathonMentorRequestTeam")
+  hackathonWinnerLogistics      HackathonWinnerLogistics?      @relation("HackathonWinnerLogisticsTeam")
 
   @@unique([id, eventId])
   @@unique([eventId, normalizedName])
@@ -338,6 +377,9 @@ model EventRegistration {
   emailDeliveries EmailDelivery[]
   registrationIntents RegistrationIntent[]
   deskActions TekronDeskAction[]
+
+  hackathonParticipants HackathonParticipant? @relation("HackathonParticipantRegistration")
+  hackathonMealClaims   HackathonMealClaim[]  @relation("HackathonMealClaimRegistration")
 
   @@index([eventId, userId])
   @@index([userId])
@@ -1762,6 +1804,10 @@ enum FestRole {
   HEAD
   SUBHEAD
   VOLUNTEER
+  JUDGE
+  MENTOR
+  FACULTY_COORDINATOR
+  CAMPUS_REP
 }
 
 enum TekronEventVisibility {
@@ -1857,6 +1903,8 @@ model Fest {
   staffShifts StaffShift[]
   staffTasks StaffTask[]
   staffOperations StaffOperation[]
+
+  hackathonEditions HackathonEdition[] @relation("HackathonEditionFest")
 
   @@map("fests")
 }
@@ -2500,6 +2548,10 @@ model StaffTaskActivity {
 }
 
 model StaffTask {
+  checklist         Json                @default("[]")
+  dependsOn         String?             @map("depends_on") @db.Uuid
+  prerequisite      StaffTask?          @relation("TaskChain", fields: [dependsOn], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  dependents        StaffTask[]         @relation("TaskChain")
   id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   festId            String              @map("fest_id") @db.Uuid
   title             String
@@ -2524,6 +2576,7 @@ model StaffTask {
   event             Event?              @relation(fields: [eventId], references: [id], onUpdate: NoAction)
   fest              Fest                @relation(fields: [festId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
+  @@index([dependsOn], map: "staff_tasks_depends_on_idx")
   @@index([eventId], map: "staff_tasks_event_idx")
   @@index([festId, assignedTo, status], map: "staff_tasks_fest_assigned_status_idx")
   @@index([festId, departmentId, status], map: "staff_tasks_fest_dept_status_idx")
@@ -2587,4 +2640,579 @@ model TekronEntryReview {
 
   @@id([eventId, participant])
   @@map("tekron_entry_reviews")
+}
+
+// Tekron hackathon. PostgreSQL enforces additional checks, RLS policies and triggers.
+
+model HackathonEdition {
+  id                      String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  festId                  String    @map("fest_id") @db.Uuid
+  slug                    String    @unique
+  name                    String
+  theme                   String    @default("Agentic AI")
+  description             String    @default("")
+  teamMin                 Int       @default(3) @map("team_min")
+  teamMax                 Int       @default(4) @map("team_max")
+  regOpensAt              DateTime? @map("reg_opens_at") @db.Timestamptz(6)
+  regClosesAt             DateTime? @map("reg_closes_at") @db.Timestamptz(6)
+  r1OpensAt               DateTime? @map("r1_opens_at") @db.Timestamptz(6)
+  r1ClosesAt              DateTime? @map("r1_closes_at") @db.Timestamptz(6)
+  r1EvalOpensAt           DateTime? @map("r1_eval_opens_at") @db.Timestamptz(6)
+  r1EvalClosesAt          DateTime? @map("r1_eval_closes_at") @db.Timestamptz(6)
+  r2ConfirmBy             DateTime? @map("r2_confirm_by") @db.Timestamptz(6)
+  logisticsCutoffAt       DateTime? @map("logistics_cutoff_at") @db.Timestamptz(6)
+  autoAdvance             Boolean   @default(true) @map("auto_advance")
+  allowLateR1             Boolean   @default(false) @map("allow_late_r1")
+  blindJudgingR1          Boolean   @default(true) @map("blind_judging_r1")
+  blindJudgingR2          Boolean   @default(false) @map("blind_judging_r2")
+  appealWindowMinutes     Int       @default(120) @map("appeal_window_minutes")
+  thirdJudgeDiffThreshold Decimal   @default(20.00) @map("third_judge_diff_threshold") @db.Decimal(5, 2)
+  status                  String    @default("DRAFT")
+  createdBy               String?   @map("created_by") @db.Uuid
+  createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  fest                       Fest                        @relation("HackathonEditionFest", fields: [festId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  createdByUser              User?                       @relation("HackathonEditionCreatedByUser", fields: [createdBy], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  hackathonCampuses          HackathonCampus[]           @relation("HackathonCampusEdition")
+  hackathonParticipants      HackathonParticipant[]      @relation("HackathonParticipantEdition")
+  hackathonProblemStatements HackathonProblemStatement[] @relation("HackathonProblemStatementEdition")
+  hackathonTeamMeta          HackathonTeamMeta[]         @relation("HackathonTeamMetaEdition")
+  hackathonSubmissions       HackathonSubmission[]       @relation("HackathonSubmissionEdition")
+  hackathonRubrics           HackathonRubric[]           @relation("HackathonRubricEdition")
+  hackathonJudgeAssignments  HackathonJudgeAssignment[]  @relation("HackathonJudgeAssignmentEdition")
+  hackathonWinnerLogistics   HackathonWinnerLogistics[]  @relation("HackathonWinnerLogisticsEdition")
+  hackathonBroadcasts        HackathonBroadcast[]        @relation("HackathonBroadcastEdition")
+
+  @@map("hackathon_editions")
+}
+
+model HackathonCampus {
+  id                         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  editionId                  String    @map("edition_id") @db.Uuid
+  eventId                    String    @unique @map("event_id") @db.Uuid
+  code                       String
+  displayName                String    @map("display_name")
+  emailDomains               String[]  @default([]) @map("email_domains")
+  isOutstation               Boolean   @default(true) @map("is_outstation")
+  shortlistTargetMin         Int       @default(10) @map("shortlist_target_min")
+  shortlistTargetMax         Int       @default(15) @map("shortlist_target_max")
+  waitlistLimit              Int       @default(5) @map("waitlist_limit")
+  hackathonStartsAt          DateTime? @map("hackathon_starts_at") @db.Timestamptz(6)
+  hackathonEndsAt            DateTime? @map("hackathon_ends_at") @db.Timestamptz(6)
+  currentPhase               String    @default("REGISTRATION") @map("current_phase")
+  phaseStartedAt             DateTime? @map("phase_started_at") @db.Timestamptz(6)
+  phaseEndsAt                DateTime? @map("phase_ends_at") @db.Timestamptz(6)
+  phasePausedAt              DateTime? @map("phase_paused_at") @db.Timestamptz(6)
+  phasePausedRemainingSec    Int?      @map("phase_paused_remaining_sec")
+  requireShortlistForCheckin Boolean   @default(true) @map("require_shortlist_for_checkin")
+  psLocked                   Boolean   @default(false) @map("ps_locked")
+  leadUserId                 String?   @map("lead_user_id") @db.Uuid
+  facultyUserId              String?   @map("faculty_user_id") @db.Uuid
+  repUserId                  String?   @map("rep_user_id") @db.Uuid
+  sortOrder                  Int       @default(0) @map("sort_order")
+  createdAt                  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                  DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  edition                       HackathonEdition               @relation("HackathonCampusEdition", fields: [editionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  event                         Event                          @relation("HackathonCampusEvent", fields: [eventId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  leadUser                      User?                          @relation("HackathonCampusLeadUser", fields: [leadUserId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  facultyUser                   User?                          @relation("HackathonCampusFacultyUser", fields: [facultyUserId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  repUser                       User?                          @relation("HackathonCampusRepUser", fields: [repUserId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  hackathonParticipants         HackathonParticipant[]         @relation("HackathonParticipantCampus")
+  hackathonTeamMeta             HackathonTeamMeta[]            @relation("HackathonTeamMetaCampus")
+  hackathonSubmissions          HackathonSubmission[]          @relation("HackathonSubmissionCampus")
+  hackathonJudgingPanels        HackathonJudgingPanel[]        @relation("HackathonJudgingPanelCampus")
+  hackathonJudgeAssignments     HackathonJudgeAssignment[]     @relation("HackathonJudgeAssignmentCampus")
+  hackathonJudgeTeamAssignments HackathonJudgeTeamAssignment[] @relation("HackathonJudgeTeamAssignmentCampus")
+  hackathonEvaluations          HackathonEvaluation[]          @relation("HackathonEvaluationCampus")
+  hackathonAppeals              HackathonAppeal[]              @relation("HackathonAppealCampus")
+  hackathonTwists               HackathonTwist?                @relation("HackathonTwistCampus")
+  hackathonMealSlots            HackathonMealSlot[]            @relation("HackathonMealSlotCampus")
+  hackathonMentorRequests       HackathonMentorRequest[]       @relation("HackathonMentorRequestCampus")
+  hackathonWinnerLogistics      HackathonWinnerLogistics[]     @relation("HackathonWinnerLogisticsCampus")
+  hackathonRepReports           HackathonRepReport[]           @relation("HackathonRepReportCampus")
+  hackathonBroadcasts           HackathonBroadcast[]           @relation("HackathonBroadcastCampus")
+
+  @@unique([editionId, code])
+  @@index([editionId, sortOrder], map: "hackathon_campuses_edition_idx")
+  @@map("hackathon_campuses")
+}
+
+model HackathonParticipant {
+  editionId      String    @map("edition_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  campusId       String    @map("campus_id") @db.Uuid
+  rollNo         String?   @map("roll_no")
+  phone          String    @default("")
+  verifiedAt     DateTime? @map("verified_at") @db.Timestamptz(6)
+  verifiedBy     String?   @map("verified_by") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  registrationId String?   @unique @map("registration_id") @db.Uuid
+
+  edition        HackathonEdition   @relation("HackathonParticipantEdition", fields: [editionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  user           User               @relation("HackathonParticipantUser", fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  campus         HackathonCampus    @relation("HackathonParticipantCampus", fields: [campusId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  verifiedByUser User?              @relation("HackathonParticipantVerifiedByUser", fields: [verifiedBy], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  registration   EventRegistration? @relation("HackathonParticipantRegistration", fields: [registrationId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([editionId, userId])
+  @@unique([campusId, rollNo])
+  @@index([campusId], map: "hackathon_participants_campus_idx")
+  @@map("hackathon_participants")
+}
+
+model HackathonProblemStatement {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  editionId            String   @map("edition_id") @db.Uuid
+  code                 String
+  domain               String
+  title                String
+  description          String   @default("")
+  demoTest             String   @default("") @map("demo_test")
+  expectedCapabilities String[] @default([]) @map("expected_capabilities")
+  apiGuidelines        String   @default("") @map("api_guidelines")
+  maxTeamsPerCampus    Int?     @map("max_teams_per_campus")
+  active               Boolean  @default(true)
+  sortOrder            Int      @default(0) @map("sort_order")
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  edition           HackathonEdition    @relation("HackathonProblemStatementEdition", fields: [editionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  hackathonTeamMeta HackathonTeamMeta[] @relation("HackathonTeamMetaProblemStatement")
+
+  @@unique([editionId, code])
+  @@index([editionId, sortOrder], map: "hackathon_ps_edition_idx")
+  @@map("hackathon_problem_statements")
+}
+
+model HackathonTeamMeta {
+  teamId                String    @id @map("team_id") @db.Uuid
+  editionId             String    @map("edition_id") @db.Uuid
+  campusId              String    @map("campus_id") @db.Uuid
+  problemStatementId    String?   @map("problem_statement_id") @db.Uuid
+  psSelectedAt          DateTime? @map("ps_selected_at") @db.Timestamptz(6)
+  psLocked              Boolean   @default(false) @map("ps_locked")
+  trackStatus           String    @default("FORMING") @map("track_status")
+  directEntryReason     String?   @map("direct_entry_reason")
+  directEntryApprovedBy String?   @map("direct_entry_approved_by") @db.Uuid
+  directEntryApprovedAt DateTime? @map("direct_entry_approved_at") @db.Timestamptz(6)
+  dqReason              String?   @map("dq_reason")
+  dqCampusApprovedBy    String?   @map("dq_campus_approved_by") @db.Uuid
+  dqCentralApprovedBy   String?   @map("dq_central_approved_by") @db.Uuid
+  reserveUntil          DateTime? @map("reserve_until") @db.Timestamptz(6)
+  r2ConfirmedAt         DateTime? @map("r2_confirmed_at") @db.Timestamptz(6)
+  r2ConfirmedBy         String?   @map("r2_confirmed_by") @db.Uuid
+  demoSlotOrder         Int?      @map("demo_slot_order")
+  demoStartsAt          DateTime? @map("demo_starts_at") @db.Timestamptz(6)
+  demoEndsAt            DateTime? @map("demo_ends_at") @db.Timestamptz(6)
+  demoRoom              String?   @map("demo_room")
+  demoPanelId           String?   @map("demo_panel_id") @db.Uuid
+  idVerifiedAt          DateTime? @map("id_verified_at") @db.Timestamptz(6)
+  idVerifiedBy          String?   @map("id_verified_by") @db.Uuid
+  apiCreditRef          String?   @map("api_credit_ref")
+  apiCreditIssuedAt     DateTime? @map("api_credit_issued_at") @db.Timestamptz(6)
+  version               Int       @default(1)
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  team                      Team                       @relation("HackathonTeamMetaTeam", fields: [teamId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  edition                   HackathonEdition           @relation("HackathonTeamMetaEdition", fields: [editionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  campus                    HackathonCampus            @relation("HackathonTeamMetaCampus", fields: [campusId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  problemStatement          HackathonProblemStatement? @relation("HackathonTeamMetaProblemStatement", fields: [problemStatementId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  directEntryApprovedByUser User?                      @relation("HackathonTeamMetaDirectEntryApprovedByUser", fields: [directEntryApprovedBy], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  dqCampusApprovedByUser    User?                      @relation("HackathonTeamMetaDqCampusApprovedByUser", fields: [dqCampusApprovedBy], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  dqCentralApprovedByUser   User?                      @relation("HackathonTeamMetaDqCentralApprovedByUser", fields: [dqCentralApprovedBy], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  r2ConfirmedByUser         User?                      @relation("HackathonTeamMetaR2ConfirmedByUser", fields: [r2ConfirmedBy], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  idVerifiedByUser          User?                      @relation("HackathonTeamMetaIdVerifiedByUser", fields: [idVerifiedBy], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([campusId, trackStatus], map: "hackathon_team_meta_campus_status_idx")
+  @@map("hackathon_team_meta")
+}
+
+model HackathonSubmission {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  teamId             String    @map("team_id") @db.Uuid
+  editionId          String    @map("edition_id") @db.Uuid
+  campusId           String    @map("campus_id") @db.Uuid
+  round              String
+  status             String    @default("DRAFT")
+  version            Int       @default(1)
+  problemSummary     String    @default("") @map("problem_summary")
+  targetUsers        String    @default("") @map("target_users")
+  solutionSummary    String    @default("") @map("solution_summary")
+  agenticApproach    String    @default("") @map("agentic_approach")
+  architectureNotes  String    @default("") @map("architecture_notes")
+  techStack          String[]  @default([]) @map("tech_stack")
+  impactFeasibility  String    @default("") @map("impact_feasibility")
+  assumptions        String    @default("")
+  externalDeckUrl    String?   @map("external_deck_url")
+  repoUrl            String?   @map("repo_url")
+  commitSha          String?   @map("commit_sha")
+  demoUrl            String?   @map("demo_url")
+  videoUrl           String?   @map("video_url")
+  finalDeckUrl       String?   @map("final_deck_url")
+  thirdPartyApisUsed String    @default("") @map("third_party_apis_used")
+  setupInstructions  String    @default("") @map("setup_instructions")
+  submittedBy        String?   @map("submitted_by") @db.Uuid
+  submittedAt        DateTime? @map("submitted_at") @db.Timestamptz(6)
+  isLate             Boolean   @default(false) @map("is_late")
+  lateOverrideBy     String?   @map("late_override_by") @db.Uuid
+  lateOverrideReason String?   @map("late_override_reason")
+  checklistComplete  Boolean   @default(false) @map("checklist_complete")
+  lockedAt           DateTime? @map("locked_at") @db.Timestamptz(6)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  lateAllowedUntil   DateTime? @map("late_allowed_until") @db.Timestamptz(6)
+
+  team               Team             @relation("HackathonSubmissionTeam", fields: [teamId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  edition            HackathonEdition @relation("HackathonSubmissionEdition", fields: [editionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  campus             HackathonCampus  @relation("HackathonSubmissionCampus", fields: [campusId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  submittedByUser    User?            @relation("HackathonSubmissionSubmittedByUser", fields: [submittedBy], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  lateOverrideByUser User?            @relation("HackathonSubmissionLateOverrideByUser", fields: [lateOverrideBy], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@unique([teamId, round])
+  @@index([campusId, round, status], map: "hackathon_submissions_campus_round_idx")
+  @@map("hackathon_submissions")
+}
+
+model HackathonRubric {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  editionId        String   @map("edition_id") @db.Uuid
+  round            String
+  name             String
+  eligibilityRule  String   @default("") @map("eligibility_rule")
+  eligibilityShort String   @default("") @map("eligibility_short")
+  maxScore         Int      @default(5) @map("max_score")
+  totalMarks       Int      @default(100) @map("total_marks")
+  tieBreakKeys     String[] @default([]) @map("tie_break_keys")
+  locked           Boolean  @default(false)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  edition                 HackathonEdition           @relation("HackathonRubricEdition", fields: [editionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  hackathonRubricCriteria HackathonRubricCriterion[] @relation("HackathonRubricCriterionRubric")
+  hackathonEvaluations    HackathonEvaluation[]      @relation("HackathonEvaluationRubric")
+
+  @@unique([editionId, round])
+  @@map("hackathon_rubrics")
+}
+
+model HackathonRubricCriterion {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  rubricId          String   @map("rubric_id") @db.Uuid
+  code              String
+  label             String
+  description       String   @default("")
+  levelDescriptions String[] @default([]) @map("level_descriptions")
+  weightPct         Decimal  @map("weight_pct") @db.Decimal(5, 2)
+  sortOrder         Int      @default(0) @map("sort_order")
+
+  rubric HackathonRubric @relation("HackathonRubricCriterionRubric", fields: [rubricId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([rubricId, code])
+  @@map("hackathon_rubric_criteria")
+}
+
+model HackathonJudgingPanel {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campusId  String    @map("campus_id") @db.Uuid
+  name      String
+  room      String    @default("")
+  startsAt  DateTime? @map("starts_at") @db.Timestamptz(6)
+  endsAt    DateTime? @map("ends_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  campus                    HackathonCampus            @relation("HackathonJudgingPanelCampus", fields: [campusId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  hackathonJudgeAssignments HackathonJudgeAssignment[] @relation("HackathonJudgeAssignmentPanel")
+
+  @@map("hackathon_judging_panels")
+}
+
+model HackathonJudgeAssignment {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  editionId      String    @map("edition_id") @db.Uuid
+  campusId       String    @map("campus_id") @db.Uuid
+  round          String
+  userId         String    @map("user_id") @db.Uuid
+  panelId        String?   @map("panel_id") @db.Uuid
+  isBackup       Boolean   @default(false) @map("is_backup")
+  coiDeclared    Boolean   @default(false) @map("coi_declared")
+  coiHasConflict Boolean   @default(false) @map("coi_has_conflict")
+  coiNote        String?   @map("coi_note")
+  coiDeclaredAt  DateTime? @map("coi_declared_at") @db.Timestamptz(6)
+  active         Boolean   @default(true)
+  assignedBy     String?   @map("assigned_by") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  edition                       HackathonEdition               @relation("HackathonJudgeAssignmentEdition", fields: [editionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  campus                        HackathonCampus                @relation("HackathonJudgeAssignmentCampus", fields: [campusId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  user                          User                           @relation("HackathonJudgeAssignmentUser", fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  panel                         HackathonJudgingPanel?         @relation("HackathonJudgeAssignmentPanel", fields: [panelId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  assignedByUser                User?                          @relation("HackathonJudgeAssignmentAssignedByUser", fields: [assignedBy], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  hackathonJudgeTeamAssignments HackathonJudgeTeamAssignment[] @relation("HackathonJudgeTeamAssignmentAssignment")
+
+  @@unique([campusId, round, userId])
+  @@index([userId, active], map: "hackathon_judge_assignments_user_idx")
+  @@map("hackathon_judge_assignments")
+}
+
+model HackathonJudgeTeamAssignment {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campusId         String   @map("campus_id") @db.Uuid
+  round            String
+  judgeUserId      String   @map("judge_user_id") @db.Uuid
+  teamId           String   @map("team_id") @db.Uuid
+  status           String   @default("ASSIGNED")
+  excludedDueToCoi Boolean  @default(false) @map("excluded_due_to_coi")
+  coiReason        String?  @map("coi_reason")
+  isThirdJudge     Boolean  @default(false) @map("is_third_judge")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+  assignmentId     String   @map("assignment_id") @db.Uuid
+
+  campus     HackathonCampus          @relation("HackathonJudgeTeamAssignmentCampus", fields: [campusId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  judgeUser  User                     @relation("HackathonJudgeTeamAssignmentJudgeUser", fields: [judgeUserId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  team       Team                     @relation("HackathonJudgeTeamAssignmentTeam", fields: [teamId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  assignment HackathonJudgeAssignment @relation("HackathonJudgeTeamAssignmentAssignment", fields: [assignmentId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([round, judgeUserId, teamId])
+  @@index([judgeUserId, round, status], map: "hackathon_jta_judge_idx")
+  @@index([campusId, round], map: "hackathon_jta_campus_idx")
+  @@index([assignmentId], map: "hackathon_assignment_source")
+  @@map("hackathon_judge_team_assignments")
+}
+
+model HackathonEvaluation {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  rubricId             String    @map("rubric_id") @db.Uuid
+  campusId             String    @map("campus_id") @db.Uuid
+  teamId               String    @map("team_id") @db.Uuid
+  round                String
+  judgeUserId          String    @map("judge_user_id") @db.Uuid
+  status               String    @default("DRAFT")
+  criterionScores      Json      @default("{}") @map("criterion_scores")
+  weightedTotal        Decimal?  @map("weighted_total") @db.Decimal(6, 2)
+  eligibilityPass      Boolean?  @map("eligibility_pass")
+  overallComment       String    @default("") @map("overall_comment")
+  privateOrganizerNote String    @default("") @map("private_organizer_note")
+  submittedAt          DateTime? @map("submitted_at") @db.Timestamptz(6)
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  revision             Int       @default(0)
+
+  rubric                     HackathonRubric             @relation("HackathonEvaluationRubric", fields: [rubricId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  campus                     HackathonCampus             @relation("HackathonEvaluationCampus", fields: [campusId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  team                       Team                        @relation("HackathonEvaluationTeam", fields: [teamId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  judgeUser                  User                        @relation("HackathonEvaluationJudgeUser", fields: [judgeUserId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  hackathonEvaluationChanges HackathonEvaluationChange[] @relation("HackathonEvaluationChangeEvaluation")
+
+  @@unique([round, teamId, judgeUserId])
+  @@index([campusId, round, status], map: "hackathon_evaluations_campus_round_idx")
+  @@map("hackathon_evaluations")
+}
+
+model HackathonEvaluationChange {
+  id             BigInt   @id @default(autoincrement())
+  evaluationId   String   @map("evaluation_id") @db.Uuid
+  field          String
+  beforeValue    String?  @map("before_value")
+  afterValue     String?  @map("after_value")
+  reason         String?
+  changedBy      String?  @map("changed_by") @db.Uuid
+  changedByEmail String?  @map("changed_by_email")
+  changedAt      DateTime @default(now()) @map("changed_at") @db.Timestamptz(6)
+
+  evaluation    HackathonEvaluation @relation("HackathonEvaluationChangeEvaluation", fields: [evaluationId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  changedByUser User?               @relation("HackathonEvaluationChangeChangedByUser", fields: [changedBy], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([evaluationId, changedAt(sort: Desc)], map: "hackathon_eval_changes_eval_idx")
+  @@map("hackathon_evaluation_changes")
+}
+
+model HackathonAppeal {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  teamId      String   @map("team_id") @db.Uuid
+  campusId    String   @map("campus_id") @db.Uuid
+  round       String
+  reason      String
+  status      String   @default("OPEN")
+  resolution  String?
+  submittedBy String?  @map("submitted_by") @db.Uuid
+  resolvedBy  String?  @map("resolved_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  team            Team            @relation("HackathonAppealTeam", fields: [teamId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  campus          HackathonCampus @relation("HackathonAppealCampus", fields: [campusId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  submittedByUser User?           @relation("HackathonAppealSubmittedByUser", fields: [submittedBy], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  resolvedByUser  User?           @relation("HackathonAppealResolvedByUser", fields: [resolvedBy], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([campusId, status], map: "hackathon_appeals_campus_idx")
+  @@map("hackathon_appeals")
+}
+
+model HackathonTwist {
+  campusId  String   @id @map("campus_id") @db.Uuid
+  title     String   @default("Hack Day Twist")
+  body      String   @default("")
+  releaseAt DateTime @map("release_at") @db.Timestamptz(6)
+  updatedBy String?  @map("updated_by") @db.Uuid
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  campus        HackathonCampus @relation("HackathonTwistCampus", fields: [campusId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  updatedByUser User?           @relation("HackathonTwistUpdatedByUser", fields: [updatedBy], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@map("hackathon_twists")
+}
+
+model HackathonMealSlot {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campusId  String    @map("campus_id") @db.Uuid
+  code      String
+  label     String
+  opensAt   DateTime? @map("opens_at") @db.Timestamptz(6)
+  closesAt  DateTime? @map("closes_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  campus              HackathonCampus      @relation("HackathonMealSlotCampus", fields: [campusId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  hackathonMealClaims HackathonMealClaim[] @relation("HackathonMealClaimSlot")
+
+  @@unique([campusId, code])
+  @@map("hackathon_meal_slots")
+}
+
+model HackathonMealClaim {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slotId         String   @map("slot_id") @db.Uuid
+  registrationId String   @map("registration_id") @db.Uuid
+  claimedBy      String?  @map("claimed_by") @db.Uuid
+  claimedAt      DateTime @default(now()) @map("claimed_at") @db.Timestamptz(6)
+
+  slot          HackathonMealSlot @relation("HackathonMealClaimSlot", fields: [slotId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  registration  EventRegistration @relation("HackathonMealClaimRegistration", fields: [registrationId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  claimedByUser User?             @relation("HackathonMealClaimClaimedByUser", fields: [claimedBy], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@unique([slotId, registrationId])
+  @@map("hackathon_meal_claims")
+}
+
+model HackathonMentorRequest {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campusId       String    @map("campus_id") @db.Uuid
+  teamId         String    @map("team_id") @db.Uuid
+  requestedBy    String    @map("requested_by") @db.Uuid
+  category       String
+  summary        String
+  tableLocation  String    @default("") @map("table_location")
+  priority       String    @default("NORMAL")
+  status         String    @default("OPEN")
+  mentorUserId   String?   @map("mentor_user_id") @db.Uuid
+  claimedAt      DateTime? @map("claimed_at") @db.Timestamptz(6)
+  resolvedAt     DateTime? @map("resolved_at") @db.Timestamptz(6)
+  resolutionNote String?   @map("resolution_note")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  campus          HackathonCampus @relation("HackathonMentorRequestCampus", fields: [campusId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  team            Team            @relation("HackathonMentorRequestTeam", fields: [teamId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  requestedByUser User            @relation("HackathonMentorRequestRequestedByUser", fields: [requestedBy], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  mentorUser      User?           @relation("HackathonMentorRequestMentorUser", fields: [mentorUserId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([campusId, status, createdAt], map: "hackathon_mentor_req_campus_idx")
+  @@map("hackathon_mentor_requests")
+}
+
+model HackathonWinnerLogistics {
+  id                    String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  editionId             String    @map("edition_id") @db.Uuid
+  campusId              String    @map("campus_id") @db.Uuid
+  teamId                String    @unique @map("team_id") @db.Uuid
+  verificationStatus    String    @default("PENDING") @map("verification_status")
+  tekronPassStatus      String    @default("PENDING") @map("tekron_pass_status")
+  accommodationRequired Boolean   @default(true) @map("accommodation_required")
+  accommodationStatus   String    @default("PENDING") @map("accommodation_status")
+  accommodationDetails  String    @default("") @map("accommodation_details")
+  travelSupportApproved Boolean   @default(false) @map("travel_support_approved")
+  travelStatus          String    @default("NOT_INCLUDED") @map("travel_status")
+  arrivalAt             DateTime? @map("arrival_at") @db.Timestamptz(6)
+  departureAt           DateTime? @map("departure_at") @db.Timestamptz(6)
+  arrivalMode           String?   @map("arrival_mode")
+  pnrRef                String?   @map("pnr_ref")
+  emergencyContactName  String    @default("") @map("emergency_contact_name")
+  emergencyContactPhone String    @default("") @map("emergency_contact_phone")
+  showcaseOptIn         Boolean   @default(false) @map("showcase_opt_in")
+  showcaseSlot          String?   @map("showcase_slot")
+  verifiedBy            String?   @map("verified_by") @db.Uuid
+  verifiedAt            DateTime? @map("verified_at") @db.Timestamptz(6)
+  lockedAt              DateTime? @map("locked_at") @db.Timestamptz(6)
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  edition                   HackathonEdition           @relation("HackathonWinnerLogisticsEdition", fields: [editionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  campus                    HackathonCampus            @relation("HackathonWinnerLogisticsCampus", fields: [campusId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  team                      Team                       @relation("HackathonWinnerLogisticsTeam", fields: [teamId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  verifiedByUser            User?                      @relation("HackathonWinnerLogisticsVerifiedByUser", fields: [verifiedBy], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  hackathonWinnerMemberDocs HackathonWinnerMemberDoc[] @relation("HackathonWinnerMemberDocLogistics")
+
+  @@map("hackathon_winner_logistics")
+}
+
+model HackathonWinnerMemberDoc {
+  id               String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  logisticsId      String  @map("logistics_id") @db.Uuid
+  userId           String  @map("user_id") @db.Uuid
+  idDocUrl         String? @map("id_doc_url")
+  verifiedFullName String  @default("") @map("verified_full_name")
+  phone            String  @default("")
+  rollNo           String  @default("") @map("roll_no")
+  tshirtSize       String? @map("tshirt_size")
+  dietaryNote      String? @map("dietary_note")
+  verified         Boolean @default(false)
+
+  logistics HackathonWinnerLogistics @relation("HackathonWinnerMemberDocLogistics", fields: [logisticsId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  user      User                     @relation("HackathonWinnerMemberDocUser", fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([logisticsId, userId])
+  @@map("hackathon_winner_member_docs")
+}
+
+model HackathonRepReport {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campusId     String   @map("campus_id") @db.Uuid
+  authorUserId String   @map("author_user_id") @db.Uuid
+  reportType   String   @map("report_type")
+  severity     String   @default("INFO")
+  checklist    Json     @default("{}")
+  summary      String
+  resolution   String?
+  status       String   @default("OPEN")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  campus     HackathonCampus @relation("HackathonRepReportCampus", fields: [campusId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  authorUser User            @relation("HackathonRepReportAuthorUser", fields: [authorUserId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([campusId, createdAt(sort: Desc)], map: "hackathon_rep_reports_campus_idx")
+  @@map("hackathon_rep_reports")
+}
+
+model HackathonBroadcast {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  editionId      String   @map("edition_id") @db.Uuid
+  campusId       String?  @map("campus_id") @db.Uuid
+  audience       String
+  subject        String
+  body           String
+  channels       String[] @default(["IN_APP", "EMAIL"])
+  recipientCount Int      @default(0) @map("recipient_count")
+  sentBy         String?  @map("sent_by") @db.Uuid
+  sentAt         DateTime @default(now()) @map("sent_at") @db.Timestamptz(6)
+  jobId          String?  @map("job_id") @db.Uuid
+
+  edition    HackathonEdition @relation("HackathonBroadcastEdition", fields: [editionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  campus     HackathonCampus? @relation("HackathonBroadcastCampus", fields: [campusId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  sentByUser User?            @relation("HackathonBroadcastSentByUser", fields: [sentBy], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([editionId, sentAt(sort: Desc)], map: "hackathon_broadcasts_edition_idx")
+  @@map("hackathon_broadcasts")
 }

@@ -285,7 +285,13 @@ export default function TekronStaffEventsPage() {
                       filtered.map((ev) => (
                         <tr key={ev.id}>
                           <td className="px-4 py-3">
-                            <p className="font-bold text-white">{ev.title}</p>
+                            <Link
+                              href={`/tekron/staff/events/${ev.id}`}
+                              className="font-bold text-white"
+                            >
+                              {ev.title}
+                              <span aria-hidden="true"> ↗</span>
+                            </Link>
                             <p className="text-zinc-400">
                               {ev.location_name || 'NST Campus'} •{' '}
                               {new Date(ev.start_time).toLocaleDateString('en-IN', {
@@ -303,8 +309,7 @@ export default function TekronStaffEventsPage() {
                             <span className="text-zinc-400">/ {ev.registration_state}</span>
                           </td>
                           <td className="px-4 py-3 text-zinc-300">
-                            {ev.is_paid ? `₹${ev.price_paise / 100}` : 'Free'} •{' '}
-                            {ev.registration_type}
+                            {ev.is_paid ? `₹${ev.price_paise / 100}` : 'Free'} • {ev.registration_type}
                           </td>
                           <td className="px-4 py-3 text-zinc-300">
                             {ev.registration_count}

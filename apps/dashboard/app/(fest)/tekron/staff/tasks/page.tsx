@@ -5,6 +5,9 @@ import Link from 'next/link';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TekronAuthButton } from '../../../../../components/tekron/TekronAuthButton';
 import { toISOOrNull, toLocalInput } from '../../../../../lib/tekron-time';
+import { useWorkFilter, initialParam } from '@/components/tekron/staff/Pages';
+import { useSavedViews } from '@/components/tekron/staff/useSavedViews';
+import { useWorkspace } from '@/components/tekron/staff/workspace';
 import { tekronFetch } from '../../../../../lib/tekron-fetch';
 
 interface TaskOverview {
@@ -20,6 +23,10 @@ interface TaskOverview {
 }
 
 interface TaskRow {
+  checklist?: { text: string; done: boolean }[];
+  dependsOn?: string | null;
+  ready?: boolean;
+  departmentId?: string | null;
   id: string;
   title: string;
   description: string;
@@ -37,6 +44,61 @@ interface TaskRow {
   isOverdue: boolean;
 }
 
+function Requirements({
+  tasks,
+  exclude,
+  lines,
+  setLines,
+  dependency,
+  setDependency,
+}: {
+  tasks: TaskRow[];
+  exclude?: string;
+  lines: string;
+  setLines: (value: string) => void;
+  dependency: string;
+  setDependency: (value: string) => void;
+}) {
+  return (
+    <fieldset className="grid gap-3 text-xs sm:col-span-2">
+      <label>
+        Checklist · one item per line
+        <textarea
+          className="block w-full rounded bg-slate-900 p-2"
+          value={lines}
+          onChange={(e) => setLines(e.target.value)}
+          rows={3}
+        />
+      </label>
+      <label>
+        Prerequisite task
+        <select
+          className="block w-full rounded bg-slate-900 p-2"
+          value={dependency}
+          onChange={(e) => setDependency(e.target.value)}
+        >
+          <option value="">No prerequisite</option>
+          {dependency && !tasks.some((t) => t.id === dependency) && (
+            <option value={dependency}>Current prerequisite</option>
+          )}
+          {tasks
+            .filter((t) => t.id !== exclude && t.status !== 'CANCELLED')
+            .map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.title} · {t.departmentName ?? 'Festival'}
+              </option>
+            ))}
+        </select>
+      </label>
+    </fieldset>
+  );
+}
+function checklistLines(value: string) {
+  return value
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+}
 interface ActivityRow {
   id: string;
   actorRole: string;
@@ -70,7 +132,7 @@ function canAssignTaskTarget(
   actorRoles: ActorRoleRow[],
   festId: string,
   target: StaffRosterMember,
-  canManageVolunteers: boolean
+  canManageVolunteers: boolean,
 ): boolean {
   if (!target.active || !target.userId) return false;
   const targetRole = target.festRole === 'SRC' ? 'SRC_1YR' : target.festRole;
@@ -93,7 +155,12 @@ function canAssignTaskTarget(
       continue;
     }
     if (role === 'SUBHEAD') {
-      if (canManageVolunteers && actorDept && target.departmentId && actorDept === target.departmentId) {
+      if (
+        canManageVolunteers &&
+        actorDept &&
+        target.departmentId &&
+        actorDept === target.departmentId
+      ) {
         if (targetRole === 'VOLUNTEER') return true;
       }
     }
@@ -111,11 +178,19 @@ function fmtDT(iso: string | null): string {
   if (!iso) return 'No deadline';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 export default function StaffTasksPage() {
-  const [state, setState] = useState<'loading' | 'unauthenticated' | 'forbidden' | 'ready' | 'error'>('loading');
+  const [state, setState] = useState<
+    'loading' | 'unauthenticated' | 'forbidden' | 'ready' | 'error'
+  >('loading');
   const [overview, setOverview] = useState<TaskOverview | null>(null);
   const [tasks, setTasks] = useState<TaskRow[]>([]);
   const [scope, setScope] = useState<'mine' | 'all'>('mine');
@@ -123,6 +198,10 @@ export default function StaffTasksPage() {
   const [overdueOnly, setOverdueOnly] = useState(false);
   const [selectedTask, setSelectedTask] = useState<TaskRow | null>(null);
   const [activity, setActivity] = useState<ActivityRow[]>([]);
+  const [newItems, setNewItems] = useState('');
+  const [newParent, setNewParent] = useState('');
+  const [editItems, setEditItems] = useState('');
+  const [editParent, setEditParent] = useState('');
   const [statusNote, setStatusNote] = useState('');
   const [taskBusy, setTaskBusy] = useState(false);
   const [editMode, setEditMode] = useState(false);
@@ -136,11 +215,25 @@ export default function StaffTasksPage() {
   const [confirmCancelTask, setConfirmCancelTask] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [showCreate, setShowCreate] = useState(false);
+  const [view, setView] = useState('List');
+  const [savingView, setSavingView] = useState(false);
+  const [viewName, setViewName] = useState('');
+  const workspace = useWorkspace();
+  const savedScopeKey = workspace ? `${workspace.userId}.${workspace.id}` : undefined;
+  const savedViews = useSavedViews<{
+    scope: 'mine' | 'all';
+    statusFilter: string;
+    overdueOnly: boolean;
+    view: string;
+    query: string;
+    event: string;
+  }>(savedScopeKey, 'tasks');
+  const [source] = useState(() => initialParam('source').slice(0, 140));
+  const [showCreate, setShowCreate] = useState(Boolean(source));
   const [creating, setCreating] = useState(false);
   const creatingRef = useRef(false);
   const [form, setForm] = useState({
-    title: '',
+    title: source ? 'Follow up on ' + source : '',
     description: '',
     priority: 'NORMAL' as 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT',
     dueAt: '',
@@ -155,6 +248,10 @@ export default function StaffTasksPage() {
 
   const loadVersion = useRef(0);
   const detailVersion = useRef(0);
+  const { controls, filters, query, event, apply } = useWorkFilter(
+    tasks.length,
+    JSON.stringify([scope, statusFilter, overdueOnly]),
+  );
   const loadTasks = useCallback(async () => {
     const version = ++loadVersion.current;
     setError(null);
@@ -183,12 +280,20 @@ export default function StaffTasksPage() {
       if (statusFilter) params.set('status', statusFilter);
       if (overdueOnly) params.set('overdue', 'true');
 
+      for (const [key, value] of new URLSearchParams(filters)) params.set(key, value);
+      if (params.has('record')) params.delete('scope');
       const listRes = await tekronFetch(`/v1/staff/tasks?${params.toString()}`);
       if (version !== loadVersion.current) return;
       if (!listRes.ok) {
         const problem = await listRes.json().catch(() => null);
         if (version !== loadVersion.current) return;
-        setState(listRes.status === 401 ? 'unauthenticated' : listRes.status === 403 ? 'forbidden' : 'error');
+        setState(
+          listRes.status === 401
+            ? 'unauthenticated'
+            : listRes.status === 403
+              ? 'forbidden'
+              : 'error',
+        );
         setError(problem?.detail || 'Unable to load tasks.');
         return;
       }
@@ -201,7 +306,9 @@ export default function StaffTasksPage() {
         setRosterError(null);
         try {
           const resolvedFestId = await tekronFestId();
-          const rolesRes = await tekronFetch(`/v1/staff/me/roles?festId=${encodeURIComponent(resolvedFestId)}`);
+          const rolesRes = await tekronFetch(
+            `/v1/staff/me/roles?festId=${encodeURIComponent(resolvedFestId)}`,
+          );
           if (!rolesRes.ok) {
             setRoster([]);
             setRosterState('error');
@@ -211,14 +318,16 @@ export default function StaffTasksPage() {
             setFestId(resolvedFestId);
             setActorRoles(Array.isArray(rolesJson?.roles) ? rolesJson.roles : []);
             setCanManageVolunteers(Boolean(rolesJson?.capabilities?.['staff.appoint_volunteer']));
-            const rosRes = await tekronFetch(`/v1/staff/roster?festId=${encodeURIComponent(resolvedFestId)}`);
+            const rosRes = await tekronFetch(
+              `/v1/staff/roster?festId=${encodeURIComponent(resolvedFestId)}`,
+            );
             if (!rosRes.ok) {
               setRoster([]);
               setRosterState('error');
               setRosterError(
                 rosRes.status === 403
                   ? 'You are not authorized to load the staff roster.'
-                  : 'Unable to load eligible staff members.'
+                  : 'Unable to load eligible staff members.',
               );
             } else {
               const rosJson = await rosRes.json();
@@ -244,7 +353,7 @@ export default function StaffTasksPage() {
       setState('error');
       setError('Network error while loading tasks.');
     }
-  }, [scope, statusFilter, overdueOnly]);
+  }, [scope, statusFilter, overdueOnly, filters]);
 
   useEffect(() => {
     const id = window.setTimeout(() => {
@@ -255,9 +364,22 @@ export default function StaffTasksPage() {
 
   const eligibleMembers = useMemo(
     () => roster.filter((m) => canAssignTaskTarget(actorRoles, festId, m, canManageVolunteers)),
-    [roster, actorRoles, festId, canManageVolunteers]
+    [roster, actorRoles, festId, canManageVolunteers],
   );
 
+  const duplicateUsers = useMemo(() => {
+    const seen = new Set<string>(),
+      duplicates = new Set<string>();
+    for (const row of eligibleMembers) {
+      if (row.userId) {
+        if (seen.has(row.userId)) duplicates.add(row.userId);
+        seen.add(row.userId);
+      }
+    }
+    return duplicates;
+  }, [eligibleMembers]);
+  const choice = (m: StaffRosterMember) =>
+    m.userId && !duplicateUsers.has(m.userId) ? m.userId : m.id;
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (creatingRef.current) return;
@@ -273,7 +395,7 @@ export default function StaffTasksPage() {
       setError('Please select an eligible staff member to assign this task.');
       return;
     }
-    if (!eligibleMembers.some((m) => m.userId === form.assignedTo)) {
+    if (!eligibleMembers.some((m) => choice(m) === form.assignedTo)) {
       setError('Selected staff member is not authorized for task assignment.');
       return;
     }
@@ -293,9 +415,13 @@ export default function StaffTasksPage() {
         body: JSON.stringify({
           festSlug: 'tekron',
           title,
+          eventId: event || undefined,
+          checklist: checklistLines(newItems),
+          dependsOn: newParent,
           description: form.description.trim(),
           priority: form.priority,
-          assignedTo: form.assignedTo,
+          assignedTo: eligibleMembers.find((m) => choice(m) === form.assignedTo)?.userId,
+          membershipId: eligibleMembers.find((m) => choice(m) === form.assignedTo)?.id,
           dueAt: dueAtIso,
         }),
       });
@@ -306,6 +432,8 @@ export default function StaffTasksPage() {
       }
       setNotice('Task created and assigned.');
       setShowCreate(false);
+      setNewItems('');
+      setNewParent('');
       setForm({ title: '', description: '', priority: 'NORMAL', dueAt: '', assignedTo: '' });
       await loadTasks();
     } catch {
@@ -318,6 +446,8 @@ export default function StaffTasksPage() {
 
   const openTask = async (t: TaskRow) => {
     setSelectedTask(t);
+    setEditItems(t.checklist?.map((item) => item.text).join('\n') ?? '');
+    setEditParent(t.dependsOn ?? '');
     setStatusNote('');
     setEditMode(false);
     setConfirmCancelTask(false);
@@ -334,7 +464,8 @@ export default function StaffTasksPage() {
       const res = await tekronFetch(`/v1/staff/tasks/${t.id}/activity`);
       if (!res.ok) throw new Error('History unavailable');
       const data = await res.json();
-      if (version === detailVersion.current) setActivity(Array.isArray(data?.activity) ? data.activity : []);
+      if (version === detailVersion.current)
+        setActivity(Array.isArray(data?.activity) ? data.activity : []);
     } catch {
       if (version === detailVersion.current) setError('Unable to load task history.');
     }
@@ -363,6 +494,8 @@ export default function StaffTasksPage() {
         body: JSON.stringify({
           title,
           description: editForm.description.trim(),
+          checklist: checklistLines(editItems),
+          dependsOn: editParent,
           priority: editForm.priority,
           dueAt: dueAtIso,
           version: selectedTask.version,
@@ -395,7 +528,7 @@ export default function StaffTasksPage() {
     if (!selectedTask || taskBusy) return;
     setError(null);
     setNotice(null);
-    if (!reassignTo || !eligibleMembers.some((m) => m.userId === reassignTo)) {
+    if (!reassignTo || !eligibleMembers.some((m) => choice(m) === reassignTo)) {
       setError('Please select an eligible staff member to reassign this task.');
       return;
     }
@@ -405,7 +538,8 @@ export default function StaffTasksPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          assignedTo: reassignTo,
+          assignedTo: eligibleMembers.find((m) => choice(m) === reassignTo)?.userId,
+          membershipId: eligibleMembers.find((m) => choice(m) === reassignTo)?.id,
           version: selectedTask.version,
           note: statusNote.trim() || null,
         }),
@@ -433,7 +567,7 @@ export default function StaffTasksPage() {
     }
   };
 
-  const handleStatusChange = async (taskId: string, newStatus: string) => {
+  const handleStatusChange = async (taskId: string, newStatus: string, toggle?: number) => {
     if (taskBusy) return;
     setError(null);
     setNotice(null);
@@ -442,7 +576,12 @@ export default function StaffTasksPage() {
       const res = await tekronFetch(`/v1/staff/tasks/${taskId}/status`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: newStatus, version: selectedTask?.version, note: statusNote.trim() || null }),
+        body: JSON.stringify({
+          status: newStatus,
+          toggle,
+          version: selectedTask?.version,
+          note: statusNote.trim() || null,
+        }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -457,7 +596,7 @@ export default function StaffTasksPage() {
       setSelectedTask(updated);
       setStatusNote('');
       setConfirmCancelTask(false);
-      setNotice(`Task marked ${newStatus}.`);
+      setNotice(toggle != null ? 'Checklist saved.' : `Task marked ${newStatus}.`);
       await loadTasks();
       const actRes = await tekronFetch(`/v1/staff/tasks/${taskId}/activity`);
       if (actRes.ok) setActivity((await actRes.json()).activity || []);
@@ -484,7 +623,9 @@ export default function StaffTasksPage() {
       <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-md space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-8 text-center">
           <h1 className="text-2xl font-bold">Staff Tasks</h1>
-          <p className="text-sm text-slate-400">Sign in with your Google account to view your assigned tasks.</p>
+          <p className="text-sm text-slate-400">
+            Sign in with your Google account to view your assigned tasks.
+          </p>
           <TekronAuthButton />
         </div>
       </main>
@@ -496,7 +637,9 @@ export default function StaffTasksPage() {
       <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-md space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-8 text-center">
           <h1 className="text-xl font-bold text-amber-200">Staff Access Required</h1>
-          <p className="text-sm text-slate-300">Active Tekron staff role required to access tasks.</p>
+          <p className="text-sm text-slate-300">
+            Active Tekron staff role required to access tasks.
+          </p>
           <Link href="/tekron" className="inline-block text-sm text-blue-400 hover:underline">
             ← Return to Tekron
           </Link>
@@ -511,7 +654,11 @@ export default function StaffTasksPage() {
         <div className="mx-auto max-w-md space-y-3 rounded-2xl border border-red-500/40 bg-red-500/10 p-8 text-center">
           <h1 className="text-xl font-bold text-red-200">Unable to Load Tasks</h1>
           <p className="text-sm text-slate-300">{error || 'Unexpected error.'}</p>
-          <button type="button" onClick={() => void loadTasks()} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white">
+          <button
+            type="button"
+            onClick={() => void loadTasks()}
+            className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white"
+          >
             Retry
           </button>
         </div>
@@ -524,7 +671,10 @@ export default function StaffTasksPage() {
       <div className="mx-auto max-w-6xl space-y-6">
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-5">
           <div>
-            <Link href="/tekron/staff" className="text-xs font-medium text-blue-400 hover:underline">
+            <Link
+              href="/tekron/staff"
+              className="text-xs font-medium text-blue-400 hover:underline"
+            >
               ← Back to Staff Portal
             </Link>
             <h1 className="mt-1 text-3xl font-extrabold text-white">Shared Staff Tasks</h1>
@@ -548,15 +698,27 @@ export default function StaffTasksPage() {
         </header>
 
         {error && (
-          <div role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-sm text-red-200">{error}</div>
+          <div
+            role="alert"
+            className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-sm text-red-200"
+          >
+            {error}
+          </div>
         )}
         {notice && (
-          <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-200">{notice}</div>
+          <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-200">
+            {notice}
+          </div>
         )}
 
         {showCreate && overview.canCreate && (
-          <form onSubmit={handleCreateTask} className="grid gap-3 rounded-2xl border border-slate-700 bg-slate-900/90 p-5 sm:grid-cols-2">
-            <h2 className="sm:col-span-2 text-base font-bold text-white">Create &amp; Assign Staff Task</h2>
+          <form
+            onSubmit={handleCreateTask}
+            className="grid gap-3 rounded-2xl border border-slate-700 bg-slate-900/90 p-5 sm:grid-cols-2"
+          >
+            <h2 className="sm:col-span-2 text-base font-bold text-white">
+              Create &amp; Assign Staff Task
+            </h2>
             <label className="sm:col-span-2 text-xs text-slate-400">
               Title
               <input
@@ -580,12 +742,24 @@ export default function StaffTasksPage() {
                 className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
               />
             </label>
+            <Requirements
+              tasks={tasks}
+              dependency={newParent}
+              setDependency={setNewParent}
+              lines={newItems}
+              setLines={setNewItems}
+            />
             <label className="text-xs text-slate-400">
               Priority
               <select
                 aria-label="Priority"
                 value={form.priority}
-                onChange={(e) => setForm({ ...form, priority: e.target.value as 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT' })}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    priority: e.target.value as 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT',
+                  })
+                }
                 className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
               >
                 <option value="LOW">LOW</option>
@@ -610,7 +784,11 @@ export default function StaffTasksPage() {
                 required
                 aria-label="Assign staff member"
                 value={form.assignedTo}
-                disabled={rosterState === 'loading' || rosterState === 'error' || eligibleMembers.length === 0}
+                disabled={
+                  rosterState === 'loading' ||
+                  rosterState === 'error' ||
+                  eligibleMembers.length === 0
+                }
                 onChange={(e) => setForm({ ...form, assignedTo: e.target.value })}
                 className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white disabled:opacity-60"
               >
@@ -624,7 +802,7 @@ export default function StaffTasksPage() {
                         : 'Select staff member…'}
                 </option>
                 {eligibleMembers.map((m) => (
-                  <option key={m.userId!} value={m.userId!}>
+                  <option key={choice(m)} value={choice(m)}>
                     {formatStaffLabel(m)}
                   </option>
                 ))}
@@ -688,7 +866,10 @@ export default function StaffTasksPage() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setScope('mine')}
+            onClick={() => {
+              apply(query, event);
+              setScope('mine');
+            }}
             className={`rounded-lg px-3.5 py-2 text-xs font-semibold ${scope === 'mine' ? 'bg-blue-600 text-white' : 'bg-slate-900 text-slate-300 border border-slate-700'}`}
           >
             My Tasks ({overview.mineOpen})
@@ -696,7 +877,10 @@ export default function StaffTasksPage() {
           {overview.canCreate && (
             <button
               type="button"
-              onClick={() => setScope('all')}
+              onClick={() => {
+                apply(query, event);
+                setScope('all');
+              }}
               className={`rounded-lg px-3.5 py-2 text-xs font-semibold ${scope === 'all' ? 'bg-blue-600 text-white' : 'bg-slate-900 text-slate-300 border border-slate-700'}`}
             >
               Tasks I Manage ({overview.total})
@@ -716,15 +900,187 @@ export default function StaffTasksPage() {
             <option value="CANCELLED">Cancelled</option>
           </select>
           <label className="flex items-center gap-1.5 text-xs text-slate-300 ml-1">
-            <input type="checkbox" checked={overdueOnly} onChange={(e) => setOverdueOnly(e.target.checked)} />
+            <input
+              type="checkbox"
+              checked={overdueOnly}
+              onChange={(e) => setOverdueOnly(e.target.checked)}
+            />
             Overdue only
           </label>
         </div>
 
         {/* Task List */}
+        {controls}
+        <div className="flex flex-wrap items-center gap-2">
+          {['List', 'Board', 'Deadlines'].map((v) => (
+            <button
+              key={v}
+              aria-pressed={v === view}
+              className="rounded border px-3 py-2 aria-pressed:bg-blue-700"
+              onClick={() => setView(v)}
+            >
+              {v}
+            </button>
+          ))}
+          {savedScopeKey && !savingView && (
+            <button
+              type="button"
+              className="ml-auto rounded border border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-200 hover:border-emerald-500/60"
+              onClick={() => {
+                setViewName('');
+                setSavingView(true);
+              }}
+            >
+              Save view
+            </button>
+          )}
+          {savedScopeKey && savingView && (
+            <form
+              className="ml-auto flex items-center gap-1.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (viewName.trim()) {
+                  if (
+                    !savedViews.saveView(viewName, {
+                      scope,
+                      statusFilter,
+                      overdueOnly,
+                      view,
+                      query,
+                      event,
+                    })
+                  ) {
+                    setError('Could not save this view. Check browser storage.');
+                    return;
+                  }
+                  setSavingView(false);
+                  setViewName('');
+                }
+              }}
+            >
+              <input
+                aria-label="Saved view name"
+                autoFocus
+                maxLength={40}
+                placeholder="View name…"
+                className="rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-100"
+                value={viewName}
+                onChange={(e) => setViewName(e.target.value)}
+              />
+              <button
+                type="submit"
+                disabled={!viewName.trim()}
+                className="rounded bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-50"
+              >
+                Save
+              </button>
+              <button
+                type="button"
+                className="rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300"
+                onClick={() => setSavingView(false)}
+              >
+                Cancel
+              </button>
+            </form>
+          )}
+        </div>
+        {savedViews.views.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 text-xs" aria-label="Saved views">
+            <span className="text-zinc-400">Saved:</span>
+            {savedViews.views.map((sv) => (
+              <span
+                key={sv.id}
+                className="inline-flex items-center gap-1 rounded-full border border-zinc-700 bg-zinc-900 px-2.5 py-1"
+              >
+                <button
+                  type="button"
+                  className="text-zinc-100 hover:text-emerald-300"
+                  onClick={() => {
+                    const saved = sv.filters;
+                    if (
+                      !['mine', 'all'].includes(saved.scope) ||
+                      (saved.scope === 'all' && !overview.canCreate) ||
+                      !['List', 'Board', 'Deadlines'].includes(saved.view) ||
+                      typeof saved.overdueOnly !== 'boolean' ||
+                      !['', 'OPEN', 'IN_PROGRESS', 'BLOCKED', 'COMPLETED', 'CANCELLED'].includes(
+                        saved.statusFilter,
+                      ) ||
+                      (saved.query != null && typeof saved.query !== 'string') ||
+                      (saved.event && !workspace?.events.some((e) => e.id === saved.event))
+                    ) {
+                      setError(
+                        'This saved view is no longer available. Check your access or recreate it.',
+                      );
+                      return;
+                    }
+                    apply(saved.query ?? '', saved.event ?? '');
+                    setSelectedTask(null);
+                    setNewParent('');
+                    setScope(saved.scope);
+                    setStatusFilter(sv.filters.statusFilter);
+                    setOverdueOnly(sv.filters.overdueOnly);
+                    setView(sv.filters.view);
+                  }}
+                >
+                  {sv.name}
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Remove saved view ${sv.name}`}
+                  className="text-zinc-400 hover:text-rose-300"
+                  onClick={() => {
+                    if (!savedViews.removeView(sv.id))
+                      setError('Could not remove this view. Check browser storage.');
+                  }}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
         {tasks.length === 0 ? (
           <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-8 text-center text-sm text-slate-400">
             No tasks match the current view.
+          </div>
+        ) : view !== 'List' ? (
+          <div className="grid gap-3 md:grid-cols-3">
+            {Object.entries(
+              tasks.reduce<Record<string, TaskRow[]>>((groups, t) => {
+                const key =
+                  view === 'Board'
+                    ? t.status
+                    : t.dueAt
+                      ? new Date(t.dueAt).toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' })
+                      : 'No deadline';
+                (groups[key] ??= []).push(t);
+                return groups;
+              }, {}),
+            )
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([title, items]) => (
+                <section key={title} className="space-y-2 rounded-xl bg-slate-900 p-3">
+                  <h2>
+                    {title} · {items.length}
+                  </h2>
+                  {items.map((t) => (
+                    <button
+                      key={t.id}
+                      className="block w-full rounded-lg border border-slate-700 p-3 text-left"
+                      onClick={() => void openTask(t)}
+                    >
+                      <strong>{t.title}</strong>
+                      <span className="block text-sm">
+                        {t.assigneeName} · {t.priority} · {t.status}
+                      </span>
+                      <small>
+                        {t.isOverdue ? 'Overdue · ' : ''}
+                        {fmtDT(t.dueAt)}
+                      </small>
+                    </button>
+                  ))}
+                </section>
+              ))}
           </div>
         ) : (
           <div className="space-y-3">
@@ -738,12 +1094,18 @@ export default function StaffTasksPage() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-bold text-white">{t.title}</span>
-                    <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-300">{t.priority}</span>
+                    <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-300">
+                      {t.priority}
+                    </span>
                     {t.isOverdue && (
-                      <span className="rounded bg-red-500/20 px-2 py-0.5 text-[10px] font-semibold text-red-300">OVERDUE</span>
+                      <span className="rounded bg-red-500/20 px-2 py-0.5 text-[10px] font-semibold text-red-300">
+                        OVERDUE
+                      </span>
                     )}
                   </div>
-                  <span className="rounded bg-blue-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-blue-300">{t.status}</span>
+                  <span className="rounded bg-blue-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-blue-300">
+                    {t.status}
+                  </span>
                 </div>
                 <p className="mt-1.5 text-xs text-slate-400">
                   Owner: {t.assigneeName} • Due: {fmtDT(t.dueAt)}
@@ -757,7 +1119,12 @@ export default function StaffTasksPage() {
 
       {/* Detail & Status Drawer */}
       {selectedTask && (
-        <div role="dialog" aria-modal="true" aria-label={selectedTask.title} className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={selectedTask.title}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+        >
           <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-6">
             <div className="flex items-start justify-between gap-2">
               <div>
@@ -766,14 +1133,40 @@ export default function StaffTasksPage() {
                   {selectedTask.priority} • {selectedTask.status} • Due {fmtDT(selectedTask.dueAt)}
                 </p>
               </div>
-              <button type="button" onClick={() => setSelectedTask(null)} className="text-xs text-slate-400 hover:text-white">
+              <button
+                type="button"
+                onClick={() => setSelectedTask(null)}
+                className="text-xs text-slate-400 hover:text-white"
+              >
                 Close
               </button>
             </div>
-            {selectedTask.description && <p className="text-sm text-slate-200">{selectedTask.description}</p>}
+            {selectedTask.dependsOn && (
+              <p role="status">
+                {selectedTask.ready ? 'Prerequisite completed' : 'Waiting for prerequisite'} ·{' '}
+                {tasks.find((t) => t.id === selectedTask.dependsOn)?.title ??
+                  'Contact your coordinator for details'}
+              </p>
+            )}
+            {selectedTask.checklist?.map((step, i) => (
+              <label key={step.text} className="flex gap-2">
+                <input
+                  type="checkbox"
+                  disabled={
+                    taskBusy || editMode || ['CANCELLED', 'COMPLETED'].includes(selectedTask.status)
+                  }
+                  checked={step.done}
+                  onChange={() => void handleStatusChange(selectedTask.id, selectedTask.status, i)}
+                />
+                {step.text}
+              </label>
+            ))}
+            {selectedTask.description && (
+              <p className="text-sm text-slate-200">{selectedTask.description}</p>
+            )}
             <p className="text-xs text-slate-400">
-              Assigned to: <span className="text-slate-200">{selectedTask.assigneeName}</span> • Created by:{' '}
-              <span className="text-slate-200">{selectedTask.creatorName}</span>
+              Assigned to: <span className="text-slate-200">{selectedTask.assigneeName}</span> •
+              Created by: <span className="text-slate-200">{selectedTask.creatorName}</span>
             </p>
             <input
               type="text"
@@ -783,49 +1176,73 @@ export default function StaffTasksPage() {
               className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
             />
             <div className="flex flex-wrap gap-2">
-              <button disabled={taskBusy} type="button" onClick={() => void handleStatusChange(selectedTask.id, 'IN_PROGRESS')} className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+              <button
+                disabled={taskBusy || selectedTask.ready === false}
+                type="button"
+                onClick={() => void handleStatusChange(selectedTask.id, 'IN_PROGRESS')}
+                className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+              >
                 Mark In Progress
               </button>
-              <button disabled={taskBusy} type="button" onClick={() => void handleStatusChange(selectedTask.id, 'BLOCKED')} className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+              <button
+                disabled={taskBusy}
+                type="button"
+                onClick={() => void handleStatusChange(selectedTask.id, 'BLOCKED')}
+                className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+              >
                 Mark Blocked
               </button>
-              <button disabled={taskBusy} type="button" onClick={() => void handleStatusChange(selectedTask.id, 'COMPLETED')} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+              <button
+                disabled={
+                  taskBusy ||
+                  selectedTask.ready === false ||
+                  selectedTask.checklist?.some((step) => !step.done)
+                }
+                type="button"
+                onClick={() => void handleStatusChange(selectedTask.id, 'COMPLETED')}
+                className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+              >
                 Mark Completed
               </button>
-              {overview.canCreate && selectedTask.status !== 'CANCELLED' && selectedTask.status !== 'COMPLETED' && (
-                <>
-                  <button
-                    disabled={taskBusy}
-                    type="button"
-                    onClick={() => setEditMode((v) => !v)}
-                    className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"
-                  >
-                    {editMode ? 'Cancel Edit' : 'Edit Task'}
-                  </button>
-                  {confirmCancelTask ? (
+              {overview.canCreate &&
+                selectedTask.status !== 'CANCELLED' &&
+                selectedTask.status !== 'COMPLETED' && (
+                  <>
                     <button
                       disabled={taskBusy}
                       type="button"
-                      onClick={() => void handleStatusChange(selectedTask.id, 'CANCELLED')}
-                      className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+                      onClick={() => setEditMode((v) => !v)}
+                      className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"
                     >
-                      Confirm Cancel
+                      {editMode ? 'Cancel Edit' : 'Edit Task'}
                     </button>
-                  ) : (
-                    <button
-                      disabled={taskBusy}
-                      type="button"
-                      onClick={() => setConfirmCancelTask(true)}
-                      className="rounded-lg border border-red-500/40 px-3 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-950/60 disabled:opacity-50"
-                    >
-                      Cancel Task
-                    </button>
-                  )}
-                </>
-              )}
+                    {confirmCancelTask ? (
+                      <button
+                        disabled={taskBusy}
+                        type="button"
+                        onClick={() => void handleStatusChange(selectedTask.id, 'CANCELLED')}
+                        className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+                      >
+                        Confirm Cancel
+                      </button>
+                    ) : (
+                      <button
+                        disabled={taskBusy}
+                        type="button"
+                        onClick={() => setConfirmCancelTask(true)}
+                        className="rounded-lg border border-red-500/40 px-3 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-950/60 disabled:opacity-50"
+                      >
+                        Cancel Task
+                      </button>
+                    )}
+                  </>
+                )}
             </div>
             {overview.canCreate && editMode && (
-              <form onSubmit={handleEditTask} className="space-y-2.5 rounded-xl border border-slate-700 bg-slate-950/70 p-3">
+              <form
+                onSubmit={handleEditTask}
+                className="space-y-2.5 rounded-xl border border-slate-700 bg-slate-950/70 p-3"
+              >
                 <input
                   type="text"
                   required
@@ -835,6 +1252,14 @@ export default function StaffTasksPage() {
                   value={editForm.title}
                   onChange={(e) => setEditForm({ ...editForm, title: e.target.value })}
                   className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                />
+                <Requirements
+                  tasks={tasks.filter((t) => t.departmentId === selectedTask.departmentId)}
+                  exclude={selectedTask.id}
+                  dependency={editParent}
+                  setDependency={setEditParent}
+                  lines={editItems}
+                  setLines={setEditItems}
                 />
                 <textarea
                   rows={2}
@@ -847,7 +1272,12 @@ export default function StaffTasksPage() {
                   <select
                     aria-label="Edit task priority"
                     value={editForm.priority}
-                    onChange={(e) => setEditForm({ ...editForm, priority: e.target.value as 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT' })}
+                    onChange={(e) =>
+                      setEditForm({
+                        ...editForm,
+                        priority: e.target.value as 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT',
+                      })
+                    }
                     className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
                   >
                     <option value="LOW">LOW</option>
@@ -872,31 +1302,34 @@ export default function StaffTasksPage() {
                 </button>
               </form>
             )}
-            {overview.canCreate && selectedTask.status !== 'CANCELLED' && selectedTask.status !== 'COMPLETED' && eligibleMembers.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                <select
-                  aria-label="Reassign task to"
-                  value={reassignTo}
-                  onChange={(e) => setReassignTo(e.target.value)}
-                  className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-                >
-                  <option value="">Select new assignee…</option>
-                  {eligibleMembers.map((m) => (
-                    <option key={m.userId!} value={m.userId!}>
-                      {formatStaffLabel(m)}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  disabled={taskBusy || !reassignTo}
-                  onClick={() => void handleReassignTask()}
-                  className="rounded-lg border border-violet-500/40 bg-violet-500/15 px-3 py-1.5 text-xs font-semibold text-violet-200 disabled:opacity-50"
-                >
-                  Reassign
-                </button>
-              </div>
-            )}
+            {overview.canCreate &&
+              selectedTask.status !== 'CANCELLED' &&
+              selectedTask.status !== 'COMPLETED' &&
+              eligibleMembers.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                  <select
+                    aria-label="Reassign task to"
+                    value={reassignTo}
+                    onChange={(e) => setReassignTo(e.target.value)}
+                    className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                  >
+                    <option value="">Select new assignee…</option>
+                    {eligibleMembers.map((m) => (
+                      <option key={choice(m)} value={choice(m)}>
+                        {formatStaffLabel(m)}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={taskBusy || !reassignTo}
+                    onClick={() => void handleReassignTask()}
+                    className="rounded-lg border border-violet-500/40 bg-violet-500/15 px-3 py-1.5 text-xs font-semibold text-violet-200 disabled:opacity-50"
+                  >
+                    Reassign
+                  </button>
+                </div>
+              )}
             <div className="border-t border-slate-800 pt-3">
               <h3 className="text-xs font-bold uppercase text-slate-400">Activity History</h3>
               <ul className="mt-2 space-y-1.5 text-xs text-slate-300">
@@ -905,7 +1338,8 @@ export default function StaffTasksPage() {
                 ) : (
                   activity.map((a) => (
                     <li key={a.id}>
-                      <span className="font-semibold text-blue-300">{a.action}</span> ({a.actorRole}) • {fmtDT(a.createdAt)}
+                      <span className="font-semibold text-blue-300">{a.action}</span> ({a.actorRole}
+                      ) • {fmtDT(a.createdAt)}
                       {a.note ? ` — "${a.note}"` : ''}
                     </li>
                   ))

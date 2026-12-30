@@ -3,6 +3,7 @@ package tekronresults
 import (
 	"encoding/json"
 	"errors"
+	"github.com/jackc/pgx/v5/pgconn"
 	"net/http"
 	"strings"
 	"time"
@@ -146,6 +147,7 @@ func (h *Handler) getStaffEventResults(w http.ResponseWriter, r *http.Request) {
 	type resultGroup struct {
 		ID          uuid.UUID  `json:"id"`
 		Kind        string     `json:"kind"`
+		Revision    string     `json:"revision"`
 		Status      string     `json:"status"`
 		Version     int        `json:"version"`
 		PublishedAt *time.Time `json:"publishedAt"`
@@ -171,7 +173,7 @@ func (h *Handler) getStaffEventResults(w http.ResponseWriter, r *http.Request) {
 			return pErr
 		}
 		resRows, qErr := tx.Query(ctx, `
-			SELECT id, kind::text, status::text, version, published_at
+			SELECT id, kind::text, status::text, version, published_at,xmin::text
 			FROM fest_results
 			WHERE event_id = $1
 			ORDER BY kind ASC, version DESC
@@ -183,13 +185,14 @@ func (h *Handler) getStaffEventResults(w http.ResponseWriter, r *http.Request) {
 			id          uuid.UUID
 			kind        string
 			status      string
+			revision    string
 			version     int
 			publishedAt *time.Time
 		}
 		metas := make([]meta, 0, 2)
 		for resRows.Next() {
 			var m meta
-			if sErr := resRows.Scan(&m.id, &m.kind, &m.status, &m.version, &m.publishedAt); sErr != nil {
+			if sErr := resRows.Scan(&m.id, &m.kind, &m.status, &m.version, &m.publishedAt, &m.revision); sErr != nil {
 				resRows.Close()
 				return sErr
 			}
@@ -230,9 +233,9 @@ func (h *Handler) getStaffEventResults(w http.ResponseWriter, r *http.Request) {
 				return eRows.Err()
 			}
 			results = append(results, resultGroup{
-				ID:          m.id,
-				Kind:        m.kind,
-				Status:      m.status,
+				ID:       m.id,
+				Kind:     m.kind,
+				Revision: m.revision, Status: m.status,
 				Version:     m.version,
 				PublishedAt: m.publishedAt,
 				Entries:     entries,
@@ -321,6 +324,10 @@ func (h *Handler) withdrawResult(w http.ResponseWriter, r *http.Request) {
 			WHERE event_id = $1 AND kind = $2::"FestResultKind" AND status='PUBLISHED'
 			RETURNING id
 		`, eventID, kind).Scan(&resultID); qErr != nil {
+			var violation *pgconn.PgError
+			if errors.As(qErr, &violation) && violation.Code == "23514" {
+				return httputil.Conflict("AWARD_LOCKED", "Check the frozen campus roster and fulfilled awards")
+			}
 			if errors.Is(qErr, pgx.ErrNoRows) {
 				return httputil.NotFound("Result not found")
 			}
@@ -395,6 +402,10 @@ func (h *Handler) updatePrizeHandover(w http.ResponseWriter, r *http.Request) {
 			WHERE fre.id = $1 AND fre.result_id = fr.id AND fr.event_id = $6
 		`, entryID, body.PrizeHandedOver, handoverAt, handoverBy, strings.TrimSpace(body.Note), eventID)
 		if uErr != nil {
+			var violation *pgconn.PgError
+			if errors.As(uErr, &violation) && violation.Code == "23514" {
+				return httputil.Conflict("HANDOVER_BLOCKED", "Settle appeals, verify documents, issue passes and finalize accommodation first")
+			}
 			return uErr
 		}
 		if tag.RowsAffected() == 0 {

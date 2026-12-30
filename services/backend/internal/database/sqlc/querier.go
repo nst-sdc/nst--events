@@ -113,7 +113,7 @@ type Querier interface {
 	ListFestRoster(ctx context.Context, festID uuid.UUID) ([]ListFestRosterRow, error)
 	ListFestSchedule(ctx context.Context, festID uuid.UUID) ([]ScheduleItem, error)
 	ListFestSponsors(ctx context.Context, festID uuid.UUID) ([]Sponsor, error)
-	ListFestSupportTickets(ctx context.Context, festID uuid.UUID) ([]ListFestSupportTicketsRow, error)
+	ListFestSupportTickets(ctx context.Context, arg ListFestSupportTicketsParams) ([]ListFestSupportTicketsRow, error)
 	ListFieldDefinitions(ctx context.Context) ([]ListFieldDefinitionsRow, error)
 	ListMissedNotificationsForSSE(ctx context.Context, arg ListMissedNotificationsForSSEParams) ([]ListMissedNotificationsForSSERow, error)
 	ListRegisteredUsersForEvent(ctx context.Context, eventID uuid.UUID) ([]uuid.UUID, error)

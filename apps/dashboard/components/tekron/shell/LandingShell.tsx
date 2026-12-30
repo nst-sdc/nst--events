@@ -11,6 +11,7 @@ import s from '../landing.module.css';
 const links = [
   ['Home', '/tekron#home'],
   ['Events', '/tekron#events'],
+  ['Hackathon', '/tekron/hackathon'],
   ['Schedule', '/tekron/schedule'],
   ['Leaderboard', '/tekron/leaderboards'],
   ['About', '/tekron#about'],
@@ -25,7 +26,13 @@ function Brand({ onClick }: { onClick?: () => void }) {
   );
 }
 
-export function LandingShell({ children, pathname }: { children: React.ReactNode; pathname: string }) {
+export function LandingShell({
+  children,
+  pathname,
+}: {
+  children: React.ReactNode;
+  pathname: string;
+}) {
   const home = pathname === '/tekron';
   const [selected, select] = useEra();
   const era = eras[selected];

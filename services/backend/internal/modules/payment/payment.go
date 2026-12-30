@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -988,8 +989,23 @@ func (h *Handler) listStaffPayments(w http.ResponseWriter, r *http.Request) {
 		Status           string    `json:"status"`
 		CreatedAt        time.Time `json:"createdAt"`
 	}
+	type summary struct {
+		Total    int   `json:"total"`
+		Paid     int64 `json:"paidPaise"`
+		Failed   int   `json:"failed"`
+		Created  int   `json:"created"`
+		Test     int64 `json:"testPaise"`
+		Pending  int   `json:"pendingRefunds"`
+		Refunded int64 `json:"refundedPaise"`
+	}
+	var totals summary
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	if offset < 0 || offset > 1000000 || len(qFilter) > 120 {
+		httputil.HandleError(w, httputil.BadRequest("Invalid page or filter"))
+		return
+	}
 	out := make([]row, 0, 50)
-	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
+	err = database.WithUserContextReadOnlyTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
 		subj, sErr := festauthz.LoadSubject(ctx, tx, uid)
 		if sErr != nil {
 			return sErr
@@ -1006,9 +1022,46 @@ func (h *Handler) listStaffPayments(w http.ResponseWriter, r *http.Request) {
 				return httputil.Forbidden("Payment status requires SRC_2YR, SRC_1YR, or HEAD role")
 			}
 		}
-		rows, qErr := tx.Query(ctx, `
+		mode := r.URL.Query().Get("mode")
+		if mode != "" && mode != "test" && mode != "live" {
+			return httputil.BadRequest("Invalid payment mode")
+		}
+		gateway := strings.TrimSpace(r.URL.Query().Get("gateway"))
+		var from, until *time.Time
+		for key, dest := range map[string]**time.Time{"from": &from, "until": &until} {
+			if raw := r.URL.Query().Get(key); raw != "" {
+				date, err := time.ParseInLocation("2006-01-02", raw, time.FixedZone("IST", 19800))
+				if err != nil {
+					return httputil.BadRequest("Invalid report date")
+				}
+				if key == "until" {
+					date = date.AddDate(0, 0, 1)
+				}
+				*dest = &date
+			}
+		}
+		if from != nil && until != nil && !from.Before(*until) {
+			return httputil.BadRequest("Invalid date range")
+		}
+		const filtered = ` FROM public.tekron_staff_transactions($1,$2,$3)
+ WHERE ($4::text='' OR is_test=($4='test')) AND ($5::text='' OR lower(gateway)=lower($5))
+ AND ($6::timestamptz IS NULL OR created_at>=$6) AND ($7::timestamptz IS NULL OR created_at<$7) `
+		if r.URL.Query().Get("summary") == "1" {
+			if err := tx.QueryRow(ctx, `SELECT count(*),coalesce(sum(amount) FILTER(WHERE status='PAID' AND NOT is_test),0)::bigint,coalesce(sum(amount) FILTER(WHERE status='PAID' AND is_test),0)::bigint,
+ count(*) FILTER(WHERE status='REFUND_PENDING' AND NOT is_test),coalesce(sum(amount) FILTER(WHERE status='REFUNDED' AND NOT is_test),0)::bigint
+,count(*) FILTER(WHERE status='FAILED' AND NOT is_test), count(*) FILTER(WHERE status='CREATED' AND NOT is_test)`+filtered, eventFilter, statusFilter, qFilter, mode, gateway, from, until).Scan(&totals.Total, &totals.Paid, &totals.Test, &totals.Pending, &totals.Refunded, &totals.Failed, &totals.Created); err != nil {
+				return err
+			}
+		}
+		var rows pgx.Rows
+		var qErr error
+		if r.URL.Query().Get("summary") == "1" {
+			rows, qErr = tx.Query(ctx, `SELECT *`+filtered+` ORDER BY created_at DESC,id LIMIT 200 OFFSET $8`, eventFilter, statusFilter, qFilter, mode, gateway, from, until, offset)
+		} else {
+			rows, qErr = tx.Query(ctx, `
 			SELECT * FROM public.tekron_payment_report($1,$2,$3)
         `, eventFilter, statusFilter, qFilter)
+		}
 		if qErr != nil {
 			return qErr
 		}
@@ -1039,5 +1092,5 @@ func (h *Handler) listStaffPayments(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, err)
 		return
 	}
-	httputil.WriteJSON(w, http.StatusOK, map[string]any{"payments": out})
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"payments": out, "summary": totals})
 }

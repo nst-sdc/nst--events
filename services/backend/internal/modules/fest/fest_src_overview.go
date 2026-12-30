@@ -44,6 +44,7 @@ func (h *Handler) getSRCOverview(w http.ResponseWriter, r *http.Request) {
 		Slug               string     `json:"slug"`
 		DepartmentID       *uuid.UUID `json:"departmentId"`
 		DepartmentName     string     `json:"departmentName"`
+		Revision           string     `json:"revision"`
 		StartTime          time.Time  `json:"startTime"`
 		EndTime            time.Time  `json:"endTime"`
 		Status             string     `json:"status"`
@@ -123,7 +124,7 @@ func (h *Handler) getSRCOverview(w http.ResponseWriter, r *http.Request) {
 			       COALESCE(e.slug, ''),
 			       e.department_id,
 			       COALESCE(d.name, 'Unassigned'),
-			       e.start_time,
+			       public.tekron_schedule_revision(e.start_time,e.end_time,e.registration_start_time,e.registration_end_time),e.start_time,
 			       e.end_time,
 			       COALESCE(e.fest_visibility::text, 'HIDDEN'),
 			       e.max_capacity,
@@ -143,7 +144,7 @@ func (h *Handler) getSRCOverview(w http.ResponseWriter, r *http.Request) {
 			var ev eventOpRow
 			if sErr := eRows.Scan(
 				&ev.ID, &ev.Title, &ev.Slug, &ev.DepartmentID, &ev.DepartmentName,
-				&ev.StartTime, &ev.EndTime, &ev.Visibility, &ev.MaxCapacity,
+				&ev.Revision, &ev.StartTime, &ev.EndTime, &ev.Visibility, &ev.MaxCapacity,
 				&ev.RegistrationCount, &ev.CheckedInCount, &ev.TimingChangedCount,
 			); sErr != nil {
 				eRows.Close()
@@ -215,7 +216,7 @@ func (h *Handler) getSRCOverview(w http.ResponseWriter, r *http.Request) {
 			       (SELECT COUNT(*)::int FROM events e
 			         WHERE e.department_id = d.id AND e.fest_id = $1 AND e.deleted_at IS NULL AND e.start_time > NOW())
 			FROM departments d
-			WHERE d.fest_id = $1
+			WHERE d.fest_id = $1 AND NOT d.archived
 			ORDER BY d.name ASC
 		`, festID)
 		if dErr != nil {
@@ -245,16 +246,21 @@ func (h *Handler) getSRCOverview(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		dRows.Close()
+		if err := dRows.Err(); err != nil {
+			return err
+		}
 		metrics.ActiveDepartments = len(depts)
 
 		// 3. Open support tickets count.
-		_ = tx.QueryRow(ctx, `
+		if queryErr := tx.QueryRow(ctx, `
 			SELECT COUNT(*)::int FROM support_tickets
 			WHERE fest_id = $1 AND status IN ('OPEN', 'IN_PROGRESS')
-		`, festID).Scan(&metrics.OpenSupportTickets)
+		`, festID).Scan(&metrics.OpenSupportTickets); queryErr != nil {
+			return queryErr
+		}
 
 		// 4. Read-only fest-wide payment & refund analytics (zero gateway secrets).
-		_ = tx.QueryRow(ctx, `
+		if queryErr := tx.QueryRow(ctx, `
 			SELECT
 				COUNT(*) FILTER (WHERE p.status = 'PAID')::int,
 				COUNT(*) FILTER (WHERE p.status = 'CREATED')::int,
@@ -269,7 +275,9 @@ func (h *Handler) getSRCOverview(w http.ResponseWriter, r *http.Request) {
 		`, festID).Scan(
 			&paySummary.PaidCount, &paySummary.PendingCount, &paySummary.FailedCount,
 			&paySummary.RefundedCount, &paySummary.RefundPendCount, &paySummary.CollectedPaise,
-		)
+		); queryErr != nil {
+			return queryErr
+		}
 
 		return nil
 	})

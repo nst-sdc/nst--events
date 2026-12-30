@@ -7,7 +7,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -146,13 +148,13 @@ func resolveFestID(ctx context.Context, tx pgx.Tx, slug string) (uuid.UUID, erro
 	return id, err
 }
 
-func resolveTargetMember(ctx context.Context, tx pgx.Tx, festID, targetUserID uuid.UUID) (festauthz.Role, *uuid.UUID, error) {
+func resolveTargetMember(ctx context.Context, tx pgx.Tx, festID, targetUserID uuid.UUID, department string) (festauthz.Role, *uuid.UUID, error) {
 	var rawRole string
 	var deptID *uuid.UUID
 	err := tx.QueryRow(ctx, `
 		SELECT fest_role::text, department_id
 		FROM fest_members
-		WHERE fest_id = $1 AND user_id = $2 AND active = true
+		WHERE fest_id = $1 AND user_id = $2 AND active = true AND ($3::text='' OR department_id=nullif($3,'')::uuid)
 		ORDER BY CASE fest_role::text
 			WHEN 'SRC_2YR' THEN 5
 			WHEN 'SRC_1YR' THEN 4
@@ -162,7 +164,7 @@ func resolveTargetMember(ctx context.Context, tx pgx.Tx, festID, targetUserID uu
 			WHEN 'VOLUNTEER' THEN 1
 			ELSE 0 END DESC
 		LIMIT 1
-	`, festID, targetUserID).Scan(&rawRole, &deptID)
+	`, festID, targetUserID, department).Scan(&rawRole, &deptID)
 	if err != nil {
 		return "", nil, err
 	}
@@ -365,6 +367,12 @@ func (h *Handler) getOverview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listShifts(w http.ResponseWriter, r *http.Request) {
+	params := r.URL.Query()
+	offset, _ := strconv.Atoi(params.Get("offset"))
+	if offset < 0 || offset > 1000000 || len(params.Get("q")) > 120 {
+		httputil.HandleError(w, httputil.BadRequest("Invalid staff list filter"))
+		return
+	}
 	userID, ok := h.requireUser(w, r)
 	if !ok {
 		return
@@ -398,6 +406,16 @@ func (h *Handler) listShifts(w http.ResponseWriter, r *http.Request) {
 		args = append(args, festID)
 		where = append(where, "s.fest_id = $1")
 
+		add := func(expr string, val string) {
+			args = append(args, val)
+			where = append(where, fmt.Sprintf(expr, len(args)))
+		}
+		if q := params.Get("q"); q != "" {
+			add("strpos(lower(s.title),lower($%d))>0", q)
+		}
+		if record := params.Get("record"); record != "" {
+			add("s.id::text=$%d", record)
+		}
 		if scope == "mine" {
 			args = append(args, userID)
 			where = append(where, "s.assigned_to = $"+itoa(len(args)))
@@ -456,8 +474,7 @@ func (h *Handler) listShifts(w http.ResponseWriter, r *http.Request) {
 			LEFT JOIN staff_shift_attendance a ON a.shift_id = s.id AND a.staff_user_id = s.assigned_to
 			LEFT JOIN users su ON su.id = a.staff_user_id
 			WHERE ` + strings.Join(where, " AND ") + `
-			ORDER BY s.starts_at ASC
-			LIMIT 200
+			ORDER BY s.starts_at ASC,s.id LIMIT 200 OFFSET ` + strconv.Itoa(offset) + `
 		`
 
 		rows, err := tx.Query(r.Context(), query, args...)
@@ -610,7 +627,7 @@ func (h *Handler) createShift(w http.ResponseWriter, r *http.Request) {
 			return errForbidden
 		}
 
-		targetRole, targetDeptID, err := resolveTargetMember(r.Context(), tx, festID, assignedID)
+		targetRole, targetDeptID, err := resolveTargetMember(r.Context(), tx, festID, assignedID, strings.TrimSpace(req.DepartmentID))
 		if err != nil {
 			return errForbidden
 		}
@@ -1045,7 +1062,7 @@ func (h *Handler) reassignShift(w http.ResponseWriter, r *http.Request) {
 		if req.Version != nil && *req.Version != version {
 			return errConflict
 		}
-		targetRole, targetDeptID, err := resolveTargetMember(r.Context(), tx, festID, newAssignee)
+		targetRole, targetDeptID, err := resolveTargetMember(r.Context(), tx, festID, newAssignee, deptID.String())
 		if err != nil {
 			return errForbidden
 		}
@@ -1202,7 +1219,7 @@ func (h *Handler) recordAttendance(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		role, dept, err := resolveTargetMember(r.Context(), tx, festID, staffID)
+		role, dept, err := resolveTargetMember(r.Context(), tx, festID, staffID, deptID.String())
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errForbidden
 		}

@@ -86,7 +86,9 @@ func (h *Handler) getVolunteerOverview(w http.ResponseWriter, r *http.Request) {
 			return httputil.Forbidden("VOLUNTEER role required for Volunteer Workspace")
 		}
 
-		_ = tx.QueryRow(ctx, `SELECT COALESCE(full_name, email) FROM users WHERE id = $1`, uid).Scan(&volunteerName)
+		if queryErr := tx.QueryRow(ctx, `SELECT COALESCE(full_name, email) FROM users WHERE id = $1`, uid).Scan(&volunteerName); queryErr != nil {
+			return queryErr
+		}
 
 		now := time.Now().UTC()
 

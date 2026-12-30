@@ -79,7 +79,7 @@ ORDER BY fm.fest_role ASC, fm.email ASC;
 
 -- name: UpsertFestMember :one
 INSERT INTO fest_members (fest_id, email, user_id, fest_role, department_id, phone_visible, active)
-VALUES ($1, LOWER($2), (SELECT id FROM users WHERE LOWER(email) = LOWER($2) LIMIT 1), $3, $4, $5, true)
+VALUES ($1, LOWER($2), NULL, $3, $4, $5, true)
 ON CONFLICT (fest_id, email, fest_role, department_id) DO UPDATE SET active = true, updated_at = NOW()
 RETURNING id, fest_id, email, user_id, fest_role, department_id, phone_visible, active;
 
@@ -172,8 +172,11 @@ FROM support_tickets WHERE access_token = $1 LIMIT 1;
 
 -- name: ListFestSupportTickets :many
 SELECT id, fest_id, user_id, event_id, email, category, subject, body, status, assigned_to, created_at, updated_at
-FROM support_tickets WHERE fest_id = $1
-ORDER BY created_at DESC LIMIT 100;
+FROM support_tickets WHERE fest_id = sqlc.arg(fest_id)
+ AND (sqlc.arg(ticket_id)::text='' OR id::text=sqlc.arg(ticket_id))
+ AND (sqlc.arg(status_filter)::text='' OR status::text=sqlc.arg(status_filter))
+ AND (sqlc.arg(term)::text='' OR strpos(lower(concat_ws(' ',subject,email,category,body)),lower(sqlc.arg(term)))>0)
+ORDER BY updated_at DESC,id LIMIT 200 OFFSET sqlc.arg(page_offset)::integer;
 
 -- name: ListFestLeaderboardPeople :many
 SELECT pl.user_id, u.full_name, COALESCE(o.name, pp.organisation_raw, 'Independent') AS organisation_name,

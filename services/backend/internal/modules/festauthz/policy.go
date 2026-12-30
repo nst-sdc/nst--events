@@ -24,6 +24,10 @@ const (
 	RoleHEAD      Role = "HEAD"
 	RoleSUBHEAD   Role = "SUBHEAD"
 	RoleVOLUNTEER Role = "VOLUNTEER"
+	RoleJUDGE     Role = "JUDGE"
+	RoleMENTOR    Role = "MENTOR"
+	RoleFACULTY   Role = "FACULTY_COORDINATOR"
+	RoleCAMPUSREP Role = "CAMPUS_REP"
 )
 
 // NormalizeRole maps persisted FestRole strings to canonical organiser roles.
@@ -40,6 +44,14 @@ func NormalizeRole(raw string) (Role, bool) {
 		return RoleSUBHEAD, true
 	case string(RoleVOLUNTEER):
 		return RoleVOLUNTEER, true
+	case string(RoleJUDGE):
+		return RoleJUDGE, true
+	case string(RoleMENTOR):
+		return RoleMENTOR, true
+	case string(RoleFACULTY):
+		return RoleFACULTY, true
+	case string(RoleCAMPUSREP):
+		return RoleCAMPUSREP, true
 	default:
 		return "", false
 	}
@@ -87,6 +99,7 @@ const (
 	CapAppointHEAD             Capability = "staff.appoint_head"
 	CapAppointSUBHEAD          Capability = "staff.appoint_subhead"
 	CapAppointVolunteer        Capability = "staff.appoint_volunteer"
+	CapAppointHackathonRole    Capability = "staff.appoint_hackathon_role"
 	CapCheckIn                 Capability = "checkin.perform"
 	CapUndoCheckIn             Capability = "checkin.undo"
 	CapManageSwag              Capability = "swag.manage"
@@ -94,6 +107,22 @@ const (
 	CapEmergencyAnnouncement   Capability = "announcement.emergency"
 	CapOverrideDeptDecision    Capability = "dept.override_decision"
 	CapResolveInterDeptDispute Capability = "dept.resolve_dispute"
+
+	// Hackathon-specific capabilities.
+	CapHackathonManageEdition  Capability = "hackathon.manage_edition"
+	CapHackathonManageCampus   Capability = "hackathon.manage_campus"
+	CapHackathonDirectEntry    Capability = "hackathon.approve_direct_entry"
+	CapHackathonViewSubmits    Capability = "hackathon.view_submissions"
+	CapHackathonAssignJudges   Capability = "hackathon.assign_judges"
+	CapHackathonScore          Capability = "hackathon.score_submission"
+	CapHackathonViewAllScores  Capability = "hackathon.view_all_scores"
+	CapHackathonPublishResult  Capability = "hackathon.publish_shortlist"
+	CapHackathonControlTimer   Capability = "hackathon.control_phase_timer"
+	CapHackathonManageMeals    Capability = "hackathon.manage_meals"
+	CapHackathonMentorQueue    Capability = "hackathon.manage_mentor_queue"
+	CapHackathonWinnerLogistic Capability = "hackathon.verify_winner_logistics"
+	CapHackathonRepReport      Capability = "hackathon.submit_rep_report"
+	CapHackathonBroadcast      Capability = "hackathon.broadcast"
 )
 
 // Membership represents one active fest_members row loaded from PostgreSQL.
@@ -179,6 +208,20 @@ func LoadSubject(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (Subject, err
 	}
 	arows.Close()
 	return subj, arows.Err()
+}
+
+// AllowTekronScan narrows festival-wide permissions to an active explicit assignment.
+// LoadSubject excludes expired grants and inactive memberships.
+func AllowTekronScan(s Subject, t Target) bool {
+	if t.FestID == uuid.Nil || t.EventID == uuid.Nil {
+		return false
+	}
+	for _, m := range s.Memberships {
+		if m.FestID == t.FestID {
+			return slices.ContainsFunc(s.Assignments, func(a EventAssignment) bool { return a.FestID == t.FestID && a.EventID == t.EventID && a.CanCheckIn })
+		}
+	}
+	return false
 }
 
 // Allow evaluates the authoritative Milestone 7 matrix with default-deny semantics.
@@ -287,6 +330,10 @@ func allowMembership(m Membership, capability Capability, t Target) bool {
 		}
 		return m.Role == RoleSUBHEAD && m.CanManageVolunteers && sameDept
 
+	// Appoint/remove hackathon-specific roles (JUDGE, MENTOR, FACULTY_COORDINATOR, CAMPUS_REP): SRC_2YR & SRC_1YR.
+	case CapAppointHackathonRole:
+		return m.Role == RoleSRC2YR || m.Role == RoleSRC1YR
+
 	// Appoint/remove SUBHEAD: SRC_2YR all, HEAD own dept.
 	case CapAppointSUBHEAD:
 		if m.Role == RoleSRC2YR {
@@ -324,6 +371,40 @@ func allowMembership(m Membership, capability Capability, t Target) bool {
 		}
 		return m.Role == RoleSUBHEAD && m.CanSwagDept && sameDept
 
+	// Hackathon central capabilities.
+	case CapHackathonManageEdition, CapHackathonDirectEntry, CapHackathonWinnerLogistic:
+		return m.Role == RoleSRC2YR || m.Role == RoleSRC1YR
+	case CapHackathonManageCampus, CapHackathonAssignJudges, CapHackathonPublishResult, CapHackathonBroadcast:
+		if m.Role == RoleSRC2YR || m.Role == RoleSRC1YR {
+			return true
+		}
+		return m.Role == RoleHEAD && sameDept
+	case CapHackathonViewSubmits, CapHackathonViewAllScores:
+		if m.Role == RoleSRC2YR || m.Role == RoleSRC1YR {
+			return true
+		}
+		return sameDept && slices.Contains([]Role{RoleHEAD, RoleCAMPUSREP, RoleFACULTY}, m.Role)
+	case CapHackathonControlTimer:
+		if m.Role == RoleSRC2YR || m.Role == RoleSRC1YR {
+			return true
+		}
+		return sameDept && (m.Role == RoleHEAD || m.Role == RoleSUBHEAD)
+	case CapHackathonManageMeals:
+		if m.Role == RoleSRC2YR || m.Role == RoleSRC1YR {
+			return true
+		}
+		return sameDept && (m.Role == RoleHEAD || m.Role == RoleSUBHEAD || m.Role == RoleVOLUNTEER)
+	case CapHackathonMentorQueue:
+		if m.Role == RoleSRC2YR || m.Role == RoleSRC1YR {
+			return true
+		}
+		return sameDept && (m.Role == RoleMENTOR || m.Role == RoleHEAD || m.Role == RoleSUBHEAD)
+	case CapHackathonScore:
+		// Strict separation of duties: organisers cannot score unless explicitly holding JUDGE.
+		return m.Role == RoleJUDGE
+	case CapHackathonRepReport:
+		return sameDept && (m.Role == RoleCAMPUSREP)
+
 	default:
 		return false
 	}
@@ -338,6 +419,8 @@ func CanAppointRole(s Subject, targetRole Role, t Target) bool {
 		return Allow(s, CapAppointHEAD, t)
 	case RoleSUBHEAD:
 		return Allow(s, CapAppointSUBHEAD, t)
+	case RoleJUDGE, RoleMENTOR, RoleFACULTY, RoleCAMPUSREP:
+		return t.DepartmentID != nil && Allow(s, CapAppointHackathonRole, t)
 	case RoleVOLUNTEER:
 		return Allow(s, CapAppointVolunteer, t)
 	default:
@@ -363,7 +446,13 @@ func CapabilitySnapshot(s Subject, festID uuid.UUID) map[string]bool {
 		CapEditEventContent, CapViewPaymentStatus, CapViewRefundHistory,
 		CapInitiateRefund, CapApproveRefund, CapManageRazorpay, CapViewAuditLogs,
 		CapManageSupportTickets, CapManageCMS, CapAppointSRC, CapAppointHEAD,
+		CapAppointHackathonRole,
 		CapEmergencyAnnouncement, CapOverrideDeptDecision, CapResolveInterDeptDispute,
+		CapHackathonManageEdition, CapHackathonManageCampus, CapHackathonDirectEntry,
+		CapHackathonViewSubmits, CapHackathonAssignJudges, CapHackathonScore,
+		CapHackathonViewAllScores, CapHackathonPublishResult, CapHackathonControlTimer,
+		CapHackathonManageMeals, CapHackathonMentorQueue, CapHackathonWinnerLogistic,
+		CapHackathonRepReport, CapHackathonBroadcast,
 	}
 	out := make(map[string]bool, len(allCaps))
 	for _, c := range allCaps {
@@ -378,7 +467,7 @@ func CapabilitySnapshot(s Subject, festID uuid.UUID) map[string]bool {
 		for _, c := range []Capability{
 			CapDeptOps, CapChangeEventTimings, CapViewPaymentStatus, CapPublishResults,
 			CapManageDeptStaff, CapAppointSUBHEAD, CapAppointVolunteer,
-			CapCheckIn, CapUndoCheckIn, CapManageSwag,
+			CapCheckIn, CapUndoCheckIn, CapManageSwag, CapHackathonManageCampus, CapHackathonAssignJudges, CapHackathonPublishResult, CapHackathonBroadcast, CapHackathonViewSubmits, CapHackathonViewAllScores, CapHackathonControlTimer, CapHackathonManageMeals, CapHackathonMentorQueue, CapHackathonRepReport,
 		} {
 			if Allow(s, c, dt) {
 				out[string(c)] = true
@@ -392,6 +481,7 @@ func CapabilitySnapshot(s Subject, festID uuid.UUID) map[string]bool {
 		}
 		if a.CanCheckIn {
 			out[string(CapCheckIn)] = true
+			out["checkin.assigned"] = true
 		}
 		if a.CanSwag {
 			out[string(CapManageSwag)] = true

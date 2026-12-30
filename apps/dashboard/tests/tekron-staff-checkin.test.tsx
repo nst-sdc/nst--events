@@ -1,3 +1,4 @@
+import { staffView, duty } from './tekron-fixtures';
 // @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
@@ -37,13 +38,24 @@ describe('Tekron Staff Check-In Dashboard', () => {
       if (url.endsWith('/v1/fests/tekron')) {
         return new Response(JSON.stringify({ fest: { id: 'fest-1' } }), { status: 200 });
       }
-      if (url.includes('/v1/staff/me/roles')) return Response.json({ roles: [{ fest_role: 'SRC_2YR' }] });
+      if (url.includes('/v1/staff/me/roles'))
+        return Response.json({
+          roles: [{ fest_role: 'SRC_2YR' }],
+          capabilities: { 'checkin.assigned': true },
+        });
       if (url.includes('/v1/staff/events')) {
         return new Response(
           JSON.stringify({
-            events: [{ id: 'ev-1', title: 'Hackathon', start_time: '2027-01-29T09:00:00Z', fest_visibility: 'PUBLISHED' }],
+            events: [
+              {
+                id: 'ev-1',
+                title: 'Hackathon',
+                start_time: '2027-01-29T09:00:00Z',
+                fest_visibility: 'PUBLISHED',
+              },
+            ],
           }),
-          { status: 200 }
+          { status: 200 },
         );
       }
       if (url.includes('/check-in-stats')) {
@@ -55,20 +67,24 @@ describe('Tekron Staff Check-In Dashboard', () => {
             pending_payment_count: 0,
             checked_in_count: statsCall > 1 ? 4 : 3,
           }),
-          { status: 200 }
+          { status: 200 },
         );
       }
       if (url.includes('/check-ins') && init?.method === 'POST') {
         return new Response(
           JSON.stringify({ code: 'ALREADY_CHECKED_IN', detail: 'Already checked in at 9:15AM' }),
-          { status: 409 }
+          { status: 409 },
         );
       }
       return new Response('{}', { status: 404 });
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    render(<TekronStaffCheckInPage />);
+    staffView(<TekronStaffCheckInPage />, {
+      events: [
+        { ...duty, id: 'ev-1', title: 'Hackathon', visibility: 'PUBLISHED', kit: true, undo: true },
+      ],
+    });
 
     await waitFor(() => {
       expect(screen.getByText('Hackathon (PUBLISHED)')).toBeTruthy();
@@ -99,13 +115,17 @@ describe('Tekron Staff Check-In Dashboard', () => {
       if (url.endsWith('/v1/fests/tekron')) {
         return new Response(JSON.stringify({ fest: { id: 'fest-1' } }), { status: 200 });
       }
-      if (url.includes('/v1/staff/me/roles')) return Response.json({ roles: [{ fest_role: 'SRC_2YR' }] });
+      if (url.includes('/v1/staff/me/roles'))
+        return Response.json({
+          roles: [{ fest_role: 'SRC_2YR' }],
+          capabilities: { 'checkin.assigned': true },
+        });
       if (url.includes('/v1/staff/events')) {
         return new Response(
           JSON.stringify({
             events: [{ id: 'ev-1', title: 'RoboWars', start_time: '2027-01-29T09:00:00Z' }],
           }),
-          { status: 200 }
+          { status: 200 },
         );
       }
       if (url.includes('/check-in-stats')) {
@@ -116,7 +136,7 @@ describe('Tekron Staff Check-In Dashboard', () => {
             pending_payment_count: 0,
             checked_in_count: checkedIn,
           }),
-          { status: 200 }
+          { status: 200 },
         );
       }
       if (url.includes('/check-ins/search')) {
@@ -134,7 +154,7 @@ describe('Tekron Staff Check-In Dashboard', () => {
               },
             ],
           }),
-          { status: 200 }
+          { status: 200 },
         );
       }
       if (url.includes('/check-ins') && init?.method === 'POST') {
@@ -147,14 +167,16 @@ describe('Tekron Staff Check-In Dashboard', () => {
             method: 'MANUAL',
             serverTime: '2027-01-29T09:30:00Z',
           }),
-          { status: 201 }
+          { status: 201 },
         );
       }
       return new Response('{}', { status: 404 });
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    render(<TekronStaffCheckInPage />);
+    staffView(<TekronStaffCheckInPage />, {
+      events: [{ ...duty, id: 'ev-1', title: 'RoboWars', visibility: 'HIDDEN', kit: true, undo: true }],
+    });
     await waitFor(() => expect(screen.getByText('25%')).toBeTruthy());
 
     const searchInput = screen.getByLabelText('Manual participant search');
@@ -171,29 +193,15 @@ describe('Tekron Staff Check-In Dashboard', () => {
     });
   });
 
-  it('shows unauthorized error when staff events returns 403', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url.endsWith('/users/me')) return new Response('{}', { status: 401 });
-        if (url.endsWith('/v1/fests/tekron')) {
-          return new Response(JSON.stringify({ fest: { id: 'fest-1' } }), { status: 200 });
-        }
-        if (url.includes('/v1/staff/me/roles')) return Response.json({ roles: [{ fest_role: 'SRC_2YR' }] });
-        if (url.includes('/v1/staff/events')) {
-          return new Response(JSON.stringify({ detail: 'Forbidden' }), { status: 403 });
-        }
-        return new Response('{}', { status: 404 });
-      })
-    );
-
-    render(<TekronStaffCheckInPage />);
-    await waitFor(() => {
-      expect(
-        screen.getByText('You are not authorized to manage check-ins for Tekron events.')
-      ).toBeTruthy();
+  it('denies an unassigned lead before requesting participant data', () => {
+    const api = vi.fn();
+    vi.stubGlobal('fetch', api);
+    staffView(<TekronStaffCheckInPage />, {
+      roles: ['SRC_2YR'],
+      events: [{ ...duty, scan: false, desk: true }],
     });
+    expect(screen.getByRole('alert').textContent).toContain('unavailable for check-in');
+    expect(api).not.toHaveBeenCalled();
   });
 
   it('handles camera permission denied in CheckInScanner', async () => {
@@ -215,28 +223,10 @@ describe('Tekron Staff Check-In Dashboard', () => {
   });
 
   it('renders Check-In Scanner navigation link on /tekron/staff', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url.includes('/v1/staff/me/roles')) {
-          return new Response(
-            JSON.stringify({
-              isPlatformAdmin: false,
-              roles: [{ id: 'r-1', festId: 'fest-1', festRole: 'VOLUNTEER', active: true }],
-              capabilities: { 'checkin.perform': true },
-            }),
-            { status: 200 }
-          );
-        }
-        return new Response(JSON.stringify({ fest: { id: 'fest-1' }, events: [], members: [], tickets: [] }), { status: 200 });
-      })
+    staffView(<TekronStaffPage />);
+    expect((await screen.findByText('Start scanning')).closest('a')?.getAttribute('href')).toBe(
+      '/tekron/staff/checkin?eventId=a',
     );
-    render(<TekronStaffPage />);
-    await waitFor(() => {
-      const link = screen.getByText('Check-In Scanner →').closest('a');
-      expect(link?.getAttribute('href')).toBe('/tekron/staff/checkin');
-    });
   });
 
   it('displays participant photo and name on successful QR check-in', async () => {
@@ -246,17 +236,23 @@ describe('Tekron Staff Check-In Dashboard', () => {
       if (url.endsWith('/v1/fests/tekron')) {
         return new Response(JSON.stringify({ fest: { id: 'fest-1' } }), { status: 200 });
       }
-      if (url.includes('/v1/staff/me/roles')) return Response.json({ roles: [{ fest_role: 'SRC_2YR' }] });
+      if (url.includes('/v1/staff/me/roles'))
+        return Response.json({
+          roles: [{ fest_role: 'SRC_2YR' }],
+          capabilities: { 'checkin.assigned': true },
+        });
       if (url.includes('/v1/staff/events')) {
         return new Response(
           JSON.stringify({
             events: [{ id: 'ev-1', title: 'Hackathon', start_time: '2027-01-29T09:00:00Z' }],
           }),
-          { status: 200 }
+          { status: 200 },
         );
       }
       if (url.includes('/check-in-stats')) {
-        return new Response(JSON.stringify({ confirmed_count: 1, checked_in_count: 0 }), { status: 200 });
+        return new Response(JSON.stringify({ confirmed_count: 1, checked_in_count: 0 }), {
+          status: 200,
+        });
       }
       if (url.includes('/check-ins') && init?.method === 'POST') {
         return new Response(
@@ -268,14 +264,16 @@ describe('Tekron Staff Check-In Dashboard', () => {
             method: 'QR',
             serverTime: '2027-01-29T09:30:00Z',
           }),
-          { status: 201 }
+          { status: 201 },
         );
       }
       return new Response('{}', { status: 404 });
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    render(<TekronStaffCheckInPage />);
+    staffView(<TekronStaffCheckInPage />, {
+      events: [{ ...duty, id: 'ev-1', title: 'Hackathon', visibility: 'HIDDEN', kit: true, undo: true }],
+    });
     await waitFor(() => expect(screen.getByText('Hackathon (HIDDEN)')).toBeTruthy());
 
     const tokenInput = screen.getByLabelText('QR token input');
@@ -322,15 +320,23 @@ describe('Tekron Staff Check-In Dashboard', () => {
         if (url.endsWith('/v1/fests/tekron')) {
           return new Response(JSON.stringify({ fest: { id: 'fest-1' } }), { status: 200 });
         }
-        if (url.includes('/v1/staff/me/roles')) return Response.json({ roles: [{ fest_role: 'SRC_2YR' }] });
+        if (url.includes('/v1/staff/me/roles'))
+          return Response.json({
+            roles: [{ fest_role: 'SRC_2YR' }],
+            capabilities: { 'checkin.assigned': true },
+          });
         if (url.includes('/v1/staff/events')) {
           return new Response(
-            JSON.stringify({ events: [{ id: 'ev-1', title: 'Hackathon', start_time: '2027-01-29T09:00:00Z' }] }),
-            { status: 200 }
+            JSON.stringify({
+              events: [{ id: 'ev-1', title: 'Hackathon', start_time: '2027-01-29T09:00:00Z' }],
+            }),
+            { status: 200 },
           );
         }
         if (url.includes('/check-in-stats')) {
-          return new Response(JSON.stringify({ confirmed_count: 1, checked_in_count: 1 }), { status: 200 });
+          return new Response(JSON.stringify({ confirmed_count: 1, checked_in_count: 1 }), {
+            status: 200,
+          });
         }
         if (url.includes('/check-ins/search')) {
           return new Response(
@@ -348,14 +354,16 @@ describe('Tekron Staff Check-In Dashboard', () => {
                 },
               ],
             }),
-            { status: 200 }
+            { status: 200 },
           );
         }
         return new Response('{}', { status: 404 });
-      })
+      }),
     );
 
-    render(<TekronStaffCheckInPage />);
+    staffView(<TekronStaffCheckInPage />, {
+      events: [{ ...duty, id: 'ev-1', title: 'Hackathon', visibility: 'HIDDEN', kit: true, undo: true }],
+    });
     await waitFor(() => expect(screen.getByText('Hackathon (HIDDEN)')).toBeTruthy());
 
     fireEvent.change(screen.getByLabelText('Manual participant search'), { target: { value: 'KIT1' } });

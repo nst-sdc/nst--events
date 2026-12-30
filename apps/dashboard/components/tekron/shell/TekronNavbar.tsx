@@ -8,6 +8,7 @@ import { TekronAuthButton } from '../TekronAuthButton';
 
 const NAV_LINKS = [
   { href: '/tekron', label: 'Explore', exact: true },
+  { href: '/tekron/hackathon', label: 'Hackathon', exact: false },
   { href: '/tekron/schedule', label: 'Schedule', exact: false },
   { href: '/tekron/leaderboards', label: 'Leaderboard', exact: false },
   { href: '/tekron#about', label: 'About', exact: false },

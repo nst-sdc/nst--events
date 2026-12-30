@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -288,6 +289,12 @@ func (h *Handler) listStaffTickets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	params := r.URL.Query()
+	offset, parseErr := strconv.ParseInt(params.Get("offset"), 10, 32)
+	if (parseErr != nil && params.Has("offset")) || offset < 0 || offset > 1000000 || len(params.Get("q")) > 150 {
+		httputil.HandleError(w, httputil.BadRequest("Invalid inbox filters"))
+		return
+	}
 	var tickets []sqlc.ListFestSupportTicketsRow
 	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, q *sqlc.Queries) error {
 		subj, sErr := festauthz.LoadSubject(ctx, tx, uid)
@@ -298,7 +305,7 @@ func (h *Handler) listStaffTickets(w http.ResponseWriter, r *http.Request) {
 			return httputil.Forbidden("Support ticket management requires SRC_2YR, SRC_1YR, HEAD, or SUBHEAD role")
 		}
 		var lErr error
-		tickets, lErr = q.ListFestSupportTickets(ctx, festID)
+		tickets, lErr = q.ListFestSupportTickets(ctx, sqlc.ListFestSupportTicketsParams{FestID: festID, TicketID: params.Get("record"), Term: strings.TrimSpace(params.Get("q")), StatusFilter: params.Get("status"), PageOffset: int32(offset)})
 		return lErr
 	})
 	if err != nil {
@@ -322,6 +329,7 @@ func (h *Handler) updateStaffTicket(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Status     *string `json:"status"`
 		AssignedTo *string `json:"assignedTo"`
+		Claim      bool    `json:"claim"`
 	}
 	if dErr := httputil.DecodeJSON(r, &body); dErr != nil {
 		httputil.HandleError(w, dErr)
@@ -340,6 +348,10 @@ func (h *Handler) updateStaffTicket(w http.ResponseWriter, r *http.Request) {
 		if !festauthz.Allow(subj, festauthz.CapManageSupportTickets, festauthz.Target{FestID: festID}) {
 			return httputil.Forbidden("Support ticket management requires SRC_2YR, SRC_1YR, HEAD, or SUBHEAD role")
 		}
+		if body.Claim {
+			self := uid.String()
+			body.AssignedTo = &self
+		}
 		if body.Status == nil && body.AssignedTo == nil {
 			return httputil.BadRequest("status or assignedTo required")
 		}
@@ -353,11 +365,15 @@ func (h *Handler) updateStaffTicket(w http.ResponseWriter, r *http.Request) {
 		}
 		tag, err := tx.Exec(ctx, `UPDATE support_tickets SET status=COALESCE($2::"SupportTicketStatus",status),
             assigned_to=CASE WHEN $3 THEN $4 ELSE assigned_to END,updated_at=now()
-            WHERE id=$1 AND ($4::uuid IS NULL OR EXISTS(SELECT 1 FROM fest_members m WHERE m.fest_id=support_tickets.fest_id AND m.user_id=$4 AND m.active))`, ticketID, body.Status, body.AssignedTo != nil, assignee)
+            WHERE id=$1 AND (NOT $5::boolean OR assigned_to IS NULL OR assigned_to=$6)
+ AND ($4::uuid IS NULL OR EXISTS(SELECT 1 FROM fest_members m WHERE m.fest_id=support_tickets.fest_id AND m.user_id=$4 AND m.active AND m.fest_role IN ('SRC','SRC_2YR','SRC_1YR','HEAD','SUBHEAD')))`, ticketID, body.Status, body.AssignedTo != nil, assignee, body.Claim, uid)
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() != 1 {
+			if body.Claim {
+				return httputil.Conflict("ALREADY_CLAIMED", "Another operator has this ticket. Refresh the inbox.")
+			}
 			return httputil.BadRequest("ticket or active assignee not found")
 		}
 		return nil

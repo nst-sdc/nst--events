@@ -1,8 +1,9 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono, Syne, Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { QueryProvider } from "../providers/QueryProvider";
 import { AppThemeProvider } from "../providers/ThemeProvider";
+import { PwaSupport } from "../components/pwa/PwaSupport";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -31,8 +32,19 @@ const jetbrainsMono = JetBrains_Mono({
 
 const siteUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://events.nstsdc.org';
 
+export const viewport: Viewport = {
+  themeColor: '#09090b',
+  width: 'device-width',
+  initialScale: 1,
+};
+
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
+  appleWebApp: {
+    capable: true,
+    title: 'Tekron 3.0',
+    statusBarStyle: 'black-translucent',
+  },
   title: {
     default: 'NST Events — Official Campus Portal | Newton School of Technology (NST SDC)',
     template: '%s | NST Events — Newton School of Technology',
@@ -106,7 +118,7 @@ export const metadata: Metadata = {
       { url: '/favicon.ico', sizes: 'any' },
     ],
     apple: [
-      { url: '/apple-icon.png', sizes: '180x180', type: 'image/png' },
+      { url: '/icons/apple-touch-icon.png', sizes: '180x180', type: 'image/png' },
     ],
   },
   verification: {
@@ -194,6 +206,7 @@ export default function RootLayout({
           <QueryProvider>
             {children}
           </QueryProvider>
+          <PwaSupport />
         </AppThemeProvider>
       </body>
     </html>

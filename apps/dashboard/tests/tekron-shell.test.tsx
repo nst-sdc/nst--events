@@ -9,12 +9,23 @@ let mockSearchParams = new URLSearchParams();
 
 vi.mock('next/navigation', () => ({
   usePathname: () => mockPathname,
+  useSelectedLayoutSegments: () => mockPathname.split('/').slice(2),
   useSearchParams: () => mockSearchParams,
   useRouter: () => ({ replace: vi.fn(), push: vi.fn(), back: vi.fn() }),
 }));
 
 vi.mock('next/link', () => ({
-  default: ({ children, href, onClick, className }: { children: React.ReactNode; href: string; onClick?: () => void; className?: string }) => (
+  default: ({
+    children,
+    href,
+    onClick,
+    className,
+  }: {
+    children: React.ReactNode;
+    href: string;
+    onClick?: () => void;
+    className?: string;
+  }) => (
     <a href={href} onClick={onClick} className={className}>
       {children}
     </a>
@@ -31,13 +42,31 @@ describe('TekronParticipantShell & Navigation Boundary', () => {
     mockSearchParams = new URLSearchParams();
   });
 
+  it('keeps the campaign header separate while retaining hub navigation', () => {
+    mockPathname = '/tekron/hackathon';
+    const view = render(
+      <TekronParticipantShell>
+        <h1>Agentic AI Hackathon</h1>
+      </TekronParticipantShell>,
+    );
+    expect(screen.queryByLabelText('Tekron primary navigation')).toBeNull();
+    mockPathname += '/me';
+    view.rerender(<TekronParticipantShell>Hub</TekronParticipantShell>);
+    expect(screen.getByLabelText('Tekron primary navigation')).toBeTruthy();
+  });
   it('renders Tekron navbar and footer on participant routes', () => {
-    for (const path of ['/tekron', '/tekron/me', '/tekron/leaderboards', '/tekron/schedule', '/tekron/codestorm']) {
+    for (const path of [
+      '/tekron',
+      '/tekron/me',
+      '/tekron/leaderboards',
+      '/tekron/schedule',
+      '/tekron/codestorm',
+    ]) {
       mockPathname = path;
       const { unmount } = render(
         <TekronParticipantShell>
           <div>Page Content</div>
-        </TekronParticipantShell>
+        </TekronParticipantShell>,
       );
       expect(screen.getByRole('navigation', { name: /Tekron primary navigation/i })).toBeTruthy();
       expect(screen.getByRole('navigation', { name: /Tekron footer navigation/i })).toBeTruthy();
@@ -47,12 +76,18 @@ describe('TekronParticipantShell & Navigation Boundary', () => {
   });
 
   it('strictly excludes participant navbar and footer on /tekron/staff/* routes', () => {
-    for (const path of ['/tekron/staff', '/tekron/staff/events', '/tekron/staff/checkin', '/tekron/staff/payments', '/tekron/staff/results']) {
+    for (const path of [
+      '/tekron/staff',
+      '/tekron/staff/events',
+      '/tekron/staff/checkin',
+      '/tekron/staff/payments',
+      '/tekron/staff/results',
+    ]) {
       mockPathname = path;
       const { unmount } = render(
         <TekronParticipantShell>
           <div>Staff Console</div>
-        </TekronParticipantShell>
+        </TekronParticipantShell>,
       );
       expect(screen.queryByRole('navigation', { name: /Tekron primary navigation/i })).toBeNull();
       expect(screen.queryByRole('navigation', { name: /Tekron footer navigation/i })).toBeNull();
@@ -65,7 +100,7 @@ describe('TekronParticipantShell & Navigation Boundary', () => {
     render(
       <TekronParticipantShell>
         <div>Home</div>
-      </TekronParticipantShell>
+      </TekronParticipantShell>,
     );
     const toggle = screen.getByRole('button', { name: /Open navigation menu/i });
     fireEvent.click(toggle);

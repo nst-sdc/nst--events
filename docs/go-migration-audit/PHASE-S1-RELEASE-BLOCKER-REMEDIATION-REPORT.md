@@ -79,3 +79,4 @@ Configured and verified via `gh api`:
 - **Remaining external blocker:**
   1. **Real 6-replica staging 800-VU k6 load test & cluster failure-injection** could not run because the staging Kubernetes cluster (`rancher` / `NST-SDC | nst-adypu`) is unreachable (`context deadline exceeded`) from this network.
 - **Final Release Verdict:** **`CONDITIONAL`** (ready for staging deployment & 800-VU load test from an authorized cluster-connected runner; do not cut over to production until staging 800-VU load test and failure-injection pass).
+

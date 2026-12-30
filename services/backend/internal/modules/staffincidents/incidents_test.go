@@ -7,68 +7,132 @@ import (
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/festauthz"
 )
 
-func TestValidStatusAndSeverity(t *testing.T) {
+func TestValidIncidentStatusAndSeverity(t *testing.T) {
 	t.Parallel()
-	for _, s := range []string{"OPEN", "ACKNOWLEDGED", "IN_PROGRESS", "RESOLVED", "CLOSED"} {
+	for _, s := range []string{StatusOpen, StatusAcknowledged, StatusInProgress, StatusResolved, StatusClosed} {
 		if !validStatus(s) {
 			t.Errorf("expected status %q to be valid", s)
 		}
 	}
 	if validStatus("DELETED") || validStatus("") {
-		t.Errorf("expected invalid statuses to be rejected")
+		t.Error("expected invalid status to be rejected")
 	}
-	for _, sev := range []string{"LOW", "MEDIUM", "HIGH", "CRITICAL"} {
+
+	for _, sev := range []string{SevLow, SevMedium, SevHigh, SevCritical} {
 		if !validSeverity(sev) {
 			t.Errorf("expected severity %q to be valid", sev)
 		}
 	}
-	if validSeverity("EXTREME") || validSeverity("") {
-		t.Errorf("expected invalid severities to be rejected")
+	if validSeverity("SEVERE") || validSeverity("") {
+		t.Error("expected invalid severity to be rejected")
 	}
 }
 
-func TestCanManageAndReportIncident(t *testing.T) {
+func TestIncidentPermissions(t *testing.T) {
 	t.Parallel()
 	festID := uuid.New()
-	otherFestID := uuid.New()
 	deptA := uuid.New()
 	deptB := uuid.New()
 	evA := uuid.New()
 	evB := uuid.New()
 
-	src := festauthz.Subject{
-		Memberships: []festauthz.Membership{{FestID: festID, Role: festauthz.RoleSRC2YR}},
-	}
-	headA := festauthz.Subject{
-		Memberships: []festauthz.Membership{{FestID: festID, Role: festauthz.RoleHEAD, DepartmentID: &deptA}},
-	}
-	volA := festauthz.Subject{
-		Memberships: []festauthz.Membership{{FestID: festID, Role: festauthz.RoleVOLUNTEER, DepartmentID: &deptA}},
-		Assignments: []festauthz.EventAssignment{{EventID: evA, FestID: festID, DepartmentID: &deptA}},
-	}
-	outsider := festauthz.Subject{
-		Memberships: []festauthz.Membership{{FestID: otherFestID, Role: festauthz.RoleSRC2YR}},
+	tests := []struct {
+		name       string
+		subj       festauthz.Subject
+		deptID     uuid.UUID
+		eventID    *uuid.UUID
+		wantManage bool
+		wantReport bool
+	}{
+		{
+			name: "SRC_1YR manages and reports across departments",
+			subj: festauthz.Subject{Memberships: []festauthz.Membership{
+				{FestID: festID, Role: festauthz.RoleSRC1YR},
+			}},
+			deptID:     deptB,
+			wantManage: true,
+			wantReport: true,
+		},
+		{
+			name: "HEAD manages own department only",
+			subj: festauthz.Subject{Memberships: []festauthz.Membership{
+				{FestID: festID, Role: festauthz.RoleHEAD, DepartmentID: &deptA},
+			}},
+			deptID:     deptA,
+			wantManage: true,
+			wantReport: true,
+		},
+		{
+			name: "HEAD blocked in another department",
+			subj: festauthz.Subject{Memberships: []festauthz.Membership{
+				{FestID: festID, Role: festauthz.RoleHEAD, DepartmentID: &deptA},
+			}},
+			deptID:     deptB,
+			wantManage: false,
+			wantReport: false,
+		},
+		{
+			name: "SUBHEAD manages assigned event even across department",
+			subj: festauthz.Subject{
+				Memberships: []festauthz.Membership{
+					{FestID: festID, Role: festauthz.RoleSUBHEAD, DepartmentID: &deptA},
+				},
+				Assignments: []festauthz.EventAssignment{{EventID: evB}},
+			},
+			deptID:     deptB,
+			eventID:    &evB,
+			wantManage: true,
+			wantReport: true,
+		},
+		{
+			name: "VOLUNTEER can report on assigned event but cannot manage",
+			subj: festauthz.Subject{
+				Memberships: []festauthz.Membership{
+					{FestID: festID, Role: festauthz.RoleVOLUNTEER, DepartmentID: &deptA},
+				},
+				Assignments: []festauthz.EventAssignment{{EventID: evA}},
+			},
+			deptID:     deptA,
+			eventID:    &evA,
+			wantManage: false,
+			wantReport: true,
+		},
+		{
+			name: "VOLUNTEER cannot report without event assignment",
+			subj: festauthz.Subject{
+				Memberships: []festauthz.Membership{
+					{FestID: festID, Role: festauthz.RoleVOLUNTEER, DepartmentID: &deptA},
+				},
+			},
+			deptID:     deptA,
+			eventID:    &evA,
+			wantManage: false,
+			wantReport: false,
+		},
+		{
+			name: "VOLUNTEER cannot report festival-wide incident with nil event",
+			subj: festauthz.Subject{
+				Memberships: []festauthz.Membership{
+					{FestID: festID, Role: festauthz.RoleVOLUNTEER, DepartmentID: &deptA},
+				},
+				Assignments: []festauthz.EventAssignment{{EventID: evA}},
+			},
+			deptID:     deptA,
+			eventID:    nil,
+			wantManage: false,
+			wantReport: false,
+		},
 	}
 
-	if !canManageIncident(src, festID, deptB, &evB) {
-		t.Errorf("expected SRC to manage any incident in own fest")
-	}
-	if canManageIncident(outsider, festID, deptA, &evA) {
-		t.Errorf("expected SRC from another fest to be denied")
-	}
-	if !canManageIncident(headA, festID, deptA, nil) {
-		t.Errorf("expected Head to manage incident in own department")
-	}
-	if canManageIncident(headA, festID, deptB, nil) {
-		t.Errorf("expected Head to be denied incident in another department")
-	}
-	if canManageIncident(volA, festID, deptA, &evA) {
-		t.Errorf("expected Volunteer to be denied incident management")
-	}
-	if !canReportIncident(volA, festID, deptA, &evA) {
-		t.Errorf("expected Volunteer with active event assignment to report incident")
-	}
-	if canReportIncident(volA, festID, deptB, &evB) {
-		t.Errorf("expected Volunteer without dept/event match to be denied reporting")
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := canManageIncident(tc.subj, festID, tc.deptID, tc.eventID); got != tc.wantManage {
+				t.Errorf("canManageIncident = %v, want %v", got, tc.wantManage)
+			}
+			if got := canReportIncident(tc.subj, festID, tc.deptID, tc.eventID); got != tc.wantReport {
+				t.Errorf("canReportIncident = %v, want %v", got, tc.wantReport)
+			}
+		})
 	}
 }

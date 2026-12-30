@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -149,13 +150,13 @@ func recordActivity(ctx context.Context, tx pgx.Tx, taskID, actorID uuid.UUID, a
 	return err
 }
 
-func (h *Handler) resolveTargetMember(ctx context.Context, tx pgx.Tx, festID, targetUserID uuid.UUID) (festauthz.Role, *uuid.UUID, error) {
+func (h *Handler) resolveTargetMember(ctx context.Context, tx pgx.Tx, festID, targetUserID uuid.UUID, membership *uuid.UUID) (festauthz.Role, *uuid.UUID, error) {
 	var rawRole string
 	var deptID *uuid.UUID
 	err := tx.QueryRow(ctx, `
 		SELECT fest_role::text, department_id
 		FROM fest_members
-		WHERE fest_id = $1 AND user_id = $2 AND active = true
+		WHERE fest_id = $1 AND user_id = $2 AND active = true AND ($3::uuid IS NULL OR id=$3)
 		ORDER BY CASE fest_role::text
 			WHEN 'SRC_2YR' THEN 5
 			WHEN 'SRC_1YR' THEN 4
@@ -165,7 +166,7 @@ func (h *Handler) resolveTargetMember(ctx context.Context, tx pgx.Tx, festID, ta
 			WHEN 'VOLUNTEER' THEN 1
 			ELSE 0 END DESC
 		LIMIT 1
-	`, festID, targetUserID).Scan(&rawRole, &deptID)
+	`, festID, targetUserID, membership).Scan(&rawRole, &deptID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil, httputil.BadRequest("Assignee must be an active fest member")
 	}
@@ -180,6 +181,9 @@ func (h *Handler) resolveTargetMember(ctx context.Context, tx pgx.Tx, festID, ta
 }
 
 type taskDTO struct {
+	Checklist      []taskStep `json:"checklist"`
+	Dependency     *uuid.UUID `json:"dependsOn"`
+	Ready          bool       `json:"ready"`
 	ID             uuid.UUID  `json:"id"`
 	FestID         uuid.UUID  `json:"festId"`
 	Title          string     `json:"title"`
@@ -210,7 +214,7 @@ const taskSelectCols = `
 	t.assigned_to, COALESCE(au.full_name, au.email, ''),
 	t.department_id, d.name, t.event_id, e.title,
 	t.location, t.due_at, t.completed_at, t.completion_note,
-	t.version, t.created_at, t.updated_at
+	t.version, t.created_at, t.updated_at,t.checklist,t.depends_on,CASE WHEN t.depends_on IS NULL THEN true ELSE public.tekron_task_ready(t.id) END
 `
 
 func scanTask(row pgx.Row) (taskDTO, error) {
@@ -221,7 +225,7 @@ func scanTask(row pgx.Row) (taskDTO, error) {
 		&t.AssignedTo, &t.AssigneeName,
 		&t.DepartmentID, &t.DepartmentName, &t.EventID, &t.EventTitle,
 		&t.Location, &t.DueAt, &t.CompletedAt, &t.CompletionNote,
-		&t.Version, &t.CreatedAt, &t.UpdatedAt,
+		&t.Version, &t.CreatedAt, &t.UpdatedAt, &t.Checklist, &t.Dependency, &t.Ready,
 	)
 	if err == nil && t.DueAt != nil && t.Status != StatusCompleted && t.Status != StatusCancelled {
 		t.IsOverdue = time.Now().UTC().After(*t.DueAt)
@@ -302,6 +306,12 @@ func (h *Handler) getOverview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listTasks(w http.ResponseWriter, r *http.Request) {
+	params := r.URL.Query()
+	offset, _ := strconv.Atoi(params.Get("offset"))
+	if offset < 0 || offset > 1000000 || len(params.Get("q")) > 120 {
+		httputil.HandleError(w, httputil.BadRequest("Invalid staff list filter"))
+		return
+	}
 	uid, err := httputil.RequireUserID(r)
 	if err != nil {
 		httputil.HandleError(w, err)
@@ -340,16 +350,15 @@ func (h *Handler) listTasks(w http.ResponseWriter, r *http.Request) {
 			LEFT JOIN users au ON au.id = t.assigned_to
 			LEFT JOIN departments d ON d.id = t.department_id
 			LEFT JOIN events e ON e.id = t.event_id
-			WHERE t.fest_id = $1
+			WHERE t.fest_id = $1 AND ($6::text='' OR strpos(lower(t.title),lower($6))>0) AND ($7::text='' OR t.id::text=$7) AND ($8::text='' OR t.event_id::text=$8)
 			  AND ($2 <> 'mine' OR t.assigned_to = $3)
 			  AND ($4 = '' OR t.status = $4)
 			  AND ($5 = false OR (t.due_at IS NOT NULL AND t.due_at < NOW() AND t.status NOT IN ('COMPLETED', 'CANCELLED')))
 			ORDER BY
 			  CASE t.priority WHEN 'URGENT' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'NORMAL' THEN 3 ELSE 4 END,
 			  t.due_at ASC NULLS LAST,
-			  t.created_at DESC
-			LIMIT 200
-		`, f.ID, scope, uid, statusFilter, overdueOnly)
+			  t.created_at DESC,t.id LIMIT 200 OFFSET $9
+		`, f.ID, scope, uid, statusFilter, overdueOnly, params.Get("q"), params.Get("record"), params.Get("eventId"), offset)
 		if qErr != nil {
 			return qErr
 		}
@@ -378,9 +387,12 @@ func (h *Handler) createTask(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		FestSlug    string     `json:"festSlug"`
+		Checklist   []string   `json:"checklist"`
+		Dependency  string     `json:"dependsOn"`
 		Title       string     `json:"title"`
 		Description string     `json:"description"`
 		Priority    string     `json:"priority"`
+		Membership  *uuid.UUID `json:"membershipId"`
 		AssignedTo  string     `json:"assignedTo"`
 		EventID     *string    `json:"eventId"`
 		Location    *string    `json:"location"`
@@ -442,7 +454,7 @@ func (h *Handler) createTask(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// Authoritative assignee role & department from DB (ignore any client departmentId).
-		targetRole, targetDept, tErr := h.resolveTargetMember(ctx, tx, f.ID, assigneeID)
+		targetRole, targetDept, tErr := h.resolveTargetMember(ctx, tx, f.ID, assigneeID, body.Membership)
 		if tErr != nil {
 			return tErr
 		}
@@ -456,11 +468,22 @@ func (h *Handler) createTask(w http.ResponseWriter, r *http.Request) {
 			return httputil.BadRequest("Assignee must be active on this department's event")
 		}
 
+		steps, err := taskSteps(body.Checklist, nil)
+		if err != nil {
+			return err
+		}
+		var prerequisite *uuid.UUID
+		if body.Dependency != "" {
+			prerequisite, err = validateDependency(ctx, tx, f.ID, uuid.Nil, targetDept, body.Dependency)
+			if err != nil {
+				return err
+			}
+		}
 		row := tx.QueryRow(ctx, `
-			INSERT INTO staff_tasks (fest_id, title, description, status, priority, created_by, assigned_to, department_id, event_id, location, due_at)
-			VALUES ($1, $2, $3, 'OPEN', $4, $5, $6, $7, $8, $9, $10)
+ INSERT INTO staff_tasks (fest_id, title, description, status, priority, created_by, assigned_to, department_id, event_id, location, due_at,checklist,depends_on)
+			VALUES ($1, $2, $3, 'OPEN', $4, $5, $6, $7, $8, $9, $10,$11,$12)
 			RETURNING id
-		`, f.ID, title, strings.TrimSpace(body.Description), priority, uid, assigneeID, targetDept, eventID, body.Location, body.DueAt)
+		`, f.ID, title, strings.TrimSpace(body.Description), priority, uid, assigneeID, targetDept, eventID, body.Location, body.DueAt, steps, prerequisite)
 		var newID uuid.UUID
 		if err := row.Scan(&newID); err != nil {
 			return err
@@ -542,6 +565,8 @@ func (h *Handler) updateTask(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Title       *string    `json:"title"`
+		Checklist   *[]string  `json:"checklist"`
+		Dependency  *string    `json:"dependsOn"`
 		Description *string    `json:"description"`
 		Priority    *string    `json:"priority"`
 		Location    *string    `json:"location"`
@@ -559,12 +584,14 @@ func (h *Handler) updateTask(w http.ResponseWriter, r *http.Request) {
 		var deptID *uuid.UUID
 		var curVer int
 		var curTitle, curDesc, curPrio string
+		var steps []taskStep
+		var prerequisite *uuid.UUID
 		var curLoc *string
 		var curDue *time.Time
 		if qErr := tx.QueryRow(ctx, `
-			SELECT fest_id, department_id, version, title, description, priority, location, due_at
+			SELECT fest_id, department_id, version, title, description, priority, location, due_at,checklist,depends_on
 			FROM staff_tasks WHERE id = $1 FOR UPDATE
-		`, taskID).Scan(&festID, &deptID, &curVer, &curTitle, &curDesc, &curPrio, &curLoc, &curDue); qErr != nil {
+		`, taskID).Scan(&festID, &deptID, &curVer, &curTitle, &curDesc, &curPrio, &curLoc, &curDue, &steps, &prerequisite); qErr != nil {
 			if errors.Is(qErr, pgx.ErrNoRows) {
 				return httputil.NotFound("Task not found")
 			}
@@ -579,6 +606,20 @@ func (h *Handler) updateTask(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.Version != nil && *body.Version != curVer {
 			return httputil.Conflict("VERSION_CONFLICT", "Task was updated by another user; refresh and retry")
+		}
+		if body.Checklist != nil {
+			next, err := taskSteps(*body.Checklist, steps)
+			if err != nil {
+				return err
+			}
+			steps = next
+		}
+		if body.Dependency != nil {
+			next, err := validateDependency(ctx, tx, festID, taskID, deptID, *body.Dependency)
+			if err != nil {
+				return err
+			}
+			prerequisite = next
 		}
 		newTitle := curTitle
 		if body.Title != nil {
@@ -609,10 +650,10 @@ func (h *Handler) updateTask(w http.ResponseWriter, r *http.Request) {
 		}
 		if _, uErr := tx.Exec(ctx, `
 			UPDATE staff_tasks
-			SET title = $2, description = $3, priority = $4, location = $5, due_at = $6,
+			SET title = $2, description = $3, priority = $4, location = $5, due_at = $6,checklist=$7,depends_on=$8,
 			    version = version + 1, updated_at = NOW()
 			WHERE id = $1
-		`, taskID, newTitle, newDesc, newPrio, newLoc, newDue); uErr != nil {
+		`, taskID, newTitle, newDesc, newPrio, newLoc, newDue, steps, prerequisite); uErr != nil {
 			return uErr
 		}
 		actorRole, _ := primaryRoleForFest(subj, festID)
@@ -654,9 +695,10 @@ func (h *Handler) reassignTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		AssignedTo string  `json:"assignedTo"`
-		Note       *string `json:"note"`
-		Version    *int    `json:"version"`
+		Membership *uuid.UUID `json:"membershipId"`
+		AssignedTo string     `json:"assignedTo"`
+		Note       *string    `json:"note"`
+		Version    *int       `json:"version"`
 	}
 	if dErr := httputil.DecodeJSON(r, &body); dErr != nil {
 		httputil.HandleError(w, dErr)
@@ -690,7 +732,7 @@ func (h *Handler) reassignTask(w http.ResponseWriter, r *http.Request) {
 		if body.Version != nil && *body.Version != curVer {
 			return httputil.Conflict("VERSION_CONFLICT", "Task has changed. Refresh and retry.")
 		}
-		targetRole, targetDept, tErr := h.resolveTargetMember(ctx, tx, festID, newAssignee)
+		targetRole, targetDept, tErr := h.resolveTargetMember(ctx, tx, festID, newAssignee, body.Membership)
 		if tErr != nil {
 			return tErr
 		}
@@ -747,6 +789,7 @@ func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Status  string  `json:"status"`
+		Toggle  *int    `json:"toggle"`
 		Note    *string `json:"note"`
 		Version *int    `json:"version"`
 	}
@@ -765,9 +808,10 @@ func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request) {
 		var festID, assigneeID uuid.UUID
 		var deptID *uuid.UUID
 		var curStatus string
+		var steps []taskStep
 		var curVer int
 		var eventID *uuid.UUID
-		if qErr := tx.QueryRow(ctx, `SELECT fest_id, department_id, assigned_to, status,version,event_id FROM staff_tasks WHERE id = $1 FOR UPDATE`, taskID).Scan(&festID, &deptID, &assigneeID, &curStatus, &curVer, &eventID); qErr != nil {
+		if qErr := tx.QueryRow(ctx, `SELECT fest_id, department_id, assigned_to, status,version,event_id,checklist FROM staff_tasks WHERE id = $1 FOR UPDATE`, taskID).Scan(&festID, &deptID, &assigneeID, &curStatus, &curVer, &eventID, &steps); qErr != nil {
 			if errors.Is(qErr, pgx.ErrNoRows) {
 				return httputil.NotFound("Task not found")
 			}
@@ -803,6 +847,36 @@ func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		if curStatus == StatusCancelled && newStatus != curStatus && !isManager {
 			return httputil.Forbidden("Only managers can reopen cancelled tasks")
+		}
+		if body.Toggle != nil {
+			idx := *body.Toggle
+			if body.Version == nil || newStatus != curStatus || idx < 0 || idx >= len(steps) || curStatus == StatusCancelled || curStatus == StatusCompleted {
+				return httputil.BadRequest("Choose a current item on an open task")
+			}
+			steps[idx].Done = !steps[idx].Done
+			if _, err := tx.Exec(ctx, `UPDATE staff_tasks SET checklist=$2,version=version+1,updated_at=now() WHERE id=$1`, taskID, steps); err != nil {
+				return err
+			}
+			role, _ := primaryRoleForFest(subj, festID)
+			if err := recordActivity(ctx, tx, taskID, uid, string(role), "TASK_UPDATED", nil, steps[idx], &steps[idx].Text); err != nil {
+				return err
+			}
+		}
+		if newStatus == StatusCompleted && curStatus != newStatus {
+			for _, step := range steps {
+				if !step.Done {
+					return httputil.Conflict("CHECKLIST_PENDING", "Finish the checklist before completing this task.")
+				}
+			}
+		}
+		if (newStatus == StatusCompleted || newStatus == StatusInProgress) && curStatus != newStatus {
+			var ready bool
+			if err := tx.QueryRow(ctx, "SELECT public.tekron_task_ready($1)", taskID).Scan(&ready); err != nil {
+				return err
+			}
+			if !ready {
+				return httputil.Conflict("PREREQUISITE_PENDING", "Complete the prerequisite task first.")
+			}
 		}
 		if newStatus == curStatus {
 			var scanErr error

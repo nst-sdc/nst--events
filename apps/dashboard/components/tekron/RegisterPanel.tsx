@@ -57,7 +57,7 @@ interface TeamPreview {
   leaderConfirmed: boolean;
 }
 
-export function RegisterPanel({ event }: { event: TekronEventSummary }) {
+export function RegisterPanel({ event, teamHub }: { event: TekronEventSummary; teamHub?: string }) {
   const [live, setLive] = useState<LiveStatus | null>(null);
   const [teamMode, setTeamMode] = useState<'create' | 'join'>('create');
   const [teamName, setTeamName] = useState('');
@@ -711,6 +711,11 @@ export function RegisterPanel({ event }: { event: TekronEventSummary }) {
               />
             )}
 
+            {teamHub && ticketInfo.status === 'REGISTERED' && (
+              <Link className={ui.primary + ' w-full'} href={teamHub}>
+                Open hackathon hub <ArrowRight className="h-4 w-4" />
+              </Link>
+            )}
             <Link
               href={
                 ticketInfo.status === 'REGISTERED' ? '/tekron/me#tickets' : '/tekron/me#registrations'

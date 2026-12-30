@@ -201,12 +201,25 @@ func mapPgError(pgErr *pgconn.PgError, orig error) *DomainError {
 			Err:        orig,
 		}
 	case "23514":
+		detail := "One of the details you entered isn't allowed right now. Please double-check and try again."
+		code := "CHECK_CONSTRAINT_VIOLATION"
+		switch {
+		case strings.Contains(pgErr.Message, "Hackathon registration is closed"):
+			detail = "Registration for this hackathon is not open right now."
+			code = "REGISTRATION_CLOSED"
+		case strings.Contains(pgErr.Message, "Team outside campus"):
+			detail = "This team belongs to a different campus."
+			code = "TEAM_OUTSIDE_CAMPUS"
+		case strings.Contains(pgErr.Message, "Check campus phase, registration and confirmed RSVP"):
+			detail = "Check-in isn't available for this team yet. Please confirm the campus phase, registration, and RSVP."
+			code = "CHECKIN_NOT_ALLOWED"
+		}
 		return &DomainError{
 			HTTPStatus: http.StatusBadRequest,
 			Type:       errTypeBadRequest,
-			Title:      "Bad Request",
-			Code:       "CHECK_CONSTRAINT_VIOLATION",
-			Detail:     "Submitted values violate a data integrity constraint",
+			Title:      "Action Not Allowed",
+			Code:       code,
+			Detail:     detail,
 			Err:        orig,
 		}
 	case "U0034":

@@ -84,6 +84,7 @@ func (h *Handler) MountRoutes(r chi.Router, authn func(http.Handler) http.Handle
 	r.Get("/verify/{id}", h.verifyCertificate)
 	r.With(authn).Get("/me/certificates", h.listMyCertificates)
 	r.With(authn).Get("/me/certificates/{id}/download", h.downloadCertificate)
+	r.With(authn).Get("/staff/events/{id}/certificates/preview", h.issueForEvent)
 	r.With(authn).Post("/staff/events/{id}/certificates/issue", h.issueForEvent)
 }
 
@@ -250,6 +251,17 @@ func (h *Handler) issueForEvent(w http.ResponseWriter, r *http.Request) {
 		if time.Now().UTC().Before(endTime) {
 			return httputil.Conflict("EVENT_NOT_ENDED", "Certificates can only be issued after the event has ended")
 		}
+		if r.Method == http.MethodGet {
+			var count *int32
+			if err := tx.QueryRow(ctx, "SELECT public.tekron_participation_preview($1)", eventID).Scan(&count); err != nil {
+				return fmt.Errorf("preview participation certificates: %w", err)
+			}
+			if count == nil {
+				return httputil.Forbidden("Event lead required")
+			}
+			issuedCount = int64(*count)
+			return nil
+		}
 		var count int32
 		if iErr := tx.QueryRow(ctx, `
 			SELECT public.tekron_issue_participation_certificates($1, $2, $3)
@@ -326,5 +338,14 @@ func (h *Handler) issueForEvent(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, err)
 		return
 	}
-	httputil.WriteJSON(w, http.StatusOK, map[string]any{"issued": issuedCount})
+	w.Header().Set("Cache-Control", "private, no-store")
+	if r.Method == http.MethodGet {
+		httputil.WriteJSON(w, http.StatusOK, struct {
+			Eligible int64 `json:"eligible"`
+		}{issuedCount})
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, struct {
+		Issued int64 `json:"issued"`
+	}{issuedCount})
 }

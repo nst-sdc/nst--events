@@ -1,0 +1,182 @@
+name: nst-free
+x-runtime: &runtime
+  restart: unless-stopped
+  logging:
+    driver: local
+    options: { max-size: "10m", max-file: "3" }
+
+x-app: &app
+  NODE_ENV: production
+  WEB_APP_URL: https://${SITE:?}
+  METRICS_TOKEN: ${METRICS_TOKEN:?}
+  EMAIL_MODE: noop
+  PAYMENTS_MODE: "off"
+  GOMAXPROCS: "2"
+
+services:
+  db:
+    <<: *runtime
+    build: { context: ../.., dockerfile: infrastructure/oracle-free/Dockerfile.db }
+    environment:
+      POSTGRES_DB: nst_events
+      POSTGRES_PASSWORD: ${DB_ADMIN:?}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    command: [postgres, -c, shared_buffers=1GB, -c, max_connections=70, -c, work_mem=4MB, -c, effective_cache_size=4GB, -c, idle_in_transaction_session_timeout=60s]
+    shm_size: 256m
+    volumes: [pgdata:/var/lib/postgresql/data]
+    stop_grace_period: 90s
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, nst_events]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+    networks: [data]
+
+  pool:
+    <<: *runtime
+    build: { context: ., dockerfile: Dockerfile.pool }
+    environment:
+      DB_APP: ${DB_APP:?}
+    tmpfs: ["/run/pool:uid=10001,gid=10001,mode=0700"]
+    depends_on:
+      db: { condition: service_healthy }
+    networks: [data]
+
+  migrate:
+    profiles: [maintenance]
+    build: { context: ../.., dockerfile: docker/Dockerfile.migrate }
+    environment:
+      DATABASE_URL: postgresql://postgres:${DB_ADMIN:?}@db:5432/nst_events
+    networks: [data]
+
+  api:
+    <<: *runtime
+    build:
+      context: ../..
+      dockerfile: docker/Dockerfile.go-api
+      args: { TARGETOS: linux, TARGETARCH: arm64 }
+    environment:
+      <<: *app
+      DATABASE_URL: postgresql://nst_app:${DB_APP:?}@pool:6432/nst_events?sslmode=disable
+      DIRECT_DATABASE_URL: postgresql://nst_app:${DB_APP:?}@db:5432/nst_events?sslmode=disable
+      JWT_SECRET: ${JWT_SECRET:?}
+      JWT_ISSUER: nst-events-api
+      JWT_AUDIENCE: nst-events-clients
+      JWT_ALLOW_LEGACY_ISSUERLESS: "false"
+      COOKIE_SECRET: ${COOKIE_SECRET:?}
+      AUTH_EVENTS_IP_PEPPER: ${AUTH_EVENTS_IP_PEPPER:?}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_CALLBACK_URL: https://${SITE}/auth/google/callback
+      ALLOWED_EMAIL_DOMAINS: ${ALLOWED_EMAIL_DOMAINS:?}
+      ALLOWED_ORIGINS: https://${SITE}
+      CAMPUS_CIDR_BLOCKS: ${CAMPUS_CIDR_BLOCKS:-}
+      PGX_EXEC_MODE: exec
+      DB_MAX_CONNS: "24"
+      RATE_LIMIT_REPLICAS: "1"
+      SSE_MAX_CONNECTIONS: "4500"
+      SSE_MAX_PENDING_EVENTS: "16"
+      GOMEMLIMIT: 1350MiB
+    ulimits:
+      nofile: { soft: 32768, hard: 32768 }
+    depends_on: [pool]
+    networks: [data, web]
+
+  worker:
+    <<: *runtime
+    build:
+      context: ../..
+      dockerfile: docker/Dockerfile.go-worker
+      args: { TARGETOS: linux, TARGETARCH: arm64 }
+    environment:
+      <<: *app
+      WORKER_DATABASE_URL: postgresql://nst_worker:${DB_WORKER:?}@db:5432/nst_events?sslmode=disable
+      WORKER_CONCURRENCY: "2"
+      WORKER_BATCH_SIZE: "50"
+      EXPO_ACCESS_TOKEN: ${EXPO_ACCESS_TOKEN:-}
+      GOMEMLIMIT: 400MiB
+    depends_on:
+      db: { condition: service_healthy }
+    stop_grace_period: 40s
+    networks: [data, web]
+
+  dashboard:
+    <<: *runtime
+    build:
+      context: ../..
+      dockerfile: docker/Dockerfile.dashboard
+      args:
+        API_INTERNAL_URL: http://api:3001
+        NEXT_PUBLIC_APP_URL: https://${SITE}
+        NEXT_PUBLIC_API_URL: ""
+    environment:
+      API_INTERNAL_URL: http://api:3001
+      NEXT_PUBLIC_APP_URL: https://${SITE}
+      NEXT_TELEMETRY_DISABLED: "1"
+      NODE_OPTIONS: --max-old-space-size=1536
+    depends_on: [api]
+    networks: [web]
+
+  gateway:
+    <<: *runtime
+    image: nginx:stable-alpine
+    ports: ["127.0.0.1:8080:8080"]
+    volumes: ["./nginx.conf:/etc/nginx/nginx.conf:ro"]
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }
+    depends_on: [api, dashboard, worker]
+    networks: [web]
+
+  https:
+    <<: *runtime
+    profiles: [public]
+    image: caddy:2-alpine
+    environment: { SITE: "${SITE}" }
+    ports: ["80:80", "443:443"]
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "certs:/data", "caddyconfig:/config"]
+    depends_on: [gateway]
+    networks: [web]
+
+  tunnel:
+    <<: *runtime
+    profiles: [cloudflare]
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate run --token-file /run/tunnel-token
+    volumes: ["${STATE_DIR:?}/tunnel-token:/run/tunnel-token:ro"]
+    depends_on: [gateway]
+    networks: [web]
+
+  prometheus:
+    <<: *runtime
+    image: prom/prometheus:v3.5.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=7d", "--storage.tsdb.retention.size=1GB"]
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ${STATE_DIR}/metrics-token:/etc/prometheus/metrics-token:ro
+      - metrics:/prometheus
+    networks: [web]
+
+  grafana:
+    <<: *runtime
+    image: grafana/grafana:12.3.1
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    ports: ["127.0.0.1:3100:3000"]
+    volumes:
+      - charts:/var/lib/grafana
+      - ./datasource.yml:/etc/grafana/provisioning/datasources/nst.yml:ro
+      - ./dashboards.yml:/etc/grafana/provisioning/dashboards/nst.yml:ro
+      - ../grafana:/var/lib/nst-dashboards:ro
+    networks: [web]
+
+networks:
+  data: { internal: true }
+  web: {}
+volumes:
+  pgdata:
+  certs:
+  caddyconfig:
+  metrics:
+  charts:

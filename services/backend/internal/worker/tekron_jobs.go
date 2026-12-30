@@ -15,7 +15,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/nst-sdc/nst--events/services/backend/internal/database/sqlc"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/mailer"
-	"github.com/nst-sdc/nst--events/services/backend/internal/modules/notifications"
 	"github.com/nst-sdc/nst--events/services/backend/internal/modules/payment"
 )
 
@@ -418,15 +417,7 @@ func (w *Worker) handleWaitlistPromoteJob(ctx context.Context, job jobRow) error
 			return err
 		}
 
-		var eventTitle string
-		if tErr := tx.QueryRow(ctx, `SELECT title FROM events WHERE id = $1`, payload.EventID).Scan(&eventTitle); tErr != nil {
-			eventTitle = "your event"
-		}
 		for _, regID := range promotedIDs {
-			var promotedUserID uuid.UUID
-			if uErr := tx.QueryRow(ctx, `SELECT user_id FROM event_registrations WHERE id = $1`, regID).Scan(&promotedUserID); uErr != nil {
-				promotedUserID = uuid.Nil
-			}
 			if isPaid {
 				if _, err = tx.Exec(ctx, `
 					UPDATE event_registrations
@@ -445,33 +436,6 @@ func (w *Worker) handleWaitlistPromoteJob(ctx context.Context, job jobRow) error
 				}
 				if _, err = tx.Exec(ctx, `SELECT public.tekron_increment_event_registration_count($1)`, payload.EventID); err != nil {
 					return err
-				}
-			}
-
-			if promotedUserID != uuid.Nil {
-				bodyText := fmt.Sprintf("You have been promoted from the waitlist for %s.", eventTitle)
-				if isPaid {
-					bodyText = fmt.Sprintf("A seat opened for %s. Complete payment within 10 minutes to confirm your spot.", eventTitle)
-				}
-				if nErr := notifications.Enqueue(ctx, tx, notifications.EnqueueParams{
-					UserID:            promotedUserID,
-					Type:              "WAITLIST_PROMOTED",
-					Title:             fmt.Sprintf("Seat available: %s", eventTitle),
-					Body:              bodyText,
-					PreferenceGate:    "push_enabled",
-					Priority:          "HIGH",
-					IdempotencyString: fmt.Sprintf("WAITLIST_PROMOTED:%s:%s", payload.EventID, regID),
-					Metadata: map[string]any{
-						"entity_ids": map[string]any{
-							"event_id":        payload.EventID.String(),
-							"registration_id": regID.String(),
-						},
-						"routing": map[string]any{
-							"fallback": "/tekron/me",
-						},
-					},
-				}); nErr != nil {
-					return fmt.Errorf("enqueue waitlist promotion notification: %w", nErr)
 				}
 			}
 
@@ -540,6 +504,7 @@ func (w *Worker) handleEmailJob(ctx context.Context, m mailer.Mailer, job jobRow
 		IncidentID     *uuid.UUID `json:"incidentId"`
 		RecipientID    *uuid.UUID `json:"recipientId"`
 		Title          string     `json:"title"`
+		Message        string     `json:"message"`
 		IncidentType   string     `json:"incidentType"`
 		Location       string     `json:"location"`
 		IdempotencyKey string     `json:"idempotencyKey"`
@@ -562,20 +527,23 @@ func (w *Worker) handleEmailJob(ctx context.Context, m mailer.Mailer, job jobRow
 		}
 	}
 	isIncidentAlert := payload.Category == mailer.CategoryIncidentCritical && payload.IncidentID != nil && payload.RecipientID != nil
-	if !isIncidentAlert && payload.RegistrationID == nil && (payload.StaffUserID == nil || payload.EventID == nil) {
+	isBroadcast := payload.Category == mailer.CategoryHackathonBroadcast
+	if isBroadcast && (payload.RecipientID == nil || strings.TrimSpace(payload.Message) == "" || strings.TrimSpace(payload.IdempotencyKey) == "") {
+		return permanentJobError{err: errors.New("invalid hackathon notice")}
+	}
+	if !isIncidentAlert && !isBroadcast && payload.RegistrationID == nil && (payload.StaffUserID == nil || payload.EventID == nil) {
 		return permanentJobError{err: errors.New("missing email recipient reference")}
 	}
 
 	idemKey := strings.TrimSpace(payload.IdempotencyKey)
 	if idemKey == "" {
-		switch {
-		case isIncidentAlert:
+		if isIncidentAlert {
 			idemKey = fmt.Sprintf("%s:%s:%s", payload.Category, *payload.IncidentID, *payload.RecipientID)
-		case payload.StaffUserID != nil && payload.EventID != nil:
+		} else if payload.StaffUserID != nil && payload.EventID != nil {
 			idemKey = fmt.Sprintf("%s:staff:%s:%s", payload.Category, *payload.EventID, *payload.StaffUserID)
-		case payload.PaymentID != nil:
+		} else if payload.PaymentID != nil {
 			idemKey = fmt.Sprintf("%s:%s:%s", payload.Category, *payload.RegistrationID, *payload.PaymentID)
-		default:
+		} else {
 			idemKey = fmt.Sprintf("%s:%s", payload.Category, *payload.RegistrationID)
 		}
 	}
@@ -594,8 +562,7 @@ func (w *Worker) handleEmailJob(ctx context.Context, m mailer.Mailer, job jobRow
 		venue           pgtype.Text
 		dashboardURL    = w.cfg.WebAppURL + "/tekron/me"
 	)
-	//nolint:gocritic // explicit branch keeps incident vs registration vs staff queries readable
-	if isIncidentAlert {
+	if isIncidentAlert || isBroadcast {
 		dashboardURL = w.cfg.WebAppURL + "/tekron/staff/incidents"
 		if err := w.withClaim(ctx, job, func(tx pgx.Tx, _ *sqlc.Queries) error {
 			return tx.QueryRow(ctx, `
@@ -735,6 +702,10 @@ func (w *Worker) handleEmailJob(ctx context.Context, m mailer.Mailer, job jobRow
 		RefundReason:    refundReason,
 		Venue:           venue.String,
 		DashboardURL:    dashboardURL,
+	}
+	if isBroadcast {
+		data.Message = payload.Message
+		data.DashboardURL = w.cfg.WebAppURL + "/tekron/hackathon"
 	}
 	if payload.PaymentID != nil {
 		data.PaymentID = payload.PaymentID.String()
