@@ -5674,6 +5674,30 @@ paths:
         '204': { description: Success }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: Conflict or ineligible action }
+  /v1/staff/workspace:
+    get:
+      operationId: getTekronStaffWorkspace
+      summary: Get current staff context and scoped festival briefing
+      responses:
+        '200':
+          description: Staff workspace
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TekronStaffWorkspace' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/staff/search:
+    get:
+      operationId: searchTekronStaff
+      summary: Find staff records in the caller's scope
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 2, maxLength: 100 } }
+      responses:
+        '200':
+          description: Matching records
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/StaffSearchHit' } }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /v1/staff/me/roles:
     get:
       operationId: getV1StaffMeRoles
@@ -5714,6 +5738,41 @@ paths:
                 $ref: '#/components/schemas/GenericObject'
 
   /v1/staff/roster/{id}:
+    get:
+      operationId: previewTekronMembership
+      summary: Review active event grants and outstanding duties in scope
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Membership impact
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TekronRoleImpact' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    patch:
+      operationId: changeTekronMembership
+      summary: Replace or revoke staff access atomically
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [festId, revision, action, reason]
+              properties:
+                festId: { type: string, format: uuid }
+                revision: { type: string }
+                action: { type: string, enum: [REPLACE, REMOVE, REVOKE_ALL] }
+                reason: { type: string, minLength: 3, maxLength: 500 }
+                festRole: { type: string }
+                departmentId: { type: [string, 'null'], format: uuid }
+      responses:
+        '204': { description: Membership change committed }
+        '409': { description: Duplicate or stale role or last senior organiser }
+        '403': { $ref: '#/components/responses/Forbidden' }
     delete:
       operationId: deleteV1StaffRosterById
       summary: Remove CC roster member
@@ -6128,10 +6187,31 @@ paths:
               schema:
                 $ref: '#/components/schemas/GenericObject'
 
+  /v1/staff/events/{id}/certificates/preview:
+    get:
+      operationId: getV1StaffEventsByIdCertificatesPreview
+      summary: Count new participation certificates for eligible attendees and Round 1 teams
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Number eligible for new certificates
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [eligible]
+                properties:
+                  eligible: { type: integer, minimum: 0 }
+        default:
+          description: Event unavailable or issuance not allowed
   /v1/staff/events/{id}/certificates/issue:
     post:
       operationId: postV1StaffEventsByIdCertificatesIssue
-      summary: Issue certificates for checked-in attendees
+      summary: Issue certificates for eligible attendees and Round 1 teams
       parameters:
         - name: id
           in: path
@@ -6938,6 +7018,1366 @@ paths:
               schema:
                 $ref: '#/components/schemas/GenericObject'
 
+  /v1/hackathon/campuses/{campusId}/mentor-requests:
+    post:
+      operationId: post_v1_hackathon_campuses_campusId_mentor_requests
+      summary: Create mentor help request
+      parameters:
+        - name: campusId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonCreateMentorRequestRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/hackathon/campuses/{campusId}/twist:
+    get:
+      operationId: get_v1_hackathon_campuses_campusId_twist
+      summary: Reveal campus hack-day twist
+      parameters:
+        - name: campusId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/hackathon/teams/{teamId}/appeals:
+    post:
+      operationId: post_v1_hackathon_teams_teamId_appeals
+      summary: Submit process-error appeal
+      parameters:
+        - name: teamId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonCreateAppealRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/hackathon/teams/{teamId}/problem-statement:
+    post:
+      operationId: post_v1_hackathon_teams_teamId_problem_statement
+      summary: Select team problem statement
+      parameters:
+        - name: teamId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonSelectProblemStatementRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/hackathon/teams/{teamId}/rsvp:
+    post:
+      operationId: post_v1_hackathon_teams_teamId_rsvp
+      summary: Confirm or decline Round 2 RSVP
+      parameters:
+        - name: teamId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonSubmitR2RSVPRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/hackathon/teams/{teamId}/submissions/{round}:
+    put:
+      operationId: put_v1_hackathon_teams_teamId_submissions_round
+      summary: Save hackathon submission draft
+      parameters:
+        - name: teamId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: round
+          in: path
+          required: true
+          schema: { type: string, enum: [ROUND_1_PPT, ROUND_2_FINAL] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonSaveSubmissionDraftRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/hackathon/teams/{teamId}/submissions/{round}/submit:
+    post:
+      operationId: post_v1_hackathon_teams_teamId_submissions_round_submit
+      summary: Submit hackathon round entry
+      parameters:
+        - name: teamId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: round
+          in: path
+          required: true
+          schema: { type: string, enum: [ROUND_1_PPT, ROUND_2_FINAL] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/hackathon/teams/{teamId}/winner-logistics:
+    get:
+      operationId: get_v1_hackathon_teams_teamId_winner_logistics
+      summary: Get winning team logistics
+      parameters:
+        - name: teamId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+    put:
+      operationId: put_v1_hackathon_teams_teamId_winner_logistics
+      summary: Update winning team logistics
+      parameters:
+        - name: teamId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonUpdateMyWinnerLogisticsRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/hackathons/{slug}:
+    get:
+      operationId: get_v1_hackathons_slug
+      summary: Get public hackathon edition
+      security: []
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/hackathons/{slug}/problem-statements:
+    get:
+      operationId: get_v1_hackathons_slug_problem_statements
+      summary: List hackathon problem statements
+      security: []
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/hackathons/{slug}/winners:
+    get:
+      operationId: get_v1_hackathons_slug_winners
+      summary: List published hackathon winners
+      security: []
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/judging/assignments/{id}/coi:
+    post:
+      operationId: post_v1_judging_assignments_id_coi
+      summary: Declare judge conflict of interest
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonDeclareCOIRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/judging/evaluations/{teamId}/{round}/field:
+    patch:
+      operationId: patch_v1_judging_evaluations_teamId_round_field
+      summary: Save single evaluation rubric field
+      parameters:
+        - name: teamId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: round
+          in: path
+          required: true
+          schema: { type: string, enum: [ROUND_1_PPT, ROUND_2_FINAL] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonSaveEvaluationFieldRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HackathonScoreRevision'
+        default:
+          description: Request rejected or operation failed
+  /v1/judging/evaluations/{teamId}/{round}/submit:
+    post:
+      operationId: post_v1_judging_evaluations_teamId_round_submit
+      summary: Submit and lock evaluation sheet
+      parameters:
+        - name: teamId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: round
+          in: path
+          required: true
+          schema: { type: string, enum: [ROUND_1_PPT, ROUND_2_FINAL] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonSubmitEvaluationRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HackathonScoreReceipt'
+        default:
+          description: Request rejected or operation failed
+  /v1/judging/my-assignments:
+    get:
+      operationId: get_v1_judging_my_assignments
+      summary: Get my judge assignments
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/judging/queue:
+    get:
+      operationId: get_v1_judging_queue
+      summary: Get judge evaluation queue
+      parameters:
+        - name: round
+          in: query
+          required: false
+          schema: { type: string, enum: [ROUND_1_PPT, ROUND_2_FINAL] }
+        - name: editionId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+        - name: assignmentId
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/me/hackathons/{slug}:
+    get:
+      operationId: get_v1_me_hackathons_slug
+      summary: Get participant hackathon workspace
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons:
+    get:
+      operationId: get_v1_staff_hackathons
+      summary: List staff hackathon editions
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+    post:
+      operationId: post_v1_staff_hackathons
+      summary: Create hackathon edition
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonCreateEditionRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/appeals/{appealId}:
+    patch:
+      operationId: patch_v1_staff_hackathons_appeals_appealId
+      summary: Resolve hackathon appeal
+      parameters:
+        - name: appealId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonResolveAppealRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/rep-reports/{reportId}:
+    patch:
+      operationId: patch_v1_staff_hackathons_rep_reports_reportId
+      summary: Update outstation rep report
+      parameters:
+        - name: reportId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonUpdateRepReportRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}:
+    patch:
+      operationId: patch_v1_staff_hackathons_id
+      summary: Update hackathon edition
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonUpdateEditionRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}/appeals:
+    get:
+      operationId: get_v1_staff_hackathons_id_appeals
+      summary: List hackathon appeals
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}/assign-r1-cross-campus:
+    post:
+      operationId: post_v1_staff_hackathons_id_assign_r1_cross_campus
+      summary: Auto-assign cross-campus R1 judges
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HackathonAssignedCount'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}/assign-teams/{round}:
+    post:
+      operationId: post_v1_staff_hackathons_id_assign_teams_round
+      summary: Allocate outstanding reviews for a hackathon round
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: round
+          in: path
+          required: true
+          schema: { type: string, enum: [ROUND_1_PPT, ROUND_2_FINAL] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HackathonAssignedCount'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}/broadcasts:
+    get:
+      operationId: get_v1_staff_hackathons_id_broadcasts
+      summary: List hackathon broadcasts or preview recipient count for an audience
+      parameters:
+        - name: audience
+          in: query
+          schema: { type: string }
+        - name: campusId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+    post:
+      operationId: post_v1_staff_hackathons_id_broadcasts
+      summary: Queue hackathon broadcast
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Unique per broadcast. Reuse when retrying the same request.
+          schema: { type: string, format: uuid }
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonCreateBroadcastRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}/campuses:
+    post:
+      operationId: post_v1_staff_hackathons_id_campuses
+      summary: Upsert hackathon campus
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonUpsertCampusRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}/campuses/{campusId}/demo-schedule:
+    put:
+      operationId: put_v1_staff_hackathons_id_campuses_campusId_demo_schedule
+      summary: Update campus demo schedule
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: campusId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonUpdateDemoScheduleRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}/campuses/{campusId}/direct-entry:
+    post:
+      operationId: post_v1_staff_hackathons_id_campuses_campusId_direct_entry
+      summary: Approve SRC direct-entry bypass
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: campusId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonApproveDirectEntryRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}/campuses/{campusId}/export.csv:
+    get:
+      operationId: get_v1_staff_hackathons_id_campuses_campusId_export_csv
+      summary: Export campus CSV
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: campusId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            text/csv:
+              schema: { type: string }
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}/campuses/{campusId}/judges:
+    post:
+      operationId: post_v1_staff_hackathons_id_campuses_campusId_judges
+      summary: Assign judge to campus round
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: campusId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonAssignJudgeRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}/campuses/{campusId}/meal-slots:
+    get:
+      operationId: get_v1_staff_hackathons_id_campuses_campusId_meal_slots
+      summary: List campus meal slots
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: campusId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+    post:
+      operationId: post_v1_staff_hackathons_id_campuses_campusId_meal_slots
+      summary: Create campus meal slot
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: campusId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonCreateMealSlotRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}/campuses/{campusId}/reserve:
+    post:
+      operationId: post_v1_staff_hackathons_id_campuses_campusId_reserve
+      summary: Offer a released place to the next ranked team
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: campusId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonReserveRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}/campuses/{campusId}/phase:
+    post:
+      operationId: post_v1_staff_hackathons_id_campuses_campusId_phase
+      summary: Control campus phase timer
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: campusId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonControlPhaseTimerRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}/campuses/{campusId}/rep-reports:
+    get:
+      operationId: get_v1_staff_hackathons_id_campuses_campusId_rep_reports
+      summary: List outstation rep reports
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: campusId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+    post:
+      operationId: post_v1_staff_hackathons_id_campuses_campusId_rep_reports
+      summary: Create outstation rep report
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: campusId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonCreateRepReportRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}/campuses/{campusId}/submissions:
+    get:
+      operationId: get_v1_staff_hackathons_id_campuses_campusId_submissions
+      summary: List campus submissions
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: campusId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: round
+          in: query
+          required: false
+          schema: { type: string, enum: [ROUND_1_PPT, ROUND_2_FINAL] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}/campuses/{campusId}/submissions/{subId}/late-override:
+    post:
+      operationId: post_v1_staff_hackathons_id_campuses_campusId_submissions_subId_late_override
+      summary: Grant late submission override
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: campusId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: subId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonGrantLateOverrideRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}/campuses/{campusId}/teams:
+    get:
+      operationId: get_v1_staff_hackathons_id_campuses_campusId_teams
+      summary: List campus teams
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: campusId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}/campuses/{campusId}/twist:
+    put:
+      operationId: put_v1_staff_hackathons_id_campuses_campusId_twist
+      summary: Set campus hack-day twist
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: campusId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonUpsertTwistRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}/meal-claim:
+    post:
+      operationId: post_v1_staff_hackathons_id_meal_claim
+      summary: Claim participant meal
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonClaimMealRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}/automation:
+    get:
+      operationId: get_v1_staff_hackathons_id_automation
+      summary: Get hackathon schedule automation status
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+    patch:
+      operationId: patch_v1_staff_hackathons_id_automation
+      summary: Toggle hackathon schedule auto-advance
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}/overview:
+    get:
+      operationId: get_v1_staff_hackathons_id_overview
+      summary: Get cross-campus hackathon overview
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}/problem-statements:
+    get:
+      operationId: get_v1_staff_hackathons_id_problem_statements
+      summary: List problem statements for an edition including drafts
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Edition problem statements
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+    post:
+      operationId: post_v1_staff_hackathons_id_problem_statements
+      summary: Upsert hackathon problem statement
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonUpsertProblemStatementRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}/problem-statements/{psId}:
+    delete:
+      operationId: delete_v1_staff_hackathons_id_problem_statements_psId
+      summary: Delete an unused hackathon problem statement
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: psId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Deleted
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}/rubrics/{round}:
+    get:
+      operationId: get_v1_staff_hackathons_id_rubrics_round
+      summary: Get hackathon rubric
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: round
+          in: path
+          required: true
+          schema: { type: string, enum: [ROUND_1_PPT, ROUND_2_FINAL] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+    put:
+      operationId: put_v1_staff_hackathons_id_rubrics_round
+      summary: Update hackathon rubric
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: round
+          in: path
+          required: true
+          schema: { type: string, enum: [ROUND_1_PPT, ROUND_2_FINAL] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonUpsertRubricRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}/winner-logistics:
+    get:
+      operationId: get_v1_staff_hackathons_id_winner_logistics
+      summary: List winner logistics
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/hackathons/{id}/winner-logistics/{teamId}:
+    patch:
+      operationId: patch_v1_staff_hackathons_id_winner_logistics_teamId
+      summary: Update winner logistics status
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: teamId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonUpdateStaffWinnerLogisticsRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/judging/evaluations/{evalId}/reopen:
+    post:
+      operationId: post_v1_staff_judging_evaluations_evalId_reopen
+      summary: Reopen locked evaluation
+      parameters:
+        - name: evalId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonReopenEvaluationRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/judging/leaderboard:
+    get:
+      operationId: get_v1_staff_judging_leaderboard
+      summary: Get campus judging leaderboard
+      parameters:
+        - name: campusId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+        - name: round
+          in: query
+          required: false
+          schema: { type: string, enum: [ROUND_1_PPT, ROUND_2_FINAL] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/judging/leaderboard/promote:
+    post:
+      operationId: post_v1_staff_judging_leaderboard_promote
+      summary: Promote top teams to fest results
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonPromoteToFestResultsRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/mentor/queue:
+    get:
+      operationId: get_v1_staff_mentor_queue
+      summary: List campus mentor queue
+      parameters:
+        - name: campusId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/mentor/requests/{id}/claim:
+    post:
+      operationId: post_v1_staff_mentor_requests_id_claim
+      summary: Claim mentor request
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+  /v1/staff/mentor/requests/{id}/resolve:
+    post:
+      operationId: post_v1_staff_mentor_requests_id_resolve
+      summary: Resolve mentor request
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HackathonResolveMentorRequestRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
+
 components:
   securitySchemes:
     razorpaySignature:
@@ -7717,6 +9157,390 @@ components:
         next_cursor:
           type: [string, 'null']
 
+    HackathonSelectProblemStatementRequest:
+      type: object
+      required: [problemStatementId]
+      additionalProperties: false
+      properties:
+        problemStatementId: {"type": "string", "format": "uuid"}
+    HackathonSubmitR2RSVPRequest:
+      type: object
+      required: [action]
+      additionalProperties: false
+      properties:
+        action: {"type": "string"}
+    HackathonSaveSubmissionDraftRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        problemSummary: {"type": "string"}
+        targetUsers: {"type": "string"}
+        solutionSummary: {"type": "string"}
+        agenticApproach: {"type": "string"}
+        architectureNotes: {"type": "string"}
+        techStack: {"type": "array", "items": {"type": "string"}}
+        impactFeasibility: {"type": "string"}
+        assumptions: {"type": "string"}
+        externalDeckUrl: {"type": "string"}
+        repoUrl: {"type": "string"}
+        commitSha: {"type": "string"}
+        demoUrl: {"type": "string"}
+        videoUrl: {"type": "string"}
+        finalDeckUrl: {"type": "string"}
+        thirdPartyApisUsed: {"type": "string"}
+        setupInstructions: {"type": "string"}
+    HackathonCreateAppealRequest:
+      type: object
+      required: [round, reason]
+      additionalProperties: false
+      properties:
+        round: {"type": "string", "enum": ["ROUND_1_PPT", "ROUND_2_FINAL"]}
+        reason: {"type": "string"}
+    HackathonCreateMentorRequestRequest:
+      type: object
+      required: [teamId, category, summary]
+      additionalProperties: false
+      properties:
+        teamId: {"type": "string", "format": "uuid"}
+        category: {"type": "string"}
+        summary: {"type": "string"}
+        tableLocation: {"type": "string"}
+    HackathonUpdateMyWinnerLogisticsRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        documents: {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"userId": {"type": "string", "format": "uuid"}, "url": {"type": "string"}}}}
+        emergencyContactName: {"type": "string"}
+        emergencyContactPhone: {"type": "string"}
+        arrivalMode: {"type": "string"}
+        arrivalAt: {"type": ["string", "null"], "format": "date-time"}
+        departureAt: {"type": ["string", "null"], "format": "date-time"}
+        showcaseOptIn: {"type": "boolean"}
+    HackathonResolveMentorRequestRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        resolutionNote: {"type": "string"}
+    HackathonCreateEditionRequest:
+      type: object
+      required: [festId, slug, name]
+      additionalProperties: false
+      properties:
+        festId: {"type": "string", "format": "uuid"}
+        slug: {"type": "string"}
+        name: {"type": "string"}
+        theme: {"type": "string"}
+        description: {"type": "string"}
+        teamMin: {"type": "integer"}
+        teamMax: {"type": "integer"}
+        regOpensAt: {"type": ["string", "null"], "format": "date-time"}
+        regClosesAt: {"type": ["string", "null"], "format": "date-time"}
+        r1OpensAt: {"type": ["string", "null"], "format": "date-time"}
+        r1ClosesAt: {"type": ["string", "null"], "format": "date-time"}
+        r1EvalOpensAt: {"type": ["string", "null"], "format": "date-time"}
+        r1EvalClosesAt: {"type": ["string", "null"], "format": "date-time"}
+        r2ConfirmBy: {"type": ["string", "null"], "format": "date-time"}
+        logisticsCutoffAt: {"type": ["string", "null"], "format": "date-time"}
+        status: {"type": "string"}
+    HackathonUpdateEditionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        replaceDraftSchedule: {type: boolean, description: Replace the entire draft schedule and clear empty dates}
+        status: {"type": ["string", "null"]}
+        regOpensAt: {"type": ["string","null"], "format":"date-time"}
+        regClosesAt: {"type": ["string","null"], "format":"date-time"}
+        allowLateR1: {"type": ["boolean", "null"]}
+        blindJudgingR1: {"type": ["boolean", "null"]}
+        r1OpensAt: {"type": ["string", "null"], "format": "date-time"}
+        r1ClosesAt: {"type": ["string", "null"], "format": "date-time"}
+        r1EvalOpensAt: {"type": ["string", "null"], "format": "date-time"}
+        r1EvalClosesAt: {"type": ["string", "null"], "format": "date-time"}
+        r2ConfirmBy: {"type": ["string", "null"], "format": "date-time"}
+        logisticsCutoffAt: {"type": ["string", "null"], "format": "date-time"}
+    HackathonUpsertCampusRequest:
+      type: object
+      required: [eventId, code, displayName]
+      additionalProperties: false
+      properties:
+        eventId: {"type": "string", "format": "uuid"}
+        code: {"type": "string"}
+        displayName: {"type": "string"}
+        isOutstation: {"type": "boolean"}
+        shortlistTargetMin: {"type": "integer"}
+        shortlistTargetMax: {"type": "integer"}
+        hackathonStartsAt: {"type": ["string", "null"], "format": "date-time"}
+        hackathonEndsAt: {"type": ["string", "null"], "format": "date-time"}
+        sortOrder: {"type": "integer"}
+    HackathonUpsertProblemStatementRequest:
+      type: object
+      required: [code, title, domain]
+      additionalProperties: false
+      properties:
+        code: {"type": "string"}
+        domain: {"type": "string"}
+        title: {"type": "string"}
+        description: {"type": "string"}
+        demoTest: {"type": "string"}
+        expectedCapabilities: {"type": "array", "items": {"type": "string"}}
+        apiGuidelines: {"type": "string"}
+        maxTeamsPerCampus: {"type": ["integer", "null"]}
+        sortOrder: {"type": "integer"}
+    HackathonApproveDirectEntryRequest:
+      type: object
+      required: [teamId, reason]
+      additionalProperties: false
+      properties:
+        teamId: {"type": "string", "format": "uuid"}
+        reason: {"type": "string"}
+    HackathonGrantLateOverrideRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason: {"type": "string"}
+    HackathonReserveRequest:
+      type: object
+      required: [releasedTeamId, until]
+      additionalProperties: false
+      properties:
+        releasedTeamId: {type: string, format: uuid}
+        tieTeam: {type: string, format: uuid}
+        tieReason: {type: string}
+        until: {type: string, format: date-time}
+    HackathonControlPhaseTimerRequest:
+      type: object
+      required: [phase, expectedPhase]
+      additionalProperties: false
+      properties:
+        expectedPhase: {"type": "string"}
+        phase: {"type": "string"}
+        durationMinutes: {"type": "integer"}
+    HackathonUpsertTwistRequest:
+      type: object
+      required: [body, releaseAt]
+      additionalProperties: false
+      properties:
+        title: {"type": "string"}
+        body: {"type": "string"}
+        releaseAt: {"type": "string", "format": "date-time"}
+    HackathonUpdateDemoScheduleRequest:
+      type: object
+      required: [slots]
+      additionalProperties: false
+      properties:
+        slots: {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"teamId": {"type": "string", "format": "uuid"}, "slotOrder": {"type": "integer"}, "room": {"type": "string"}, "startsAt": {"type": ["string", "null"], "format": "date-time"}, "endsAt": {"type": ["string", "null"], "format": "date-time"}}}}
+    HackathonCreateMealSlotRequest:
+      type: object
+      required: [label, code]
+      additionalProperties: false
+      properties:
+        code: {"type": "string"}
+        label: {"type": "string"}
+        opensAt: {"type": ["string", "null"], "format": "date-time"}
+        closesAt: {"type": ["string", "null"], "format": "date-time"}
+    HackathonClaimMealRequest:
+      type: object
+      required: [slotId, ticketToken]
+      additionalProperties: false
+      properties:
+        slotId: {"type": "string", "format": "uuid"}
+        ticketToken: {"type": "string"}
+    HackathonCreateRepReportRequest:
+      type: object
+      required: [reportType, summary]
+      additionalProperties: false
+      properties:
+        reportType: {"type": "string"}
+        severity: {"type": "string"}
+        summary: {"type": "string"}
+    HackathonUpdateRepReportRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        status: {"type": "string"}
+        resolution: {"type": "string"}
+    HackathonUpdateStaffWinnerLogisticsRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        verificationStatus: {"type": ["string", "null"]}
+        tekronPassStatus: {"type": ["string", "null"]}
+        accommodationStatus: {"type": ["string", "null"]}
+        accommodationDetails: {"type": ["string", "null"]}
+        travelStatus: {"type": ["string", "null"]}
+    HackathonResolveAppealRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        status: {"type": "string"}
+        resolution: {"type": "string"}
+    HackathonCreateBroadcastRequest:
+      type: object
+      required: [subject, body, audience]
+      additionalProperties: false
+      properties:
+        campusId: {"type": ["string", "null"], "format": "uuid"}
+        audience: {"type": "string"}
+        subject: {"type": "string"}
+        body: {"type": "string"}
+    HackathonUpsertRubricRequest:
+      type: object
+      required: [name, criteria]
+      additionalProperties: false
+      properties:
+        id: {"type": "string", "format": "uuid"}
+        round: {"type": "string", "enum": ["ROUND_1_PPT", "ROUND_2_FINAL"]}
+        name: {"type": "string"}
+        eligibilityRule: {"type": "string"}
+        eligibilityShort: {"type": "string"}
+        maxScore: {"type": "integer"}
+        totalMarks: {"type": "integer"}
+        tieBreakKeys: {"type": "array", "items": {"type": "string"}}
+        criteria: {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"code": {"type": "string"}, "label": {"type": "string"}, "description": {"type": "string"}, "levelDescriptions": {"type": "array", "items": {"type": "string"}}, "weightPct": {"type": "number"}, "sortOrder": {"type": "integer"}}}}
+    HackathonAssignJudgeRequest:
+      type: object
+      required: [email, round]
+      additionalProperties: false
+      properties:
+        email: {"type": "string"}
+        round: {"type": "string", "enum": ["ROUND_1_PPT", "ROUND_2_FINAL"]}
+        isBackup: {"type": "boolean"}
+    HackathonPromoteToFestResultsRequest:
+      type: object
+      required: [round, count, campusId]
+      additionalProperties: false
+      properties:
+        campusId: {"type": "string", "format": "uuid"}
+        round: {"type": "string", "enum": ["ROUND_1_PPT", "ROUND_2_FINAL"]}
+        count: {"type": "integer"}
+        tieTeams: { type: array, items: { type: string, format: uuid } }
+        tieReason: { type: string }
+    HackathonReopenEvaluationRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason: {"type": "string"}
+    HackathonDeclareCOIRequest:
+      type: object
+      required: [hasConflict]
+      additionalProperties: false
+      properties:
+        hasConflict: {"type": "boolean"}
+        note: {"type": "string"}
+    HackathonSaveEvaluationFieldRequest:
+      type: object
+      required: [field]
+      additionalProperties: false
+      properties:
+        field: {"type": "string"}
+        score: {"type": ["integer", "null"]}
+        text: {"type": ["string", "null"]}
+        eligibilityPass: {"type": ["boolean", "null"]}
+    HackathonSubmitEvaluationRequest:
+      type: object
+      required: [revision]
+      additionalProperties: false
+      properties:
+        revision: {"type": "integer"}
+    HackathonScoreRevision:
+      type: object
+      required: [evaluationId, revision, weightedTotal]
+      properties:
+        evaluationId: {"type": "string", "format": "uuid"}
+        revision: {"type": "integer"}
+        weightedTotal: {"type": ["number", "null"]}
+    HackathonScoreReceipt:
+      type: object
+      properties:
+        status: {"type": "string"}
+        weightedTotal: {"type": "number"}
+    HackathonAssignedCount:
+      type: object
+      properties:
+        assigned: {"type": "integer"}
+    TekronRoleImpact:
+      type: object
+      required: [revision, otherRoles, shifts, tasks, grants]
+      properties:
+        revision: { type: string }
+        otherRoles: { type: boolean }
+        shifts: { type: integer }
+        tasks: { type: integer }
+        grants:
+          type: array
+          items:
+            type: object
+            required: [eventId, title, scan, kit]
+            properties:
+              eventId: { type: string }
+              title: { type: string }
+              scan: { type: boolean }
+              kit: { type: boolean }
+              expires: { type: [string, 'null'] }
+    TekronWorkspaceEvent:
+      type: object
+      required: [id, title, department, venue, start, end, visibility, revision, registrations, checked, scheduled, present, scan, kit, undo, desk]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        department: { type: string }
+        venue: { type: string }
+        start: { type: string }
+        end: { type: string }
+        visibility: { type: string }
+        revision: { type: string }
+        registrations: { type: integer }
+        capacity: { type: [integer, 'null'] }
+        registrationStart: { type: [string, 'null'] }
+        registrationEnd: { type: [string, 'null'] }
+        registrationState: { type: string }
+        absent: { type: integer }
+        slug: { type: [string, 'null'] }
+        checked: { type: integer }
+        scheduled: { type: integer }
+        present: { type: integer }
+        scan: { type: boolean }
+        kit: { type: boolean }
+        undo: { type: boolean }
+        desk: { type: boolean }
+    TekronDutyCampus:
+      type: object
+      required: [id, editionId, displayName, currentPhase, timer, meals, mentor]
+      properties:
+        id: { type: string }
+        editionId: { type: string }
+        displayName: { type: string }
+        currentPhase: { type: string }
+        phaseEndsAt: { type: string, nullable: true }
+        timer: { type: boolean }
+        meals: { type: boolean }
+        mentor: { type: boolean }
+    TekronStaffWorkspace:
+      type: object
+      required: [id, userId, starts, ends, unread, tasks, incidents, requests, tickets, events, campuses, caps, roles]
+      properties:
+        id: { type: string }
+        userId: { type: string }
+        starts: { type: string }
+        ends: { type: string }
+        unread: { type: integer }
+        tasks: { type: integer }
+        incidents: { type: integer }
+        requests: { type: integer }
+        tickets: { type: integer }
+        campuses: { type: array, items: { $ref: '#/components/schemas/TekronDutyCampus' } }
+        events: { type: array, items: { $ref: '#/components/schemas/TekronWorkspaceEvent' } }
+        caps: { type: object, additionalProperties: { type: boolean } }
+        roles: { type: array, items: { type: string } }
+    StaffSearchHit:
+      type: object
+      required: [id, kind, title]
+      properties:
+        id: { type: string }
+        kind: { type: string }
+        title: { type: string }
     GenericObject:
       type: object
       additionalProperties: true

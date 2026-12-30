@@ -25,7 +25,6 @@ import { formatErrorMessage } from './error-utils';
 
 export class ApiError extends Error {
   status: number;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   data: any;
   requestId?: string;
   retryAfter?: number;
@@ -74,7 +73,7 @@ export const refreshToken = async (): Promise<RefreshResult> => {
         'X-Client-Platform': 'web',
       },
       credentials: 'include',
-      signal: refreshAbortController.signal,
+      signal: AbortSignal.any([refreshAbortController.signal, AbortSignal.timeout(15000)]),
     })
       .then(async (res) => {
         if (authStore.isLoggingOut) {
@@ -121,7 +120,6 @@ export const refreshToken = async (): Promise<RefreshResult> => {
   return refreshPromise;
 };
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const apiClient = async <T = any>(endpoint: string, options: RequestInit = {}): Promise<T> => {
   // Web Authentication Integration Boundary
   // Expects cookies (httpOnly) or localStorage fallback depending on future auth implementation.
@@ -145,22 +143,15 @@ export const apiClient = async <T = any>(endpoint: string, options: RequestInit 
     headers['Authorization'] = `Bearer ${authStore.accessToken}`;
   }
 
-  // Ensure credentials (cookies) are sent with every request
-  const controller = !options.signal ? new AbortController() : null;
-  const timeoutId = controller ? setTimeout(() => controller.abort(), 15000) : null;
+  // Keep the timeout active through body consumption, including on the authenticated retry.
   const fetchOptions: RequestInit = {
     ...options,
     headers,
-    ...(controller ? { signal: controller.signal } : {}),
+    signal: options.signal ?? AbortSignal.timeout(15000),
     credentials: (endpoint === '/auth/refresh' || endpoint === '/auth/logout') ? 'include' : 'omit',
   };
 
-  let response: Response;
-  try {
-    response = await fetch(`${API_BASE_URL}${endpoint}`, fetchOptions);
-  } finally {
-    if (timeoutId) clearTimeout(timeoutId);
-  }
+  let response = await fetch(`${API_BASE_URL}${endpoint}`, fetchOptions);
   let requestId = response.headers.get('x-request-id') || undefined;
 
   // Intercept 401 Unauthorized for transparent refresh & retry (exactly once)
@@ -179,13 +170,13 @@ export const apiClient = async <T = any>(endpoint: string, options: RequestInit 
         ...fetchOptions.headers,
         'Authorization': `Bearer ${newToken}`,
       };
+      fetchOptions.signal = options.signal ?? AbortSignal.timeout(15000);
       response = await fetch(`${API_BASE_URL}${endpoint}`, fetchOptions);
       requestId = response.headers.get('x-request-id') || undefined;
     }
   }
 
   if (!response.ok) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let errorBody: any = {};
     try {
       errorBody = await response.json();

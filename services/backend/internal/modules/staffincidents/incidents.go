@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -289,6 +290,12 @@ func (h *Handler) getOverview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listIncidents(w http.ResponseWriter, r *http.Request) {
+	params := r.URL.Query()
+	offset, _ := strconv.Atoi(params.Get("offset"))
+	if offset < 0 || offset > 1000000 || len(params.Get("q")) > 120 {
+		httputil.HandleError(w, httputil.BadRequest("Invalid staff list filter"))
+		return
+	}
 	userID, ok := h.requireUser(w, r)
 	if !ok {
 		return
@@ -321,6 +328,12 @@ func (h *Handler) listIncidents(w http.ResponseWriter, r *http.Request) {
 		add := func(expr string, val any) {
 			args = append(args, val)
 			where = append(where, fmt.Sprintf(expr, len(args)))
+		}
+		if q := params.Get("q"); q != "" {
+			add("strpos(lower(i.title),lower($%d))>0", q)
+		}
+		if record := params.Get("record"); record != "" {
+			add("i.id::text=$%d", record)
 		}
 		if scope == "mine" {
 			add("i.reported_by = $%d", userID)
@@ -360,8 +373,7 @@ func (h *Handler) listIncidents(w http.ResponseWriter, r *http.Request) {
 			LEFT JOIN users ru ON ru.id = i.reported_by
 			LEFT JOIN users au ON au.id = i.assigned_to
 			WHERE `+strings.Join(where, " AND ")+`
-			ORDER BY CASE i.severity WHEN 'CRITICAL' THEN 4 WHEN 'HIGH' THEN 3 WHEN 'MEDIUM' THEN 2 ELSE 1 END DESC, i.created_at DESC
-			LIMIT 200
+			ORDER BY CASE i.severity WHEN 'CRITICAL' THEN 4 WHEN 'HIGH' THEN 3 WHEN 'MEDIUM' THEN 2 ELSE 1 END DESC, i.created_at DESC,i.id LIMIT 200 OFFSET `+strconv.Itoa(offset)+`
 		`, args...)
 		if err != nil {
 			return err

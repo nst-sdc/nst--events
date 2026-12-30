@@ -36,11 +36,19 @@ interface VolunteerOverviewResponse {
 function fmtDT(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 export default function VolunteerWorkspacePage() {
-  const [state, setState] = useState<'loading' | 'unauthenticated' | 'forbidden' | 'ready' | 'error'>('loading');
+  const [state, setState] = useState<'loading' | 'unauthenticated' | 'forbidden' | 'ready' | 'error'>(
+    'loading',
+  );
   const [data, setData] = useState<VolunteerOverviewResponse | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -98,7 +106,9 @@ export default function VolunteerWorkspacePage() {
       <main className="bg-[var(--tekron-canvas)] px-4 py-16 text-slate-100">
         <div className="mx-auto max-w-md space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-8 text-center">
           <h1 className="text-2xl font-bold">Volunteer Workspace</h1>
-          <p className="text-sm text-slate-400">Sign in with your Google account to see your assigned events.</p>
+          <p className="text-sm text-slate-400">
+            Sign in with your Google account to see your assigned events.
+          </p>
           <TekronAuthButton />
         </div>
       </main>
@@ -111,7 +121,8 @@ export default function VolunteerWorkspacePage() {
         <div className="mx-auto max-w-md space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-8 text-center">
           <h1 className="text-xl font-bold text-amber-200">Volunteer Access Only</h1>
           <p className="text-sm text-slate-300">
-            This workspace is reserved for active <code className="text-amber-200">VOLUNTEER</code> members.
+            This workspace is reserved for active <code className="text-amber-200">VOLUNTEER</code>{' '}
+            members.
           </p>
           <Link href="/tekron/staff" className="inline-block text-sm text-blue-400 hover:underline">
             ← Return to Staff Portal
@@ -158,15 +169,23 @@ export default function VolunteerWorkspacePage() {
             <Link href="/tekron/staff" className="text-xs font-medium text-blue-400 hover:underline">
               ← Staff Portal
             </Link>
-            <h1 className="mt-1 text-2xl font-extrabold text-white">{data.volunteerName || 'Volunteer'}</h1>
+            <h1 className="mt-1 text-2xl font-extrabold text-white">
+              {data.volunteerName || 'Volunteer'}
+            </h1>
             <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
-              <span className="rounded-full bg-blue-500/20 px-2.5 py-0.5 font-semibold text-blue-300">VOLUNTEER</span>
+              <span className="rounded-full bg-blue-500/20 px-2.5 py-0.5 font-semibold text-blue-300">
+                VOLUNTEER
+              </span>
               <span className="text-slate-400">{data.assignments.length} assigned</span>
               {hasCheckinCap && (
-                <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 font-semibold text-emerald-300">Check-In</span>
+                <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 font-semibold text-emerald-300">
+                  Check-In
+                </span>
               )}
               {hasSwagCap && (
-                <span className="rounded-full bg-cyan-500/20 px-2.5 py-0.5 font-semibold text-cyan-300">Swag</span>
+                <span className="rounded-full bg-cyan-500/20 px-2.5 py-0.5 font-semibold text-cyan-300">
+                  Swag
+                </span>
               )}
             </div>
           </div>
@@ -205,14 +224,17 @@ export default function VolunteerWorkspacePage() {
 
         {data.nextAssignment && (
           <section className="rounded-2xl border border-blue-500/40 bg-blue-950/30 p-5 space-y-3">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-blue-300">Next Assignment</p>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-blue-300">
+              Next Assignment
+            </p>
             <div>
               <h2 className="text-xl font-extrabold text-white">{data.nextAssignment.title}</h2>
               <p className="mt-1 text-sm text-slate-300">
                 {fmtDT(data.nextAssignment.startTime)} → {fmtDT(data.nextAssignment.endTime)}
               </p>
               <p className="mt-0.5 text-xs text-slate-400">
-                Venue: {data.nextAssignment.venue || 'Not provided'} • {data.nextAssignment.departmentName}
+                Venue: {data.nextAssignment.venue || 'Not provided'} •{' '}
+                {data.nextAssignment.departmentName}
               </p>
               <p className="mt-0.5 text-xs text-slate-400">
                 Supervisor: {data.nextAssignment.supervisorName || 'Not provided'}
@@ -229,7 +251,7 @@ export default function VolunteerWorkspacePage() {
               )}
               {data.nextAssignment.canSwag && (
                 <Link
-                  href={`/tekron/staff/checkin?eventId=${encodeURIComponent(data.nextAssignment.eventId)}`}
+                  href={`/tekron/staff/checkin?mode=swag&eventId=${encodeURIComponent(data.nextAssignment.eventId)}`}
                   className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-cyan-500/40 bg-cyan-600/20 px-4 text-sm font-bold text-cyan-200"
                 >
                   Swag Distribution →
@@ -244,7 +266,8 @@ export default function VolunteerWorkspacePage() {
           <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-8 text-center space-y-2">
             <h2 className="text-lg font-bold text-white">No Active Event Assignments</h2>
             <p className="text-sm text-slate-400">
-              You currently have no active event assignments. Please contact your department supervisor if you expect to be assigned.
+              You currently have no active event assignments. Please contact your department supervisor
+              if you expect to be assigned.
             </p>
           </section>
         ) : (
@@ -259,10 +282,16 @@ export default function VolunteerWorkspacePage() {
                   </h2>
                   <div className="space-y-3">
                     {items.map((a) => (
-                      <article key={a.eventId} className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-2.5">
+                      <article
+                        key={a.eventId}
+                        className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-2.5"
+                      >
                         <div className="flex items-start justify-between gap-2">
                           <div>
-                            <Link href={`/tekron/${a.slug}`} className="text-base font-bold text-white hover:text-blue-400">
+                            <Link
+                              href={`/tekron/${a.slug}`}
+                              className="text-base font-bold text-white hover:text-blue-400"
+                            >
                               {a.title}
                             </Link>
                             <p className="text-xs text-slate-400">{a.departmentName}</p>
@@ -284,7 +313,9 @@ export default function VolunteerWorkspacePage() {
                             {fmtDT(a.startTime)} → {fmtDT(a.endTime)}
                           </p>
                           <p className="text-slate-400">Venue: {a.venue || 'Not provided'}</p>
-                          <p className="text-slate-400">Supervisor: {a.supervisorName || 'Not provided'}</p>
+                          <p className="text-slate-400">
+                            Supervisor: {a.supervisorName || 'Not provided'}
+                          </p>
                         </div>
                         {a.status !== 'CANCELLED' && (a.canCheckin || a.canSwag) && (
                           <div className="flex flex-wrap gap-2 pt-1">
@@ -298,7 +329,7 @@ export default function VolunteerWorkspacePage() {
                             )}
                             {a.canSwag && (
                               <Link
-                                href={`/tekron/staff/checkin?eventId=${encodeURIComponent(a.eventId)}`}
+                                href={`/tekron/staff/checkin?mode=swag&eventId=${encodeURIComponent(a.eventId)}`}
                                 className="inline-flex min-h-[40px] items-center rounded-lg bg-cyan-600/20 border border-cyan-500/40 px-3 text-xs font-semibold text-cyan-200"
                               >
                                 Swag →

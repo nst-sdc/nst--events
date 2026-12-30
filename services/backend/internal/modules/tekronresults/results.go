@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/nst-sdc/nst--events/services/backend/internal/database"
 	"github.com/nst-sdc/nst--events/services/backend/internal/database/sqlc"
@@ -231,7 +232,8 @@ func (h *Handler) saveDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Entries []struct {
+		Revision string `json:"revision"`
+		Entries  []struct {
 			Placement *int    `json:"placement"`
 			Label     *string `json:"label"`
 			UserID    *string `json:"userId"`
@@ -254,13 +256,35 @@ func (h *Handler) saveDraft(w http.ResponseWriter, r *http.Request) {
 		if qErr := tx.QueryRow(ctx, `
 			INSERT INTO fest_results (event_id, kind, status, version)
 			VALUES ($1, $2::"FestResultKind", 'DRAFT', 1)
-			ON CONFLICT (event_id, kind, version) DO UPDATE SET updated_at = NOW(),status='DRAFT',published_at=NULL,published_by=NULL WHERE fest_results.status<>'PUBLISHED'
+			ON CONFLICT (event_id, kind, version) DO UPDATE SET updated_at = NOW(),status='DRAFT',published_at=NULL,published_by=NULL WHERE fest_results.status<>'PUBLISHED' AND ($3::text='' OR fest_results.xmin::text=$3)
 			RETURNING id
-		`, eventID, kind).Scan(&resultID); qErr != nil {
+		`, eventID, kind, body.Revision).Scan(&resultID); qErr != nil {
 			if errors.Is(qErr, pgx.ErrNoRows) {
-				return httputil.Conflict("RESULT_PUBLISHED", "Withdraw published results before editing")
+				return httputil.Conflict("RESULT_PUBLISHED", "Results changed or were published. Reload this draft before editing.")
 			}
 			return qErr
+		}
+		var hackathon bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM hackathon_campuses WHERE event_id=$1)`, eventID).Scan(&hackathon); err != nil {
+			return err
+		}
+		if hackathon {
+			var same bool
+			entries, err := json.Marshal(body.Entries)
+			if err != nil {
+				return err
+			}
+			if err := tx.QueryRow(ctx, `SELECT NOT EXISTS(
+(SELECT fre.team_id,fre.placement,fre.points_awarded FROM fest_result_entries fre WHERE fre.result_id=$1
+EXCEPT ALL SELECT (x->>'teamId')::uuid,(x->>'placement')::int,(x->>'points')::int FROM jsonb_array_elements($2::jsonb) x)
+UNION ALL
+(SELECT (x->>'teamId')::uuid,(x->>'placement')::int,(x->>'points')::int FROM jsonb_array_elements($2::jsonb) x
+EXCEPT ALL SELECT fre.team_id,fre.placement,fre.points_awarded FROM fest_result_entries fre WHERE fre.result_id=$1))`, resultID, entries).Scan(&same); err != nil {
+				return err
+			}
+			if !same {
+				return httputil.Conflict("PROMOTION_REQUIRED", "Promote the latest hackathon ranking before publishing. Teams, ranks and points are set by judging.")
+			}
 		}
 		if _, dErr := tx.Exec(ctx, `DELETE FROM fest_result_entries WHERE result_id = $1`, resultID); dErr != nil {
 			return dErr
@@ -268,6 +292,12 @@ func (h *Handler) saveDraft(w http.ResponseWriter, r *http.Request) {
 		if len(body.Entries) == 0 {
 			return httputil.BadRequest("At least one result entry is required")
 		}
+		var campusID *uuid.UUID
+		if cErr := tx.QueryRow(ctx, `SELECT id FROM hackathon_campuses WHERE event_id = $1`, eventID).Scan(&campusID); cErr != nil && !errors.Is(cErr, pgx.ErrNoRows) {
+			return cErr
+		}
+		hackathonShortlist := campusID != nil && kind == "SHORTLIST"
+
 		for _, entry := range body.Entries {
 			if (entry.UserID != nil && *entry.UserID != "") == (entry.TeamID != nil && *entry.TeamID != "") || entry.Points < 0 {
 				return httputil.BadRequest("Choose one participant or team and non-negative points")
@@ -278,12 +308,14 @@ func (h *Handler) saveDraft(w http.ResponseWriter, r *http.Request) {
 				if pErr != nil {
 					return httputil.BadRequest("Invalid entry userId")
 				}
-				var checkedIn bool
-				if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM public.tekron_result_attendees($1) WHERE user_id=$2)`, eventID, parsed).Scan(&checkedIn); err != nil {
-					return err
-				}
-				if !checkedIn {
-					return httputil.Conflict("NOT_CHECKED_IN", "Only checked-in participants can be named in results")
+				if !hackathonShortlist {
+					var checkedIn bool
+					if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM public.tekron_result_attendees($1) WHERE user_id=$2)`, eventID, parsed).Scan(&checkedIn); err != nil {
+						return err
+					}
+					if !checkedIn {
+						return httputil.Conflict("NOT_CHECKED_IN", "Only checked-in participants can be named in results")
+					}
 				}
 				uID = pgtype.UUID{Bytes: parsed, Valid: true}
 			}
@@ -292,12 +324,14 @@ func (h *Handler) saveDraft(w http.ResponseWriter, r *http.Request) {
 				if pErr != nil {
 					return httputil.BadRequest("Invalid entry teamId")
 				}
-				var teamCheckedIn bool
-				if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM public.tekron_result_attendees($1) WHERE team_id=$2)`, eventID, parsed).Scan(&teamCheckedIn); err != nil {
-					return err
-				}
-				if !teamCheckedIn {
-					return httputil.Conflict("NOT_CHECKED_IN", "Team has no checked-in members")
+				if !hackathonShortlist {
+					var teamCheckedIn bool
+					if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM public.tekron_result_attendees($1) WHERE team_id=$2)`, eventID, parsed).Scan(&teamCheckedIn); err != nil {
+						return err
+					}
+					if !teamCheckedIn {
+						return httputil.Conflict("NOT_CHECKED_IN", "Team has no checked-in members")
+					}
 				}
 				tID = pgtype.UUID{Bytes: parsed, Valid: true}
 			}
@@ -336,6 +370,30 @@ func (h *Handler) publishResult(w http.ResponseWriter, r *http.Request) {
 			return pErr
 		}
 		var resultID uuid.UUID
+		var campusID *uuid.UUID
+		if err := tx.QueryRow(ctx, `SELECT (SELECT id FROM hackathon_campuses WHERE event_id=$1)`, eventID).Scan(&campusID); err != nil {
+			return err
+		}
+		hackathonShortlist := campusID != nil && kind == "SHORTLIST"
+		if campusID != nil {
+			round := "ROUND_2_FINAL"
+			if hackathonShortlist {
+				round = "ROUND_1_PPT"
+			}
+			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1::text,6))", campusID.String()+round); err != nil {
+				return err
+			}
+		}
+		if rev := r.Header.Get("If-Match"); rev != "" {
+			var current string
+			err := tx.QueryRow(ctx, `SELECT xmin::text FROM fest_results WHERE event_id=$1 AND kind=$2 AND status='DRAFT' FOR UPDATE`, eventID, kind).Scan(&current)
+			if errors.Is(err, pgx.ErrNoRows) || err == nil && current != strings.Trim(rev, `"`) {
+				return httputil.Conflict("STALE_RESULT", "Draft changed. Reload before publishing.")
+			}
+			if err != nil {
+				return err
+			}
+		}
 		if qErr := tx.QueryRow(ctx, `
 			UPDATE fest_results
 			SET status = 'PUBLISHED', published_by = $3, published_at = NOW(), updated_at = NOW()
@@ -345,27 +403,36 @@ func (h *Handler) publishResult(w http.ResponseWriter, r *http.Request) {
 			if errors.Is(qErr, pgx.ErrNoRows) {
 				return httputil.NotFound("Result draft not found")
 			}
+			var constraint *pgconn.PgError
+			if campusID != nil && errors.As(qErr, &constraint) && constraint.Code == "23514" {
+				return httputil.Conflict("INVALID_HACKATHON_RESULT", "Check eligibility, finish all reviews and promote the latest rankings before publishing")
+			}
 			return qErr
 		}
-		if _, err := tx.Exec(ctx, "SELECT public.tekron_lock_result_attendance($1)", resultID); err != nil {
-			return fmt.Errorf("lock winning registrations: %w", err)
-		}
-		var invalid bool
-		if err := tx.QueryRow(ctx, `WITH winners AS (
+		if !hackathonShortlist {
+			if _, err := tx.Exec(ctx, "SELECT public.tekron_lock_result_attendance($1)", resultID); err != nil {
+				return fmt.Errorf("lock winning registrations: %w", err)
+			}
+			var invalid bool
+			if err := tx.QueryRow(ctx, `WITH winners AS (
           SELECT e.id,a.user_id FROM fest_result_entries e LEFT JOIN public.tekron_result_attendees($1) a
           ON a.user_id=e.user_id OR a.team_id=e.team_id WHERE e.result_id=$2)
           SELECT count(*)=0 OR count(*)<>count(DISTINCT user_id) FROM winners`, eventID, resultID).Scan(&invalid); err != nil {
-			return err
-		}
-		if invalid {
-			return httputil.Conflict("INVALID_WINNERS", "Check attendance and remove duplicate winners")
+				return err
+			}
+			if invalid {
+				return httputil.Conflict("INVALID_WINNERS", "Check attendance and remove duplicate winners")
+			}
 		}
 		if kind == "FINAL" {
 			if _, err := tx.Exec(ctx, "SELECT public.tekron_apply_final($1,$2)", resultID, "Superseded by updated final results"); err != nil {
 				return err
 			}
 		}
-		metaJSON, _ := json.Marshal(map[string]any{"eventId": eventID, "kind": kind, "resultId": resultID})
+		metaJSON, err := json.Marshal(map[string]any{"eventId": eventID, "kind": kind, "resultId": resultID})
+		if err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, new_state, ip_address)
 			VALUES ($1, 'RESULT_PUBLISHED', 'TEKRON_RESULT', $2, $3::jsonb, $4)

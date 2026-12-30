@@ -3389,6 +3389,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/staff/workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get current staff context and scoped festival briefing */
+        get: operations["getTekronStaffWorkspace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find staff records in the caller's scope */
+        get: operations["searchTekronStaff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/staff/me/roles": {
         parameters: {
             query?: never;
@@ -3431,14 +3465,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Review active event grants and outstanding duties in scope */
+        get: operations["previewTekronMembership"];
         put?: never;
         post?: never;
         /** Remove CC roster member */
         delete: operations["deleteV1StaffRosterById"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Replace or revoke staff access atomically */
+        patch: operations["changeTekronMembership"];
         trace?: never;
     };
     "/v1/staff/departments": {
@@ -3754,6 +3790,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/staff/events/{id}/certificates/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Count new participation certificates for eligible attendees and Round 1 teams */
+        get: operations["getV1StaffEventsByIdCertificatesPreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/staff/events/{id}/certificates/issue": {
         parameters: {
             query?: never;
@@ -3763,7 +3816,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Issue certificates for checked-in attendees */
+        /** Issue certificates for eligible attendees and Round 1 teams */
         post: operations["postV1StaffEventsByIdCertificatesIssue"];
         delete?: never;
         options?: never;
@@ -4464,6 +4517,898 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/hackathon/campuses/{campusId}/mentor-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create mentor help request */
+        post: operations["post_v1_hackathon_campuses_campusId_mentor_requests"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hackathon/campuses/{campusId}/twist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Reveal campus hack-day twist */
+        get: operations["get_v1_hackathon_campuses_campusId_twist"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hackathon/teams/{teamId}/appeals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit process-error appeal */
+        post: operations["post_v1_hackathon_teams_teamId_appeals"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hackathon/teams/{teamId}/problem-statement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Select team problem statement */
+        post: operations["post_v1_hackathon_teams_teamId_problem_statement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hackathon/teams/{teamId}/rsvp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm or decline Round 2 RSVP */
+        post: operations["post_v1_hackathon_teams_teamId_rsvp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hackathon/teams/{teamId}/submissions/{round}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save hackathon submission draft */
+        put: operations["put_v1_hackathon_teams_teamId_submissions_round"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hackathon/teams/{teamId}/submissions/{round}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit hackathon round entry */
+        post: operations["post_v1_hackathon_teams_teamId_submissions_round_submit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hackathon/teams/{teamId}/winner-logistics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get winning team logistics */
+        get: operations["get_v1_hackathon_teams_teamId_winner_logistics"];
+        /** Update winning team logistics */
+        put: operations["put_v1_hackathon_teams_teamId_winner_logistics"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hackathons/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get public hackathon edition */
+        get: operations["get_v1_hackathons_slug"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hackathons/{slug}/problem-statements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List hackathon problem statements */
+        get: operations["get_v1_hackathons_slug_problem_statements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hackathons/{slug}/winners": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List published hackathon winners */
+        get: operations["get_v1_hackathons_slug_winners"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/judging/assignments/{id}/coi": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Declare judge conflict of interest */
+        post: operations["post_v1_judging_assignments_id_coi"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/judging/evaluations/{teamId}/{round}/field": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Save single evaluation rubric field */
+        patch: operations["patch_v1_judging_evaluations_teamId_round_field"];
+        trace?: never;
+    };
+    "/v1/judging/evaluations/{teamId}/{round}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit and lock evaluation sheet */
+        post: operations["post_v1_judging_evaluations_teamId_round_submit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/judging/my-assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get my judge assignments */
+        get: operations["get_v1_judging_my_assignments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/judging/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get judge evaluation queue */
+        get: operations["get_v1_judging_queue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/hackathons/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get participant hackathon workspace */
+        get: operations["get_v1_me_hackathons_slug"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/hackathons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List staff hackathon editions */
+        get: operations["get_v1_staff_hackathons"];
+        put?: never;
+        /** Create hackathon edition */
+        post: operations["post_v1_staff_hackathons"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/hackathons/appeals/{appealId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Resolve hackathon appeal */
+        patch: operations["patch_v1_staff_hackathons_appeals_appealId"];
+        trace?: never;
+    };
+    "/v1/staff/hackathons/rep-reports/{reportId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update outstation rep report */
+        patch: operations["patch_v1_staff_hackathons_rep_reports_reportId"];
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update hackathon edition */
+        patch: operations["patch_v1_staff_hackathons_id"];
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}/appeals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List hackathon appeals */
+        get: operations["get_v1_staff_hackathons_id_appeals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}/assign-r1-cross-campus": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Auto-assign cross-campus R1 judges */
+        post: operations["post_v1_staff_hackathons_id_assign_r1_cross_campus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}/assign-teams/{round}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Allocate outstanding reviews for a hackathon round */
+        post: operations["post_v1_staff_hackathons_id_assign_teams_round"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}/broadcasts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List hackathon broadcasts or preview recipient count for an audience */
+        get: operations["get_v1_staff_hackathons_id_broadcasts"];
+        put?: never;
+        /** Queue hackathon broadcast */
+        post: operations["post_v1_staff_hackathons_id_broadcasts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}/campuses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upsert hackathon campus */
+        post: operations["post_v1_staff_hackathons_id_campuses"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}/campuses/{campusId}/demo-schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update campus demo schedule */
+        put: operations["put_v1_staff_hackathons_id_campuses_campusId_demo_schedule"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}/campuses/{campusId}/direct-entry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve SRC direct-entry bypass */
+        post: operations["post_v1_staff_hackathons_id_campuses_campusId_direct_entry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}/campuses/{campusId}/export.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export campus CSV */
+        get: operations["get_v1_staff_hackathons_id_campuses_campusId_export_csv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}/campuses/{campusId}/judges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Assign judge to campus round */
+        post: operations["post_v1_staff_hackathons_id_campuses_campusId_judges"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}/campuses/{campusId}/meal-slots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List campus meal slots */
+        get: operations["get_v1_staff_hackathons_id_campuses_campusId_meal_slots"];
+        put?: never;
+        /** Create campus meal slot */
+        post: operations["post_v1_staff_hackathons_id_campuses_campusId_meal_slots"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}/campuses/{campusId}/reserve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Offer a released place to the next ranked team */
+        post: operations["post_v1_staff_hackathons_id_campuses_campusId_reserve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}/campuses/{campusId}/phase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Control campus phase timer */
+        post: operations["post_v1_staff_hackathons_id_campuses_campusId_phase"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}/campuses/{campusId}/rep-reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List outstation rep reports */
+        get: operations["get_v1_staff_hackathons_id_campuses_campusId_rep_reports"];
+        put?: never;
+        /** Create outstation rep report */
+        post: operations["post_v1_staff_hackathons_id_campuses_campusId_rep_reports"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}/campuses/{campusId}/submissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List campus submissions */
+        get: operations["get_v1_staff_hackathons_id_campuses_campusId_submissions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}/campuses/{campusId}/submissions/{subId}/late-override": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Grant late submission override */
+        post: operations["post_v1_staff_hackathons_id_campuses_campusId_submissions_subId_late_override"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}/campuses/{campusId}/teams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List campus teams */
+        get: operations["get_v1_staff_hackathons_id_campuses_campusId_teams"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}/campuses/{campusId}/twist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set campus hack-day twist */
+        put: operations["put_v1_staff_hackathons_id_campuses_campusId_twist"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}/meal-claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Claim participant meal */
+        post: operations["post_v1_staff_hackathons_id_meal_claim"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}/automation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get hackathon schedule automation status */
+        get: operations["get_v1_staff_hackathons_id_automation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Toggle hackathon schedule auto-advance */
+        patch: operations["patch_v1_staff_hackathons_id_automation"];
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get cross-campus hackathon overview */
+        get: operations["get_v1_staff_hackathons_id_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}/problem-statements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List problem statements for an edition including drafts */
+        get: operations["get_v1_staff_hackathons_id_problem_statements"];
+        put?: never;
+        /** Upsert hackathon problem statement */
+        post: operations["post_v1_staff_hackathons_id_problem_statements"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}/problem-statements/{psId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete an unused hackathon problem statement */
+        delete: operations["delete_v1_staff_hackathons_id_problem_statements_psId"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}/rubrics/{round}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get hackathon rubric */
+        get: operations["get_v1_staff_hackathons_id_rubrics_round"];
+        /** Update hackathon rubric */
+        put: operations["put_v1_staff_hackathons_id_rubrics_round"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}/winner-logistics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List winner logistics */
+        get: operations["get_v1_staff_hackathons_id_winner_logistics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/hackathons/{id}/winner-logistics/{teamId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update winner logistics status */
+        patch: operations["patch_v1_staff_hackathons_id_winner_logistics_teamId"];
+        trace?: never;
+    };
+    "/v1/staff/judging/evaluations/{evalId}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reopen locked evaluation */
+        post: operations["post_v1_staff_judging_evaluations_evalId_reopen"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/judging/leaderboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get campus judging leaderboard */
+        get: operations["get_v1_staff_judging_leaderboard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/judging/leaderboard/promote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Promote top teams to fest results */
+        post: operations["post_v1_staff_judging_leaderboard_promote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/mentor/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List campus mentor queue */
+        get: operations["get_v1_staff_mentor_queue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/mentor/requests/{id}/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Claim mentor request */
+        post: operations["post_v1_staff_mentor_requests_id_claim"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/mentor/requests/{id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve mentor request */
+        post: operations["post_v1_staff_mentor_requests_id_resolve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4964,6 +5909,349 @@ export interface components {
                 [key: string]: unknown;
             }[];
             next_cursor?: string | null;
+        };
+        HackathonSelectProblemStatementRequest: {
+            /** Format: uuid */
+            problemStatementId: string;
+        };
+        HackathonSubmitR2RSVPRequest: {
+            action: string;
+        };
+        HackathonSaveSubmissionDraftRequest: {
+            problemSummary?: string;
+            targetUsers?: string;
+            solutionSummary?: string;
+            agenticApproach?: string;
+            architectureNotes?: string;
+            techStack?: string[];
+            impactFeasibility?: string;
+            assumptions?: string;
+            externalDeckUrl?: string;
+            repoUrl?: string;
+            commitSha?: string;
+            demoUrl?: string;
+            videoUrl?: string;
+            finalDeckUrl?: string;
+            thirdPartyApisUsed?: string;
+            setupInstructions?: string;
+        };
+        HackathonCreateAppealRequest: {
+            /** @enum {string} */
+            round: "ROUND_1_PPT" | "ROUND_2_FINAL";
+            reason: string;
+        };
+        HackathonCreateMentorRequestRequest: {
+            /** Format: uuid */
+            teamId: string;
+            category: string;
+            summary: string;
+            tableLocation?: string;
+        };
+        HackathonUpdateMyWinnerLogisticsRequest: {
+            documents?: {
+                /** Format: uuid */
+                userId?: string;
+                url?: string;
+            }[];
+            emergencyContactName?: string;
+            emergencyContactPhone?: string;
+            arrivalMode?: string;
+            /** Format: date-time */
+            arrivalAt?: string | null;
+            /** Format: date-time */
+            departureAt?: string | null;
+            showcaseOptIn?: boolean;
+        };
+        HackathonResolveMentorRequestRequest: {
+            resolutionNote?: string;
+        };
+        HackathonCreateEditionRequest: {
+            /** Format: uuid */
+            festId: string;
+            slug: string;
+            name: string;
+            theme?: string;
+            description?: string;
+            teamMin?: number;
+            teamMax?: number;
+            /** Format: date-time */
+            regOpensAt?: string | null;
+            /** Format: date-time */
+            regClosesAt?: string | null;
+            /** Format: date-time */
+            r1OpensAt?: string | null;
+            /** Format: date-time */
+            r1ClosesAt?: string | null;
+            /** Format: date-time */
+            r1EvalOpensAt?: string | null;
+            /** Format: date-time */
+            r1EvalClosesAt?: string | null;
+            /** Format: date-time */
+            r2ConfirmBy?: string | null;
+            /** Format: date-time */
+            logisticsCutoffAt?: string | null;
+            status?: string;
+        };
+        HackathonUpdateEditionRequest: {
+            /** @description Replace the entire draft schedule and clear empty dates */
+            replaceDraftSchedule?: boolean;
+            status?: string | null;
+            /** Format: date-time */
+            regOpensAt?: string | null;
+            /** Format: date-time */
+            regClosesAt?: string | null;
+            allowLateR1?: boolean | null;
+            blindJudgingR1?: boolean | null;
+            /** Format: date-time */
+            r1OpensAt?: string | null;
+            /** Format: date-time */
+            r1ClosesAt?: string | null;
+            /** Format: date-time */
+            r1EvalOpensAt?: string | null;
+            /** Format: date-time */
+            r1EvalClosesAt?: string | null;
+            /** Format: date-time */
+            r2ConfirmBy?: string | null;
+            /** Format: date-time */
+            logisticsCutoffAt?: string | null;
+        };
+        HackathonUpsertCampusRequest: {
+            /** Format: uuid */
+            eventId: string;
+            code: string;
+            displayName: string;
+            isOutstation?: boolean;
+            shortlistTargetMin?: number;
+            shortlistTargetMax?: number;
+            /** Format: date-time */
+            hackathonStartsAt?: string | null;
+            /** Format: date-time */
+            hackathonEndsAt?: string | null;
+            sortOrder?: number;
+        };
+        HackathonUpsertProblemStatementRequest: {
+            code: string;
+            domain: string;
+            title: string;
+            description?: string;
+            demoTest?: string;
+            expectedCapabilities?: string[];
+            apiGuidelines?: string;
+            maxTeamsPerCampus?: number | null;
+            sortOrder?: number;
+        };
+        HackathonApproveDirectEntryRequest: {
+            /** Format: uuid */
+            teamId: string;
+            reason: string;
+        };
+        HackathonGrantLateOverrideRequest: {
+            reason: string;
+        };
+        HackathonReserveRequest: {
+            /** Format: uuid */
+            releasedTeamId: string;
+            /** Format: uuid */
+            tieTeam?: string;
+            tieReason?: string;
+            /** Format: date-time */
+            until: string;
+        };
+        HackathonControlPhaseTimerRequest: {
+            expectedPhase: string;
+            phase: string;
+            durationMinutes?: number;
+        };
+        HackathonUpsertTwistRequest: {
+            title?: string;
+            body: string;
+            /** Format: date-time */
+            releaseAt: string;
+        };
+        HackathonUpdateDemoScheduleRequest: {
+            slots: {
+                /** Format: uuid */
+                teamId?: string;
+                slotOrder?: number;
+                room?: string;
+                /** Format: date-time */
+                startsAt?: string | null;
+                /** Format: date-time */
+                endsAt?: string | null;
+            }[];
+        };
+        HackathonCreateMealSlotRequest: {
+            code: string;
+            label: string;
+            /** Format: date-time */
+            opensAt?: string | null;
+            /** Format: date-time */
+            closesAt?: string | null;
+        };
+        HackathonClaimMealRequest: {
+            /** Format: uuid */
+            slotId: string;
+            ticketToken: string;
+        };
+        HackathonCreateRepReportRequest: {
+            reportType: string;
+            severity?: string;
+            summary: string;
+        };
+        HackathonUpdateRepReportRequest: {
+            status?: string;
+            resolution?: string;
+        };
+        HackathonUpdateStaffWinnerLogisticsRequest: {
+            verificationStatus?: string | null;
+            tekronPassStatus?: string | null;
+            accommodationStatus?: string | null;
+            accommodationDetails?: string | null;
+            travelStatus?: string | null;
+        };
+        HackathonResolveAppealRequest: {
+            status?: string;
+            resolution?: string;
+        };
+        HackathonCreateBroadcastRequest: {
+            /** Format: uuid */
+            campusId?: string | null;
+            audience: string;
+            subject: string;
+            body: string;
+        };
+        HackathonUpsertRubricRequest: {
+            /** Format: uuid */
+            id?: string;
+            /** @enum {string} */
+            round?: "ROUND_1_PPT" | "ROUND_2_FINAL";
+            name: string;
+            eligibilityRule?: string;
+            eligibilityShort?: string;
+            maxScore?: number;
+            totalMarks?: number;
+            tieBreakKeys?: string[];
+            criteria: {
+                code?: string;
+                label?: string;
+                description?: string;
+                levelDescriptions?: string[];
+                weightPct?: number;
+                sortOrder?: number;
+            }[];
+        };
+        HackathonAssignJudgeRequest: {
+            email: string;
+            /** @enum {string} */
+            round: "ROUND_1_PPT" | "ROUND_2_FINAL";
+            isBackup?: boolean;
+        };
+        HackathonPromoteToFestResultsRequest: {
+            /** Format: uuid */
+            campusId: string;
+            /** @enum {string} */
+            round: "ROUND_1_PPT" | "ROUND_2_FINAL";
+            count: number;
+            tieTeams?: string[];
+            tieReason?: string;
+        };
+        HackathonReopenEvaluationRequest: {
+            reason: string;
+        };
+        HackathonDeclareCOIRequest: {
+            hasConflict: boolean;
+            note?: string;
+        };
+        HackathonSaveEvaluationFieldRequest: {
+            field: string;
+            score?: number | null;
+            text?: string | null;
+            eligibilityPass?: boolean | null;
+        };
+        HackathonSubmitEvaluationRequest: {
+            revision: number;
+        };
+        HackathonScoreRevision: {
+            /** Format: uuid */
+            evaluationId: string;
+            revision: number;
+            weightedTotal: number | null;
+        };
+        HackathonScoreReceipt: {
+            status?: string;
+            weightedTotal?: number;
+        };
+        HackathonAssignedCount: {
+            assigned?: number;
+        };
+        TekronRoleImpact: {
+            revision: string;
+            otherRoles: boolean;
+            shifts: number;
+            tasks: number;
+            grants: {
+                eventId: string;
+                title: string;
+                scan: boolean;
+                kit: boolean;
+                expires?: string | null;
+            }[];
+        };
+        TekronWorkspaceEvent: {
+            id: string;
+            title: string;
+            department: string;
+            venue: string;
+            start: string;
+            end: string;
+            visibility: string;
+            revision: string;
+            registrations: number;
+            capacity?: number | null;
+            registrationStart?: string | null;
+            registrationEnd?: string | null;
+            registrationState?: string;
+            absent?: number;
+            slug?: string | null;
+            checked: number;
+            scheduled: number;
+            present: number;
+            scan: boolean;
+            kit: boolean;
+            undo: boolean;
+            desk: boolean;
+        };
+        TekronDutyCampus: {
+            id: string;
+            editionId: string;
+            displayName: string;
+            currentPhase: string;
+            phaseEndsAt?: string | null;
+            timer: boolean;
+            meals: boolean;
+            mentor: boolean;
+        };
+        TekronStaffWorkspace: {
+            id: string;
+            userId: string;
+            starts: string;
+            ends: string;
+            unread: number;
+            tasks: number;
+            incidents: number;
+            requests: number;
+            tickets: number;
+            campuses: components["schemas"]["TekronDutyCampus"][];
+            events: components["schemas"]["TekronWorkspaceEvent"][];
+            caps: {
+                [key: string]: boolean;
+            };
+            roles: string[];
+        };
+        StaffSearchHit: {
+            id: string;
+            kind: string;
+            title: string;
         };
         GenericObject: {
             [key: string]: unknown;
@@ -11037,6 +12325,50 @@ export interface operations {
             };
         };
     };
+    getTekronStaffWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Staff workspace */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TekronStaffWorkspace"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    searchTekronStaff: {
+        parameters: {
+            query: {
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Matching records */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffSearchHit"][];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
     getV1StaffMeRoles: {
         parameters: {
             query?: {
@@ -11099,6 +12431,29 @@ export interface operations {
             };
         };
     };
+    previewTekronMembership: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Membership impact */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TekronRoleImpact"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
     deleteV1StaffRosterById: {
         parameters: {
             query: {
@@ -11120,6 +12475,48 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["GenericObject"];
                 };
+            };
+        };
+    };
+    changeTekronMembership: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    festId: string;
+                    revision: string;
+                    /** @enum {string} */
+                    action: "REPLACE" | "REMOVE" | "REVOKE_ALL";
+                    reason: string;
+                    festRole?: string;
+                    /** Format: uuid */
+                    departmentId?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Membership change committed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Forbidden"];
+            /** @description Duplicate or stale role or last senior organiser */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -11621,6 +13018,37 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["GenericObject"];
                 };
+            };
+        };
+    };
+    getV1StaffEventsByIdCertificatesPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Number eligible for new certificates */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        eligible: number;
+                    };
+                };
+            };
+            /** @description Event unavailable or issuance not allowed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -12739,6 +14167,1895 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["GenericObject"];
                 };
+            };
+        };
+    };
+    post_v1_hackathon_campuses_campusId_mentor_requests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                campusId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonCreateMentorRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_v1_hackathon_campuses_campusId_twist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                campusId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_v1_hackathon_teams_teamId_appeals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonCreateAppealRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_v1_hackathon_teams_teamId_problem_statement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonSelectProblemStatementRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_v1_hackathon_teams_teamId_rsvp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonSubmitR2RSVPRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_v1_hackathon_teams_teamId_submissions_round: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: string;
+                round: "ROUND_1_PPT" | "ROUND_2_FINAL";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonSaveSubmissionDraftRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_v1_hackathon_teams_teamId_submissions_round_submit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: string;
+                round: "ROUND_1_PPT" | "ROUND_2_FINAL";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_v1_hackathon_teams_teamId_winner_logistics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_v1_hackathon_teams_teamId_winner_logistics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonUpdateMyWinnerLogisticsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_v1_hackathons_slug: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_v1_hackathons_slug_problem_statements: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_v1_hackathons_slug_winners: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_v1_judging_assignments_id_coi: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonDeclareCOIRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    patch_v1_judging_evaluations_teamId_round_field: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: string;
+                round: "ROUND_1_PPT" | "ROUND_2_FINAL";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonSaveEvaluationFieldRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HackathonScoreRevision"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_v1_judging_evaluations_teamId_round_submit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: string;
+                round: "ROUND_1_PPT" | "ROUND_2_FINAL";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonSubmitEvaluationRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HackathonScoreReceipt"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_v1_judging_my_assignments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_v1_judging_queue: {
+        parameters: {
+            query: {
+                round?: "ROUND_1_PPT" | "ROUND_2_FINAL";
+                editionId: string;
+                assignmentId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_v1_me_hackathons_slug: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_v1_staff_hackathons: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_v1_staff_hackathons: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonCreateEditionRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    patch_v1_staff_hackathons_appeals_appealId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                appealId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonResolveAppealRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    patch_v1_staff_hackathons_rep_reports_reportId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reportId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonUpdateRepReportRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    patch_v1_staff_hackathons_id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonUpdateEditionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_v1_staff_hackathons_id_appeals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_v1_staff_hackathons_id_assign_r1_cross_campus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HackathonAssignedCount"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_v1_staff_hackathons_id_assign_teams_round: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                round: "ROUND_1_PPT" | "ROUND_2_FINAL";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HackathonAssignedCount"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_v1_staff_hackathons_id_broadcasts: {
+        parameters: {
+            query?: {
+                audience?: string;
+                campusId?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_v1_staff_hackathons_id_broadcasts: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Unique per broadcast. Reuse when retrying the same request. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonCreateBroadcastRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_v1_staff_hackathons_id_campuses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonUpsertCampusRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_v1_staff_hackathons_id_campuses_campusId_demo_schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                campusId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonUpdateDemoScheduleRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_v1_staff_hackathons_id_campuses_campusId_direct_entry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                campusId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonApproveDirectEntryRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_v1_staff_hackathons_id_campuses_campusId_export_csv: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                campusId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_v1_staff_hackathons_id_campuses_campusId_judges: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                campusId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonAssignJudgeRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_v1_staff_hackathons_id_campuses_campusId_meal_slots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                campusId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_v1_staff_hackathons_id_campuses_campusId_meal_slots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                campusId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonCreateMealSlotRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_v1_staff_hackathons_id_campuses_campusId_reserve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                campusId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonReserveRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_v1_staff_hackathons_id_campuses_campusId_phase: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                campusId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonControlPhaseTimerRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_v1_staff_hackathons_id_campuses_campusId_rep_reports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                campusId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_v1_staff_hackathons_id_campuses_campusId_rep_reports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                campusId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonCreateRepReportRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_v1_staff_hackathons_id_campuses_campusId_submissions: {
+        parameters: {
+            query?: {
+                round?: "ROUND_1_PPT" | "ROUND_2_FINAL";
+            };
+            header?: never;
+            path: {
+                id: string;
+                campusId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_v1_staff_hackathons_id_campuses_campusId_submissions_subId_late_override: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                campusId: string;
+                subId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonGrantLateOverrideRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_v1_staff_hackathons_id_campuses_campusId_teams: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                campusId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_v1_staff_hackathons_id_campuses_campusId_twist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                campusId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonUpsertTwistRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_v1_staff_hackathons_id_meal_claim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonClaimMealRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_v1_staff_hackathons_id_automation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    patch_v1_staff_hackathons_id_automation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_v1_staff_hackathons_id_overview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_v1_staff_hackathons_id_problem_statements: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Edition problem statements */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_v1_staff_hackathons_id_problem_statements: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonUpsertProblemStatementRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_v1_staff_hackathons_id_problem_statements_psId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                psId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_v1_staff_hackathons_id_rubrics_round: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                round: "ROUND_1_PPT" | "ROUND_2_FINAL";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_v1_staff_hackathons_id_rubrics_round: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                round: "ROUND_1_PPT" | "ROUND_2_FINAL";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonUpsertRubricRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_v1_staff_hackathons_id_winner_logistics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    patch_v1_staff_hackathons_id_winner_logistics_teamId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                teamId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonUpdateStaffWinnerLogisticsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_v1_staff_judging_evaluations_evalId_reopen: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                evalId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonReopenEvaluationRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_v1_staff_judging_leaderboard: {
+        parameters: {
+            query: {
+                campusId: string;
+                round?: "ROUND_1_PPT" | "ROUND_2_FINAL";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_v1_staff_judging_leaderboard_promote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonPromoteToFestResultsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_v1_staff_mentor_queue: {
+        parameters: {
+            query: {
+                campusId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_v1_staff_mentor_requests_id_claim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_v1_staff_mentor_requests_id_resolve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HackathonResolveMentorRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

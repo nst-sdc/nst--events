@@ -24,15 +24,28 @@ export function CheckInScanner({ disabled, processing, onScanToken }: CheckInSca
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const cameraRequest = useRef(0);
   const [starting, setStarting] = useState(false);
+  const [torch, setTorch] = useState<boolean | null>(null);
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [decoderMode, setDecoderMode] = useState<'native' | 'zxing' | null>(null);
+  const [manualToken, setManualToken] = useState('');
   const streamRef = useRef<MediaStream | null>(null);
   const processingRef = useRef(false);
   const lastScanRef = useRef<{ token: string; at: number }>({ token: '', at: 0 });
   const onScanRef = useRef(onScanToken);
 
-  const [cameraActive, setCameraActive] = useState(false);
-  const [cameraError, setCameraError] = useState<string | null>(null);
-  const [decoderMode, setDecoderMode] = useState<'native' | 'zxing' | null>(null);
-  const [manualToken, setManualToken] = useState('');
+  async function toggleTorch() {
+    const track = streamRef.current?.getVideoTracks?.()[0];
+    if (!track || torch === null) return;
+    const next = !torch;
+    try {
+      await track.applyConstraints({ advanced: [{ torch: next } as MediaTrackConstraintSet] });
+      if (streamRef.current?.getVideoTracks?.()[0] === track) setTorch(next);
+    } catch {
+      setCameraError('Torch unavailable. Check device permissions.');
+      setTorch(null);
+    }
+  }
 
   useEffect(() => {
     processingRef.current = Boolean(processing);
@@ -64,6 +77,7 @@ export function CheckInScanner({ disabled, processing, onScanToken }: CheckInSca
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
+    setTorch(null);
     setCameraActive(false);
     setDecoderMode(null);
   }, []);
@@ -119,20 +133,17 @@ export function CheckInScanner({ disabled, processing, onScanToken }: CheckInSca
         .then(async ({ BrowserQRCodeReader }) => {
           if (cancelled || !videoRef.current) return;
           const reader = new BrowserQRCodeReader();
-          zxingControls = await reader.decodeFromVideoElement(
-            videoRef.current,
-            (result) => {
-              if (!cancelled && result) {
-                void handleDecodedValue(result.getText());
-              }
+          zxingControls = await reader.decodeFromVideoElement(videoRef.current, (result) => {
+            if (!cancelled && result) {
+              void handleDecodedValue(result.getText());
             }
-          );
+          });
           if (cancelled) zxingControls.stop();
         })
         .catch(() => {
           if (!cancelled) {
             setCameraError(
-              'Unable to initialize cross-browser QR decoder. Use the QR token input or manual search below.'
+              'Unable to initialize cross-browser QR decoder. Use the QR token input or manual search below.',
             );
           }
         });
@@ -156,7 +167,7 @@ export function CheckInScanner({ disabled, processing, onScanToken }: CheckInSca
     const isLocalhost = host === 'localhost' || host === '127.0.0.1';
     if (window.isSecureContext === false && !isLocalhost) {
       setCameraError(
-        'Camera access requires HTTPS (a secure context). Open this page over HTTPS or use manual QR token / ticket search below.'
+        'Camera access requires HTTPS (a secure context). Open this page over HTTPS or use manual QR token / ticket search below.',
       );
       return;
     }
@@ -177,6 +188,9 @@ export function CheckInScanner({ disabled, processing, onScanToken }: CheckInSca
         return;
       }
       streamRef.current = stream;
+      const capabilities = stream.getVideoTracks?.()[0]?.getCapabilities?.() as
+        (MediaTrackCapabilities & { torch?: boolean }) | undefined;
+      if (capabilities?.torch) setTorch(false);
       setStarting(false);
       setCameraActive(true);
     } catch (err: unknown) {
@@ -184,7 +198,7 @@ export function CheckInScanner({ disabled, processing, onScanToken }: CheckInSca
       const name = err instanceof Error ? err.name : '';
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
         setCameraError(
-          'Camera permission was denied. Allow camera access in browser settings or use manual QR token / ticket search below.'
+          'Camera permission was denied. Allow camera access in browser settings or use manual QR token / ticket search below.',
         );
       } else if (name === 'NotFoundError') {
         setCameraError('No camera was found on this device. Use manual QR token or ticket search.');
@@ -215,6 +229,16 @@ export function CheckInScanner({ disabled, processing, onScanToken }: CheckInSca
             {decoderMode === 'zxing' ? ' (Cross-browser ZXing decoder active)' : ''}
           </p>
         </div>
+        {cameraActive && torch !== null && (
+          <button
+            type="button"
+            onClick={() => void toggleTorch()}
+            aria-pressed={torch}
+            className="rounded border px-4 py-2"
+          >
+            {torch ? 'Turn off torch' : 'Turn on torch'}
+          </button>
+        )}
         {!cameraActive && !starting ? (
           <button
             type="button"

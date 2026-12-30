@@ -325,6 +325,26 @@ func TestEventStaffAuthorizationAndRLSIntegration(t *testing.T) {
 	if code, _ := getRoster(participantID); code != http.StatusForbidden {
 		t.Fatalf("PARTICIPANT roster = %d, want 403", code)
 	}
+	// Reactivation links the existing private account in the same write, even
+	// though an organiser has no general permission to query user profiles.
+	email := participantID.String() + "@test.local"
+	if _, err := rawPool.Exec(ctx, `INSERT INTO fest_members(fest_id,email,fest_role,active) VALUES($1,$2,'VOLUNTEER',false)`, festID, email); err != nil {
+		t.Fatal(err)
+	}
+	reactivate := httptest.NewRequest(http.MethodPost, "/staff/roster", strings.NewReader(`{"festId":"`+festID.String()+`","email":"`+email+`","festRole":"VOLUNTEER","phoneVisible":false}`))
+	reactivate = reactivate.WithContext(middleware.WithAuthenticatedUserID(ctx, srcID))
+	reply := httptest.NewRecorder()
+	r.ServeHTTP(reply, reactivate)
+	var linked sqlc.UpsertFestMemberRow
+	if reply.Code != http.StatusOK {
+		t.Fatalf("reactivation: %d %s", reply.Code, reply.Body.String())
+	}
+	if err := json.Unmarshal(reply.Body.Bytes(), &linked); err != nil {
+		t.Fatal(err)
+	}
+	if !linked.Active || !linked.UserID.Valid || uuid.UUID(linked.UserID.Bytes) != participantID || linked.PhoneVisible {
+		t.Fatal("reactivation did not return linked private member")
+	}
 	// HEAD cannot write to POST /staff/roster -> 403
 	writeReq := httptest.NewRequest(http.MethodPost, "/staff/roster", strings.NewReader(`{"festId":"`+festID.String()+`","email":"new@test.local","festRole":"VOLUNTEER"}`))
 	writeReq = writeReq.WithContext(middleware.WithAuthenticatedUserID(writeReq.Context(), headAID))

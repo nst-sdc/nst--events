@@ -62,3 +62,4 @@ Validated `infrastructure/kubernetes/go/overlays/staging/kustomization.yaml` and
 2. Build and push immutable commit-SHA-tagged `nst-go-api`, `nst-go-worker`, and `nst-migrate` images to `ghcr.io/nst-sdc/*` (and update `.github/workflows/deploy.yml` when ready for Go rollout).
 3. Run the forward-only Prisma migration Job and roll out `infrastructure/kubernetes/go/overlays/staging` in `nst-events-staging`.
 4. Verify Prometheus/Alertmanager rule loading, routing, and synthetic alert delivery in `NST-SDC | nst-adypu`.
+

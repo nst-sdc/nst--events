@@ -504,6 +504,7 @@ func (w *Worker) handleEmailJob(ctx context.Context, m mailer.Mailer, job jobRow
 		IncidentID     *uuid.UUID `json:"incidentId"`
 		RecipientID    *uuid.UUID `json:"recipientId"`
 		Title          string     `json:"title"`
+		Message        string     `json:"message"`
 		IncidentType   string     `json:"incidentType"`
 		Location       string     `json:"location"`
 		IdempotencyKey string     `json:"idempotencyKey"`
@@ -526,7 +527,11 @@ func (w *Worker) handleEmailJob(ctx context.Context, m mailer.Mailer, job jobRow
 		}
 	}
 	isIncidentAlert := payload.Category == mailer.CategoryIncidentCritical && payload.IncidentID != nil && payload.RecipientID != nil
-	if !isIncidentAlert && payload.RegistrationID == nil && (payload.StaffUserID == nil || payload.EventID == nil) {
+	isBroadcast := payload.Category == mailer.CategoryHackathonBroadcast
+	if isBroadcast && (payload.RecipientID == nil || strings.TrimSpace(payload.Message) == "" || strings.TrimSpace(payload.IdempotencyKey) == "") {
+		return permanentJobError{err: errors.New("invalid hackathon notice")}
+	}
+	if !isIncidentAlert && !isBroadcast && payload.RegistrationID == nil && (payload.StaffUserID == nil || payload.EventID == nil) {
 		return permanentJobError{err: errors.New("missing email recipient reference")}
 	}
 
@@ -557,7 +562,7 @@ func (w *Worker) handleEmailJob(ctx context.Context, m mailer.Mailer, job jobRow
 		venue           pgtype.Text
 		dashboardURL    = w.cfg.WebAppURL + "/tekron/me"
 	)
-	if isIncidentAlert {
+	if isIncidentAlert || isBroadcast {
 		dashboardURL = w.cfg.WebAppURL + "/tekron/staff/incidents"
 		if err := w.withClaim(ctx, job, func(tx pgx.Tx, _ *sqlc.Queries) error {
 			return tx.QueryRow(ctx, `
@@ -697,6 +702,10 @@ func (w *Worker) handleEmailJob(ctx context.Context, m mailer.Mailer, job jobRow
 		RefundReason:    refundReason,
 		Venue:           venue.String,
 		DashboardURL:    dashboardURL,
+	}
+	if isBroadcast {
+		data.Message = payload.Message
+		data.DashboardURL = w.cfg.WebAppURL + "/tekron/hackathon"
 	}
 	if payload.PaymentID != nil {
 		data.PaymentID = payload.PaymentID.String()

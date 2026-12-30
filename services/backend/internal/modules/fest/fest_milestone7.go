@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,6 +45,7 @@ func (h *Handler) updateEventTimings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
+		Revision              string     `json:"revision"`
 		StartTime             *time.Time `json:"startTime"`
 		EndTime               *time.Time `json:"endTime"`
 		RegistrationStartTime *time.Time `json:"registrationStartTime"`
@@ -67,13 +69,16 @@ func (h *Handler) updateEventTimings(w http.ResponseWriter, r *http.Request) {
 	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, q *sqlc.Queries) error {
 		var festID uuid.UUID
 		var deptID *uuid.UUID
-		var eventTitle string
+		var eventTitle, revision string
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 7942))", eventID.String()); err != nil {
+			return err
+		}
 		var prevStart, prevEnd time.Time
 		var prevRegStart, prevRegEnd *time.Time
 		if qErr := tx.QueryRow(ctx, `
-			SELECT fest_id, department_id, title, start_time, end_time, registration_start_time, registration_end_time
+			SELECT public.tekron_schedule_revision(start_time,end_time,registration_start_time,registration_end_time),fest_id, department_id, title, start_time, end_time, registration_start_time, registration_end_time
 			FROM events WHERE id = $1 AND deleted_at IS NULL
-		`, eventID).Scan(&festID, &deptID, &eventTitle, &prevStart, &prevEnd, &prevRegStart, &prevRegEnd); qErr != nil {
+		`, eventID).Scan(&revision, &festID, &deptID, &eventTitle, &prevStart, &prevEnd, &prevRegStart, &prevRegEnd); qErr != nil {
 			if errors.Is(qErr, pgx.ErrNoRows) {
 				return httputil.NotFound("Event not found")
 			}
@@ -92,6 +97,9 @@ func (h *Handler) updateEventTimings(w http.ResponseWriter, r *http.Request) {
 			return httputil.Forbidden("Insufficient permission to change timings for this event")
 		}
 
+		if body.Revision != "" && revision != body.Revision {
+			return httputil.Conflict("STALE_SCHEDULE", "Schedule changed. Reload before saving.")
+		}
 		newStart := prevStart
 		if body.StartTime != nil {
 			newStart = *body.StartTime
@@ -222,6 +230,11 @@ func parseOptionalFestID(r *http.Request) (*uuid.UUID, error) {
 }
 
 func (h *Handler) listStaffAuditLogs(w http.ResponseWriter, r *http.Request) {
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	if offset < 0 || offset > 1000000 || len(r.URL.Query().Get("q")) > 150 {
+		httputil.HandleError(w, httputil.BadRequest("Invalid page"))
+		return
+	}
 	uid, err := httputil.RequireUserID(r)
 	if err != nil {
 		httputil.HandleError(w, err)
@@ -270,7 +283,8 @@ func (h *Handler) listStaffAuditLogs(w http.ResponseWriter, r *http.Request) {
 					OR EXISTS (SELECT 1 FROM schedule_items si WHERE si.id = al.entity_id AND si.fest_id = ANY($1::uuid[]))
 					OR EXISTS (SELECT 1 FROM faq_items fi WHERE fi.id = al.entity_id AND fi.fest_id = ANY($1::uuid[]))
 				))
-				OR (al.entity_type='STAFF_OPERATION' AND EXISTS (
+				OR (al.entity_type='FEST_MEMBER' AND al.new_state->>'festId'=ANY($1::uuid[]::text[]))
+ OR (al.entity_type='STAFF_OPERATION' AND EXISTS (
                     SELECT FROM staff_operations op WHERE op.id=al.entity_id AND op.fest_id=ANY($1::uuid[])
                 ))
                 OR (al.entity_type='EVENT_REGISTRATION' AND al.action LIKE 'STAFF_%' AND EXISTS (
@@ -309,9 +323,13 @@ func (h *Handler) listStaffAuditLogs(w http.ResponseWriter, r *http.Request) {
 						WHERE e.id::text = al.new_state->>'eventId' AND e.fest_id = ANY($1::uuid[])
 					))
 			)
-			ORDER BY al.created_at DESC
-			LIMIT 200
-		`, festIDStrs)
+			AND ($3::text='' OR strpos(lower(concat_ws(' ',al.action,al.entity_type,al.actor_id,al.entity_id)),lower($3))>0)
+ AND ($4::text='' OR al.new_state->>'eventId'=$4 OR (al.entity_type IN ('EVENT','TEKRON_EVENT') AND al.entity_id::text=$4)
+ OR (al.entity_type='TEKRON_RESULT' AND EXISTS(SELECT FROM fest_results fr WHERE fr.id=al.entity_id AND fr.event_id::text=$4))
+ OR (al.entity_type='CHECK_IN' AND EXISTS(SELECT FROM check_ins ci WHERE ci.id=al.entity_id AND ci.event_id::text=$4))
+ OR (al.entity_type='EVENT_REGISTRATION' AND EXISTS(SELECT FROM event_registrations er WHERE er.id=al.entity_id AND er.event_id::text=$4)))
+ ORDER BY al.created_at DESC,al.id LIMIT 200 OFFSET $2
+ `, festIDStrs, offset, strings.TrimSpace(r.URL.Query().Get("q")), r.URL.Query().Get("eventId"))
 		if qErr != nil {
 			return qErr
 		}
@@ -333,6 +351,11 @@ func (h *Handler) listStaffAuditLogs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listStaffRefunds(w http.ResponseWriter, r *http.Request) {
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	if offset < 0 || offset > 1000000 || len(r.URL.Query().Get("q")) > 150 {
+		httputil.HandleError(w, httputil.BadRequest("Invalid page"))
+		return
+	}
 	uid, err := httputil.RequireUserID(r)
 	if err != nil {
 		httputil.HandleError(w, err)
@@ -378,9 +401,9 @@ func (h *Handler) listStaffRefunds(w http.ResponseWriter, r *http.Request) {
 			JOIN events e ON e.id = r.event_id
 			WHERE p.status IN ('REFUND_PENDING', 'REFUNDED')
 			  AND e.fest_id = ANY($1::uuid[])
-			ORDER BY p.updated_at DESC
-			LIMIT 200
-		`, festIDStrs)
+			AND ($3::text='' OR strpos(lower(concat_ws(' ',e.title,p.status,p.gateway_refund_id)),lower($3))>0)
+ ORDER BY p.updated_at DESC,p.id LIMIT 200 OFFSET $2
+ `, festIDStrs, offset, strings.TrimSpace(r.URL.Query().Get("q")))
 		if qErr != nil {
 			return qErr
 		}

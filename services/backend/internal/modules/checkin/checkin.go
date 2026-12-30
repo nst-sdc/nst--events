@@ -229,6 +229,9 @@ func (h *Handler) performCheckIn(w http.ResponseWriter, r *http.Request) {
 			return httputil.Conflict("ALREADY_CHECKED_IN", alreadyCheckedInMsg)
 		}
 		var gateErr *pgconn.PgError
+		if errors.As(admitErr, &gateErr) && gateErr.Code == "P1003" {
+			return httputil.Conflict("HACKATHON_SEAT_REQUIRED", "Check campus phase and confirmed team RSVP at the participant desk")
+		}
 		if errors.As(admitErr, &gateErr) && gateErr.Code == "P1002" {
 			return httputil.Conflict("ENTRY_RESTRICTED", "Entry restricted. Refer the participant to the event manager.")
 		}

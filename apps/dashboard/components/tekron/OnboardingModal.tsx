@@ -303,9 +303,9 @@ function OnboardingForm({ mode, onClose, onComplete }: OnboardingModalProps) {
                 type="checkbox"
                 checked={acceptTerms}
                 onChange={(e) => setAcceptTerms(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-zinc-600 bg-[var(--panel)] text-blue-600"
+                className="mt-0.5 !h-4 !w-4 shrink-0 rounded border-zinc-600 bg-[var(--panel)] accent-emerald-500"
               />
-              <span>
+              <span className="min-w-0 flex-1 leading-relaxed">
                 I accept the Tekron 3.0 Participant Terms &amp; Code of Conduct (v{termsVersion}) and
                 consent to event check-in, leaderboard, and certificate processing.
               </span>

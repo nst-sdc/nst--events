@@ -200,7 +200,7 @@ func (h *Handler) getSubheadOverview(w http.ResponseWriter, r *http.Request) {
 					metrics.UpcomingEvents++
 				}
 				target := festauthz.Target{FestID: festID, DepartmentID: ev.DepartmentID, EventID: ev.ID}
-				ev.CanCheckin = festauthz.Allow(subj, festauthz.CapCheckIn, target)
+				ev.CanCheckin = festauthz.AllowTekronScan(subj, target)
 				ev.CanSwag = festauthz.Allow(subj, festauthz.CapManageSwag, target)
 				metrics.AssignedEvents++
 				metrics.TotalRegistrations += ev.RegistrationCount

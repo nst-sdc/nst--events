@@ -209,7 +209,7 @@ describe('Admin Registration Guarding & Validation UI Tests', () => {
 
     expect(screen.getByText(/ACCESS RESTRICTED \/\/ ADMINISTRATOR ACCOUNT/i)).toBeInTheDocument();
     expect(screen.getByText(/Administrator accounts cannot register for events/i)).toBeInTheDocument();
-    expect(screen.queryByText(/CONFIRM REGISTRATION PASS/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Register for event$/i })).not.toBeInTheDocument();
   });
 
   it('1b. Faculty Admin sees access restricted banner and no registration button', async () => {
@@ -229,7 +229,7 @@ describe('Admin Registration Guarding & Validation UI Tests', () => {
 
     expect(screen.getByText(/ACCESS RESTRICTED \/\/ ADMINISTRATOR ACCOUNT/i)).toBeInTheDocument();
     expect(screen.getByText(/Administrator accounts cannot register for events/i)).toBeInTheDocument();
-    expect(screen.queryByText(/CONFIRM REGISTRATION PASS/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Register for event$/i })).not.toBeInTheDocument();
   });
 
   it('1c. Club Admin sees access restricted banner and no registration button', async () => {
@@ -249,7 +249,7 @@ describe('Admin Registration Guarding & Validation UI Tests', () => {
 
     expect(screen.getByText(/ACCESS RESTRICTED \/\/ ADMINISTRATOR ACCOUNT/i)).toBeInTheDocument();
     expect(screen.getByText(/Administrator accounts cannot register for events/i)).toBeInTheDocument();
-    expect(screen.queryByText(/CONFIRM REGISTRATION PASS/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Register for event$/i })).not.toBeInTheDocument();
   });
 
   it('1d. Eligible student sees normal registration pass action and no restriction banner', async () => {
@@ -268,7 +268,7 @@ describe('Admin Registration Guarding & Validation UI Tests', () => {
     });
 
     expect(screen.queryByText(/ACCESS RESTRICTED \/\/ ADMINISTRATOR ACCOUNT/i)).not.toBeInTheDocument();
-    expect(screen.getByText(/CONFIRM REGISTRATION PASS ↗/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Register for event$/i })).toBeInTheDocument();
   });
 
   // -------------------------------------------------------------------------
@@ -290,9 +290,9 @@ describe('Admin Registration Guarding & Validation UI Tests', () => {
     });
 
     expect(screen.getByText(/ACCESS RESTRICTED \/\/ ADMINISTRATOR ACCOUNT/i)).toBeInTheDocument();
-    expect(screen.getByText(/Administrator accounts cannot register for events or access squad registration command/i)).toBeInTheDocument();
+    expect(screen.getByText(/Administrator accounts cannot register for events or access a team hub/i)).toBeInTheDocument();
 
-    const returnLink = screen.getByRole('link', { name: /Return to Event Dossier/i });
+    const returnLink = screen.getByRole('link', { name: /Return to event/i });
     expect(returnLink).toBeInTheDocument();
     expect(returnLink).toHaveAttribute('href', '/student/events/evt-test-1');
   });
@@ -423,15 +423,15 @@ describe('Admin Registration Guarding & Validation UI Tests', () => {
     });
 
     // Click register button to open registration modal
-    const registerBtn = screen.getByRole('button', { name: /CONFIRM REGISTRATION PASS ↗/i });
+    const registerBtn = screen.getByRole('button', { name: /Register for event/i });
     fireEvent.click(registerBtn);
 
     // Modal opens with form field
-    expect(screen.getByText(/CONFIRM EVENT PASS/i)).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: /Confirm registration/i })).toBeInTheDocument();
     expect(screen.getByText('What interests you here')).toBeInTheDocument();
 
     // Click confirm without filling the field
-    const authorizeBtn = screen.getByRole('button', { name: /AUTHORIZE PASS ↗/i });
+    const authorizeBtn = screen.getByRole('button', { name: /Confirm registration/i });
     fireEvent.click(authorizeBtn);
 
     // Verify window.alert was NOT called

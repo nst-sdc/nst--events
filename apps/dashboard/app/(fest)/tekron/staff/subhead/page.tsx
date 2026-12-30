@@ -81,15 +81,25 @@ interface RefundRow {
 function fmtDT(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 function fmtINR(paise: number): string {
   return `₹${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
 }
 
+import { useWorkspace } from '@/components/tekron/staff/workspace';
 export default function SubheadWorkbenchPage() {
-  const [state, setState] = useState<'loading' | 'unauthenticated' | 'forbidden' | 'ready' | 'error'>('loading');
+  const duties = useWorkspace()?.events;
+  const [state, setState] = useState<'loading' | 'unauthenticated' | 'forbidden' | 'ready' | 'error'>(
+    'loading',
+  );
   const [data, setData] = useState<SubheadOverviewResponse | null>(null);
   const [tickets, setTickets] = useState<SupportTicketRow[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogRow[]>([]);
@@ -156,7 +166,9 @@ export default function SubheadWorkbenchPage() {
   const filteredAudit = useMemo(() => {
     const q = auditFilter.trim().toLowerCase();
     if (!q) return auditLogs;
-    return auditLogs.filter((l) => l.action.toLowerCase().includes(q) || l.entityType.toLowerCase().includes(q));
+    return auditLogs.filter(
+      (l) => l.action.toLowerCase().includes(q) || l.entityType.toLowerCase().includes(q),
+    );
   }, [auditLogs, auditFilter]);
 
   if (state === 'loading') {
@@ -166,7 +178,10 @@ export default function SubheadWorkbenchPage() {
           <div className="h-10 w-72 animate-pulse rounded bg-slate-800/80" />
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="h-24 animate-pulse rounded-xl border border-slate-800 bg-slate-900/80" />
+              <div
+                key={i}
+                className="h-24 animate-pulse rounded-xl border border-slate-800 bg-slate-900/80"
+              />
             ))}
           </div>
         </div>
@@ -179,7 +194,9 @@ export default function SubheadWorkbenchPage() {
       <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-lg space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-8 text-center">
           <h1 className="text-2xl font-bold">SUBHEAD Operations Workbench</h1>
-          <p className="text-sm text-slate-400">Sign in with your Google account to view your assigned operations.</p>
+          <p className="text-sm text-slate-400">
+            Sign in with your Google account to view your assigned operations.
+          </p>
           <TekronAuthButton />
         </div>
       </main>
@@ -192,7 +209,8 @@ export default function SubheadWorkbenchPage() {
         <div className="mx-auto max-w-lg space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-8 text-center">
           <h1 className="text-xl font-bold text-amber-200">SUBHEAD Access Required</h1>
           <p className="text-sm text-slate-300">
-            This workbench is strictly for active <code className="text-amber-200">SUBHEAD</code> coordinators.
+            This workbench is strictly for active <code className="text-amber-200">SUBHEAD</code>{' '}
+            coordinators.
           </p>
           <Link href="/tekron/staff" className="inline-block text-sm text-blue-400 hover:underline">
             ← Return to Staff Portal
@@ -222,8 +240,8 @@ export default function SubheadWorkbenchPage() {
 
   const d = data.delegations;
   const m = data.metrics;
-  const canCheckin = d.canCheckinDept || d.hasEventCheckin;
-  const canSwag = d.canSwagDept || d.hasEventSwag;
+  const canCheckin = duties?.some((e) => e.scan) ?? d.hasEventCheckin;
+  const canSwag = duties?.some((e) => e.kit) ?? (d.canSwagDept || d.hasEventSwag);
   const deptLabel = data.departments.map((dep) => dep.name).join(', ') || 'Assigned Events';
 
   return (
@@ -234,7 +252,9 @@ export default function SubheadWorkbenchPage() {
             <Link href="/tekron/staff" className="text-xs font-medium text-blue-400 hover:underline">
               ← Back to Staff Portal
             </Link>
-            <h1 className="mt-1 text-3xl font-extrabold tracking-tight text-white">SUBHEAD Operations Workbench</h1>
+            <h1 className="mt-1 text-3xl font-extrabold tracking-tight text-white">
+              SUBHEAD Operations Workbench
+            </h1>
             <p className="mt-1 text-xs text-slate-400">
               {deptLabel} • {data.festName} • Refreshed {fmtDT(data.refreshedAt)}
             </p>
@@ -285,16 +305,24 @@ export default function SubheadWorkbenchPage() {
         <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-4 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-white">Effective Delegations</h2>
-            <span className="text-[11px] text-slate-400">Controlled by your department HEAD or authorised SRC</span>
+            <span className="text-[11px] text-slate-400">
+              Controlled by your department HEAD or authorised SRC
+            </span>
           </div>
           <div className="flex flex-wrap gap-2 text-xs">
-            <span className={`rounded-full px-3 py-1 font-semibold ${d.canManageVolunteers ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'}`}>
+            <span
+              className={`rounded-full px-3 py-1 font-semibold ${d.canManageVolunteers ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'}`}
+            >
               Volunteer Management: {d.canManageVolunteers ? 'Enabled' : 'Disabled'}
             </span>
-            <span className={`rounded-full px-3 py-1 font-semibold ${canCheckin ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'}`}>
+            <span
+              className={`rounded-full px-3 py-1 font-semibold ${canCheckin ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'}`}
+            >
               Check-In: {canCheckin ? 'Enabled' : 'Disabled'}
             </span>
-            <span className={`rounded-full px-3 py-1 font-semibold ${canSwag ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'}`}>
+            <span
+              className={`rounded-full px-3 py-1 font-semibold ${canSwag ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'}`}
+            >
               Swag Distribution: {canSwag ? 'Enabled' : 'Disabled'}
             </span>
           </div>
@@ -302,15 +330,24 @@ export default function SubheadWorkbenchPage() {
 
         {/* Shared Operations */}
         <nav aria-label="Shared operations" className="grid gap-3 sm:grid-cols-3">
-          <Link href="/tekron/staff/tasks" className="rounded-xl border border-violet-500/40 bg-violet-600/10 p-4 hover:border-violet-400">
+          <Link
+            href="/tekron/staff/tasks"
+            className="rounded-xl border border-violet-500/40 bg-violet-600/10 p-4 hover:border-violet-400"
+          >
             <p className="text-sm font-bold text-white">Tasks →</p>
             <p className="mt-1 text-xs text-slate-300">Assigned tasks &amp; delegated tracking</p>
           </Link>
-          <Link href="/tekron/staff/shifts" className="rounded-xl border border-cyan-500/40 bg-cyan-600/10 p-4 hover:border-cyan-400">
+          <Link
+            href="/tekron/staff/shifts"
+            className="rounded-xl border border-cyan-500/40 bg-cyan-600/10 p-4 hover:border-cyan-400"
+          >
             <p className="text-sm font-bold text-white">Shifts &amp; Attendance →</p>
             <p className="mt-1 text-xs text-slate-300">My shifts &amp; delegated volunteer scheduling</p>
           </Link>
-          <Link href="/tekron/staff/incidents" className="rounded-xl border border-rose-500/40 bg-rose-600/10 p-4 hover:border-rose-400">
+          <Link
+            href="/tekron/staff/incidents"
+            className="rounded-xl border border-rose-500/40 bg-rose-600/10 p-4 hover:border-rose-400"
+          >
             <p className="text-sm font-bold text-white">Incidents →</p>
             <p className="mt-1 text-xs text-slate-300">Report &amp; manage scoped incidents</p>
           </Link>
@@ -320,19 +357,30 @@ export default function SubheadWorkbenchPage() {
         {(d.canManageVolunteers || canCheckin || canSwag) && (
           <nav aria-label="Delegated operations" className="grid gap-3 sm:grid-cols-3">
             {d.canManageVolunteers && (
-              <Link href="/tekron/staff" className="rounded-xl border border-blue-500/40 bg-blue-600/15 p-4 hover:border-blue-400">
+              <Link
+                href="/tekron/staff/roster#assignments"
+                className="rounded-xl border border-blue-500/40 bg-blue-600/15 p-4 hover:border-blue-400"
+              >
                 <p className="text-sm font-bold text-white">Volunteer Coordination →</p>
-                <p className="mt-1 text-xs text-slate-300">Assign &amp; revoke volunteers in your scope</p>
+                <p className="mt-1 text-xs text-slate-300">
+                  Assign &amp; revoke volunteers in your scope
+                </p>
               </Link>
             )}
             {canCheckin && (
-              <Link href="/tekron/staff/checkin" className="rounded-xl border border-emerald-500/40 bg-emerald-600/15 p-4 hover:border-emerald-400">
+              <Link
+                href="/tekron/staff/checkin"
+                className="rounded-xl border border-emerald-500/40 bg-emerald-600/15 p-4 hover:border-emerald-400"
+              >
                 <p className="text-sm font-bold text-white">Check-In Scanner →</p>
                 <p className="mt-1 text-xs text-slate-300">QR scanning &amp; live attendance</p>
               </Link>
             )}
             {canSwag && (
-              <Link href="/tekron/staff/checkin?mode=swag" className="rounded-xl border border-cyan-500/40 bg-cyan-600/15 p-4 hover:border-cyan-400">
+              <Link
+                href="/tekron/staff/checkin?mode=swag"
+                className="rounded-xl border border-cyan-500/40 bg-cyan-600/15 p-4 hover:border-cyan-400"
+              >
                 <p className="text-sm font-bold text-white">Swag Distribution →</p>
                 <p className="mt-1 text-xs text-slate-300">Track kit claims for authorised events</p>
               </Link>
@@ -375,7 +423,10 @@ export default function SubheadWorkbenchPage() {
                   filteredEvents.map((ev) => (
                     <tr key={ev.id}>
                       <td className="px-4 py-3">
-                        <Link href={`/tekron/${ev.slug}`} className="font-semibold text-white hover:text-blue-400">
+                        <Link
+                          href={`/tekron/${ev.slug}`}
+                          className="font-semibold text-white hover:text-blue-400"
+                        >
                           {ev.title}
                         </Link>
                         {ev.timingChangedCount > 0 && (
@@ -391,7 +442,9 @@ export default function SubheadWorkbenchPage() {
                       <td className="px-4 py-3 text-slate-200">{ev.registrationCount}</td>
                       <td className="px-4 py-3 text-slate-300">{ev.assignedStaffCount}</td>
                       <td className="px-4 py-3 text-right text-slate-300">
-                        {[ev.canCheckin ? 'Check-In' : null, ev.canSwag ? 'Swag' : null].filter(Boolean).join(', ') || 'View'}
+                        {[ev.canCheckin ? 'Check-In' : null, ev.canSwag ? 'Swag' : null]
+                          .filter(Boolean)
+                          .join(', ') || 'View'}
                       </td>
                     </tr>
                   ))
@@ -406,7 +459,10 @@ export default function SubheadWorkbenchPage() {
           <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-bold text-white">Global Support Tickets ({tickets.length})</h2>
-              <Link href="/tekron/staff#support" className="text-[11px] font-medium text-blue-400 hover:underline">
+              <Link
+                href="/tekron/staff#support"
+                className="text-[11px] font-medium text-blue-400 hover:underline"
+              >
                 View all →
               </Link>
             </div>
@@ -414,7 +470,9 @@ export default function SubheadWorkbenchPage() {
               {tickets.slice(0, 6).map((t) => (
                 <li key={t.id} className="py-2 flex items-center justify-between gap-2">
                   <span className="truncate text-slate-200">{t.subject}</span>
-                  <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">{t.status}</span>
+                  <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                    {t.status}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -424,7 +482,10 @@ export default function SubheadWorkbenchPage() {
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <h2 className="text-sm font-bold text-white">Global Audit Logs</h2>
-                <Link href="/tekron/staff/audit" className="text-[11px] font-medium text-blue-400 hover:underline">
+                <Link
+                  href="/tekron/staff/audit"
+                  className="text-[11px] font-medium text-blue-400 hover:underline"
+                >
                   View all →
                 </Link>
               </div>
@@ -451,7 +512,10 @@ export default function SubheadWorkbenchPage() {
           <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-bold text-white">Global Refund History (Read-Only)</h2>
-              <Link href="/tekron/staff/refunds" className="text-[11px] font-medium text-blue-400 hover:underline">
+              <Link
+                href="/tekron/staff/refunds"
+                className="text-[11px] font-medium text-blue-400 hover:underline"
+              >
                 View all →
               </Link>
             </div>

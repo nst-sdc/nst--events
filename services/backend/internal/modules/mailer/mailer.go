@@ -26,6 +26,7 @@ const (
 	CategoryWaitlistPromoted    = "WAITLIST_PROMOTED"
 	CategoryCancellationRefund  = "CANCELLATION_REFUND"
 	CategoryScheduleVenueChange = "SCHEDULE_VENUE_CHANGE"
+	CategoryHackathonBroadcast  = "HACKATHON_BROADCAST"
 	CategoryIncidentCritical    = "INCIDENT_CRITICAL"
 )
 
@@ -47,6 +48,7 @@ type Mailer interface {
 // TemplateData holds non-sensitive fields for transactional email rendering.
 // Secrets such as ticket_secret or payment secrets must never be placed here.
 type TemplateData struct {
+	Message         string
 	ParticipantName string
 	EventName       string
 	EventSlug       string
@@ -72,7 +74,7 @@ func IsValidCategory(category string) bool {
 		CategoryWaitlistPromoted,
 		CategoryCancellationRefund,
 		CategoryScheduleVenueChange,
-		CategoryIncidentCritical:
+		CategoryIncidentCritical, CategoryHackathonBroadcast:
 		return true
 	default:
 		return false
@@ -250,6 +252,9 @@ func RenderTemplate(category string, data TemplateData) (string, string, string,
 		)
 		return subject, htmlBody, textBody, nil
 
+	case CategoryHackathonBroadcast:
+		subject := "Tekron · " + strings.Join(strings.Fields(eventName), " ")
+		return subject, fmt.Sprintf("<h2>%s</h2><p style='white-space:pre-wrap'>%s</p><p>%s</p>", eEvent, html.EscapeString(data.Message), eDash), fmt.Sprintf("%s\n\n%s\n\n%s", eventName, data.Message, dashURL), nil
 	case CategoryIncidentCritical:
 		subject := fmt.Sprintf("Tekron 3.0 CRITICAL Incident — %s", eventName)
 		htmlBody := fmt.Sprintf(

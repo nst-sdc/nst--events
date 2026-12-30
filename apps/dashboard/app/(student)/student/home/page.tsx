@@ -209,7 +209,7 @@ export default function StudentHomePage() {
   const upcomingRegistrations = useMemo(() => {
     return (registrations || [])
       .filter((reg) => {
-        if (reg.registrationStatus !== 'REGISTERED' && reg.registrationStatus !== 'WAITLISTED') {
+        if (reg.registrationStatus !== 'REGISTERED' && reg.registrationStatus !== 'WAITLISTED' && reg.registrationStatus !== 'FORMING') {
           return false;
         }
         if (activeEventReg && reg.id === activeEventReg.id) return false;
@@ -442,7 +442,7 @@ export default function StudentHomePage() {
                     ? 'Live Check-In Active'
                     : featuredRegistration.registrationStatus === 'WAITLISTED'
                       ? 'Waitlisted'
-                      : 'Registered · Up Next'}
+                      : featuredRegistration.registrationStatus === 'FORMING' ? 'Forming team' : 'Registered · Up Next'}
                 </span>
                 {upcomingRegistrations.length > 1 && (
                   <span className="text-xs font-medium text-[#64748B] dark:text-[#94A3B8]">

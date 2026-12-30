@@ -48,6 +48,7 @@ func (h *Handler) getHeadOverview(w http.ResponseWriter, r *http.Request) {
 		Slug               string    `json:"slug"`
 		DepartmentID       uuid.UUID `json:"departmentId"`
 		DepartmentName     string    `json:"departmentName"`
+		Revision           string    `json:"revision"`
 		StartTime          time.Time `json:"startTime"`
 		EndTime            time.Time `json:"endTime"`
 		Status             string    `json:"status"`
@@ -147,13 +148,16 @@ func (h *Handler) getHeadOverview(w http.ResponseWriter, r *http.Request) {
 			depts = append(depts, d)
 		}
 		dRows.Close()
+		if err := dRows.Err(); err != nil {
+			return err
+		}
 
 		now := time.Now().UTC()
 
 		// 1. Department-scoped events only (aggregate counts via SECURITY DEFINER helpers; zero PII).
 		eRows, eErr := tx.Query(ctx, `
 			SELECT e.id, e.title, COALESCE(e.slug, ''), e.department_id, COALESCE(d.name, ''),
-			       e.start_time, e.end_time, e.max_capacity,
+			       public.tekron_schedule_revision(e.start_time,e.end_time,e.registration_start_time,e.registration_end_time),e.start_time, e.end_time, e.max_capacity,
 			       public.tekron_event_active_seat_count(e.id),
 			       public.tekron_event_checked_in_count(e.id),
 			       (SELECT COUNT(*)::int FROM event_staff es WHERE es.event_id = e.id AND es.active = true AND (es.expires_at IS NULL OR es.expires_at > now())),
@@ -170,7 +174,7 @@ func (h *Handler) getHeadOverview(w http.ResponseWriter, r *http.Request) {
 			var ev headEventRow
 			if err := eRows.Scan(
 				&ev.ID, &ev.Title, &ev.Slug, &ev.DepartmentID, &ev.DepartmentName,
-				&ev.StartTime, &ev.EndTime, &ev.MaxCapacity,
+				&ev.Revision, &ev.StartTime, &ev.EndTime, &ev.MaxCapacity,
 				&ev.RegistrationCount, &ev.CheckedInCount, &ev.AssignedStaffCount, &ev.TimingChangedCount,
 			); err != nil {
 				eRows.Close()
@@ -251,9 +255,12 @@ func (h *Handler) getHeadOverview(w http.ResponseWriter, r *http.Request) {
 			staffList = append(staffList, sr)
 		}
 		sRows.Close()
+		if err := sRows.Err(); err != nil {
+			return err
+		}
 
 		// 3. Department-scoped payment analytics (own dept only!).
-		_ = tx.QueryRow(ctx, `
+		if queryErr := tx.QueryRow(ctx, `
 			SELECT
 				COUNT(*) FILTER (WHERE p.status = 'PAID')::int,
 				COUNT(*) FILTER (WHERE p.status = 'CREATED')::int,
@@ -263,10 +270,12 @@ func (h *Handler) getHeadOverview(w http.ResponseWriter, r *http.Request) {
 			JOIN event_registrations r ON r.id = p.registration_id
 			JOIN events e ON e.id = r.event_id
 			WHERE e.fest_id = $1 AND e.department_id::text = ANY($2)
-		`, festID, deptIDs).Scan(&payments.PaidCount, &payments.PendingCount, &payments.FailedCount, &payments.CollectedPaise)
+		`, festID, deptIDs).Scan(&payments.PaidCount, &payments.PendingCount, &payments.FailedCount, &payments.CollectedPaise); queryErr != nil {
+			return queryErr
+		}
 
 		// 4. Explicit global read-only summaries (refund history & open support tickets).
-		_ = tx.QueryRow(ctx, `
+		if queryErr := tx.QueryRow(ctx, `
 			SELECT
 				COUNT(*) FILTER (WHERE p.status = 'REFUNDED')::int,
 				COUNT(*) FILTER (WHERE p.status = 'REFUND_PENDING')::int
@@ -274,12 +283,16 @@ func (h *Handler) getHeadOverview(w http.ResponseWriter, r *http.Request) {
 			JOIN event_registrations r ON r.id = p.registration_id
 			JOIN events e ON e.id = r.event_id
 			WHERE e.fest_id = $1
-		`, festID).Scan(&payments.GlobalRefunded, &payments.GlobalRefPend)
+		`, festID).Scan(&payments.GlobalRefunded, &payments.GlobalRefPend); queryErr != nil {
+			return queryErr
+		}
 
-		_ = tx.QueryRow(ctx, `
+		if queryErr := tx.QueryRow(ctx, `
 			SELECT COUNT(*)::int FROM support_tickets
 			WHERE fest_id = $1 AND status IN ('OPEN', 'IN_PROGRESS')
-		`, festID).Scan(&metrics.GlobalOpenTickets)
+		`, festID).Scan(&metrics.GlobalOpenTickets); queryErr != nil {
+			return queryErr
+		}
 
 		return nil
 	})

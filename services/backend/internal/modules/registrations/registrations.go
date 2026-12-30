@@ -5,12 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -378,11 +382,21 @@ func (h *Handler) getMyRegistrations(w http.ResponseWriter, r *http.Request) {
 	var items []map[string]any
 	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
 		rows, qErr := tx.Query(ctx, `
-			SELECT er.id, er.event_id, er.user_id, er.team_id, er.registration_status::text, er.registered_at,
-				e.title, e.slug, e.start_time, e.end_time, e.state::text, e.location_name
-			FROM event_registrations er
+			WITH mine AS (
+                SELECT id, event_id, user_id, team_id, registration_status, registered_at
+                FROM event_registrations WHERE user_id = $1 AND deleted_at IS NULL
+            )
+            SELECT er.id, er.event_id, er.user_id, er.team_id,
+                CASE WHEN t.status = 'FORMING' THEN 'FORMING' ELSE er.registration_status::text END, er.registered_at,
+				e.title, e.slug, e.start_time, e.end_time, e.state::text, e.location_name, e.event_type::text, e.metadata->>'banner_url',
+                CASE WHEN t.id IS NOT NULL THEN jsonb_build_object(
+                   'id',t.id,'name',t.name,'leaderId',t.leader_id,'status',t.status,'memberCount',cnt.member_count
+                ) END
+            FROM mine er
 			JOIN events e ON e.id = er.event_id
-			WHERE er.user_id = $1 AND er.deleted_at IS NULL
+			LEFT JOIN teams t ON t.id = er.team_id AND t.deleted_at IS NULL AND er.registration_status <> 'CANCELLED'
+            LEFT JOIN public.get_team_member_counts(ARRAY(SELECT team_id FROM mine WHERE team_id IS NOT NULL)) cnt
+                ON cnt.team_id = t.id
 			ORDER BY er.registered_at DESC
 		`, uid)
 		if qErr != nil {
@@ -396,7 +410,10 @@ func (h *Handler) getMyRegistrations(w http.ResponseWriter, r *http.Request) {
 			var status, title, state string
 			var slug, loc pgtype.Text
 			var regAt, st, et time.Time
-			if sErr := rows.Scan(&id, &eid, &ruid, &teamID, &status, &regAt, &title, &slug, &st, &et, &state, &loc); sErr != nil {
+			var team json.RawMessage
+			var eventType string
+			var banner *string
+			if sErr := rows.Scan(&id, &eid, &ruid, &teamID, &status, &regAt, &title, &slug, &st, &et, &state, &loc, &eventType, &banner, &team); sErr != nil {
 				return sErr
 			}
 			var tID, sVal, lVal any
@@ -414,6 +431,7 @@ func (h *Handler) getMyRegistrations(w http.ResponseWriter, r *http.Request) {
 				"eventId":            eid.String(),
 				"userId":             ruid.String(),
 				"teamId":             tID,
+				"team":               team,
 				"registrationStatus": status,
 				"registeredAt":       regAt.UTC().Format(time.RFC3339Nano),
 				"event": map[string]any{
@@ -424,6 +442,7 @@ func (h *Handler) getMyRegistrations(w http.ResponseWriter, r *http.Request) {
 					"endTime":      et.UTC().Format(time.RFC3339Nano),
 					"state":        state,
 					"locationName": lVal,
+					"eventType":    eventType, "metadata": map[string]*string{"banner_url": banner},
 				},
 			})
 		}
@@ -448,92 +467,35 @@ func (h *Handler) getMyRegistrationStatus(w http.ResponseWriter, r *http.Request
 		return
 	}
 	ctx := r.Context()
-	var resp map[string]any
-	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
-		var regType string
-		if eErr := tx.QueryRow(ctx, `SELECT registration_type::text FROM events WHERE id = $1`, eventID).Scan(&regType); eErr != nil {
-			if errors.Is(eErr, pgx.ErrNoRows) {
-				return httputil.NotFound("Event not found")
+	var resp struct {
+		Status           string     `json:"status"`
+		TeamID           *uuid.UUID `json:"team_id,omitempty"`
+		WaitlistPosition *int       `json:"waitlist_position,omitempty"`
+	}
+	err = database.WithUserContextReadOnlyTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
+		var canRank bool
+		qErr := tx.QueryRow(ctx, `
+            SELECT CASE WHEN t.status = 'FORMING' THEN 'FORMING'
+                        ELSE COALESCE(er.registration_status::text, 'NOT_REGISTERED') END,
+                   er.team_id,
+                   CASE WHEN er.registration_status = 'WAITLISTED' AND e.fest_id IS NOT NULL THEN er.waitlist_position END,
+                   e.fest_id IS NULL AND to_regprocedure('public.campus_my_waitlist_position(uuid)') IS NOT NULL
+            FROM events e
+            LEFT JOIN event_registrations er ON er.event_id = e.id AND er.user_id = $2 AND er.deleted_at IS NULL
+            LEFT JOIN teams t ON t.id = er.team_id AND t.deleted_at IS NULL AND er.registration_status <> 'CANCELLED'
+            WHERE e.id = $1 AND e.deleted_at IS NULL
+        `, eventID, uid).Scan(&resp.Status, &resp.TeamID, &resp.WaitlistPosition, &canRank)
+		if errors.Is(qErr, pgx.ErrNoRows) {
+			return httputil.NotFound("Event not found")
+		}
+		if qErr != nil {
+			return fmt.Errorf("read registration status: %w", qErr)
+		}
+		// During a rolling migration an unavailable position must not block membership reads.
+		if resp.Status == "WAITLISTED" && canRank {
+			if err := tx.QueryRow(ctx, `SELECT public.campus_my_waitlist_position($1)`, eventID).Scan(&resp.WaitlistPosition); err != nil {
+				return fmt.Errorf("read waitlist position: %w", err)
 			}
-			return eErr
-		}
-		var regID uuid.UUID
-		var teamID pgtype.UUID
-		var status string
-		var regAt time.Time
-		rErr := tx.QueryRow(ctx, `
-			SELECT id, team_id, registration_status::text, registered_at
-			FROM event_registrations
-			WHERE event_id = $1 AND user_id = $2 AND deleted_at IS NULL
-			LIMIT 1
-		`, eventID, uid).Scan(&regID, &teamID, &status, &regAt)
-		if errors.Is(rErr, pgx.ErrNoRows) {
-			resp = map[string]any{"status": "NOT_REGISTERED"}
-			return nil
-		}
-		if rErr != nil {
-			return rErr
-		}
-
-		finalStatus := status
-		if teamID.Valid {
-			var teamStatus string
-			if tErr := tx.QueryRow(ctx, `SELECT status::text FROM teams WHERE id = $1`, teamID.Bytes).Scan(&teamStatus); tErr == nil && teamStatus == "FORMING" {
-				finalStatus = "FORMING"
-			}
-		}
-
-		var waitlistPos any
-		if finalStatus == "WAITLISTED" {
-			var count int32
-			if regType == "INDIVIDUAL" {
-				if cErr := tx.QueryRow(ctx, `
-					SELECT COUNT(*)::int
-					FROM event_registrations er
-					WHERE er.event_id = $1
-					  AND er.registration_status = 'WAITLISTED'
-					  AND er.team_id IS NULL
-					  AND er.deleted_at IS NULL
-					  AND (er.registered_at < $2 OR (er.registered_at = $2 AND er.id < $3))
-				`, eventID, regAt, regID).Scan(&count); cErr != nil {
-					return cErr
-				}
-				waitlistPos = count + 1
-			} else if regType == "TEAM" && teamID.Valid {
-				var myMinReg pgtype.Timestamptz
-				if mErr := tx.QueryRow(ctx, `SELECT min(registered_at) FROM event_registrations WHERE team_id = $1 AND deleted_at IS NULL`, teamID.Bytes).Scan(&myMinReg); mErr != nil {
-					return mErr
-				}
-				if myMinReg.Valid {
-					if cErr := tx.QueryRow(ctx, `
-						SELECT COUNT(t.id)::int
-						FROM teams t
-						WHERE t.event_id = $1
-						  AND t.status = 'WAITLISTED'
-						  AND t.deleted_at IS NULL
-						  AND (
-						    (SELECT min(er.registered_at) FROM event_registrations er WHERE er.team_id = t.id AND er.deleted_at IS NULL) < $2
-						    OR (
-						      (SELECT min(er.registered_at) FROM event_registrations er WHERE er.team_id = t.id AND er.deleted_at IS NULL) = $2
-						      AND t.id < $3
-						    )
-						  )
-					`, eventID, myMinReg.Time, teamID.Bytes).Scan(&count); cErr != nil {
-						return cErr
-					}
-					waitlistPos = count + 1
-				}
-			}
-		}
-
-		var tID any
-		if teamID.Valid {
-			tID = teamID.String()
-		}
-		resp = map[string]any{
-			"status":            finalStatus,
-			"team_id":           tID,
-			"waitlist_position": waitlistPos,
 		}
 		return nil
 	})
@@ -579,12 +541,17 @@ func ValidateRegistrationEligibility(ctx context.Context, tx pgx.Tx, _ *sqlc.Que
 
 // ValidateRegistrationResponses validates submitted form responses against the event's active registration form fields.
 func ValidateRegistrationResponses(ctx context.Context, tx pgx.Tx, eventID uuid.UUID, responses []FormResponseInput) error {
+	return ValidateFormResponses(ctx, tx, eventID, nil, responses)
+}
+
+// ValidateFormResponses limits answers to one form. A nil form ID denotes registration.
+func ValidateFormResponses(ctx context.Context, tx pgx.Tx, eventID uuid.UUID, formID *uuid.UUID, responses []FormResponseInput) error {
 	rows, err := tx.Query(ctx, `
 		SELECT eff.field_definition_id, eff.is_required, fd.field_type::text, COALESCE(fd.options::text, ''), fd.label
 		FROM event_form_fields eff
 		JOIN field_definitions fd ON fd.id = eff.field_definition_id
-		WHERE eff.event_id = $1 AND eff.form_id IS NULL
-	`, eventID)
+		WHERE eff.event_id = $1 AND eff.form_id IS NOT DISTINCT FROM $2::uuid
+	`, eventID, formID)
 	if err != nil {
 		return err
 	}
@@ -596,7 +563,7 @@ func ValidateRegistrationResponses(ctx context.Context, tx pgx.Tx, eventID uuid.
 		options   []string
 		label     string
 	}
-	allowed := make(map[uuid.UUID]fieldMeta)
+	allowed := make(map[uuid.UUID]fieldMeta, len(responses))
 	for rows.Next() {
 		var fdID uuid.UUID
 		var req bool
@@ -606,7 +573,9 @@ func ValidateRegistrationResponses(ctx context.Context, tx pgx.Tx, eventID uuid.
 		}
 		var opts []string
 		if optsRaw != "" {
-			_ = json.Unmarshal([]byte(optsRaw), &opts)
+			if err := json.Unmarshal([]byte(optsRaw), &opts); err != nil {
+				return fmt.Errorf("decode registration options: %w", err)
+			}
 		}
 		allowed[fdID] = fieldMeta{required: req, fieldType: ftype, options: opts, label: label}
 	}
@@ -620,9 +589,16 @@ func ValidateRegistrationResponses(ctx context.Context, tx pgx.Tx, eventID uuid.
 		if pErr != nil {
 			return httputil.BadRequest("Invalid fieldDefinitionId")
 		}
+		if _, duplicate := provided[fdID]; duplicate {
+			return httputil.BadRequest("Duplicate field response")
+		}
 		meta, ok := allowed[fdID]
 		if !ok {
-			return httputil.BadRequest("Field " + resp.FieldDefinitionID + " is not part of this event's registration form")
+			return httputil.BadRequest("This field is not part of the selected form")
+		}
+		if !meta.required && strings.TrimSpace(resp.Value) == "[]" && meta.fieldType == "MULTI_SELECT" {
+			provided[fdID] = ""
+			continue
 		}
 		if vErr := validateFieldValue(meta.fieldType, meta.options, meta.label, resp.Value); vErr != nil {
 			return vErr
@@ -630,7 +606,7 @@ func ValidateRegistrationResponses(ctx context.Context, tx pgx.Tx, eventID uuid.
 		provided[fdID] = resp.Value
 	}
 
-	var missing []string
+	missing := make([]string, 0, len(allowed))
 	for fdID, meta := range allowed {
 		if !meta.required {
 			continue
@@ -638,11 +614,12 @@ func ValidateRegistrationResponses(ctx context.Context, tx pgx.Tx, eventID uuid.
 		val, ok := provided[fdID]
 		trimmed := strings.TrimSpace(val)
 		if !ok || trimmed == "" || trimmed == "[]" {
-			missing = append(missing, fdID.String())
+			missing = append(missing, meta.label)
 		}
 	}
 	if len(missing) > 0 {
-		return httputil.BadRequest("Missing required registration fields: " + strings.Join(missing, ", "))
+		slices.Sort(missing)
+		return httputil.BadRequest("Missing required fields: " + strings.Join(missing, ", "))
 	}
 	return nil
 }
@@ -652,34 +629,55 @@ func validateFieldValue(fieldType string, options []string, label, value string)
 	if trimmed == "" {
 		return nil
 	}
+	if utf8.RuneCountInString(trimmed) > 2000 {
+		return httputil.BadRequest(label + " is too long")
+	}
 	switch fieldType {
+	case "EMAIL":
+		addr, err := mail.ParseAddress(trimmed)
+		_, domain, hasDomain := strings.Cut(trimmed, "@")
+		if err != nil || addr.Address != trimmed || !hasDomain || !strings.Contains(domain, ".") {
+			return httputil.BadRequest(label + " must be a valid email address")
+		}
+	case "PHONE":
+		digits := 0
+		for i, c := range trimmed {
+			switch {
+			case c >= '0' && c <= '9':
+				digits++
+			case strings.ContainsRune(" ().-", c) || (i == 0 && c == '+'):
+			default:
+				return httputil.BadRequest(label + " must be a valid phone number")
+			}
+		}
+		if digits < 7 || digits > 15 || len(trimmed) > 25 {
+			return httputil.BadRequest(label + " must be a valid phone number")
+		}
 	case "NUMBER":
-		if _, err := strconv.ParseFloat(trimmed, 64); err != nil {
+		if n, err := strconv.ParseFloat(trimmed, 64); err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
 			return httputil.BadRequest(label + " must be a valid number")
 		}
 	case "URL":
 		u, err := url.ParseRequestURI(trimmed)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
 			return httputil.BadRequest(label + " must be a valid HTTP/HTTPS URL")
 		}
 	case "BOOLEAN":
 		if trimmed != "true" && trimmed != "false" {
 			return httputil.BadRequest(label + " must be true or false")
 		}
-	case "SELECT":
+	case "SELECT", "RADIO":
 		if len(options) > 0 && !slices.Contains(options, value) {
 			return httputil.BadRequest(label + " has an invalid selection")
 		}
-	case "MULTISELECT":
+	case "MULTI_SELECT", "MULTISELECT":
 		var selected []string
-		if err := json.Unmarshal([]byte(trimmed), &selected); err != nil {
-			return httputil.BadRequest(label + " must be a JSON array")
+		if err := json.Unmarshal([]byte(trimmed), &selected); err != nil || len(selected) == 0 {
+			return httputil.BadRequest(label + " must be a non-empty selection")
 		}
-		if len(options) > 0 {
-			for _, s := range selected {
-				if !slices.Contains(options, s) {
-					return httputil.BadRequest(label + " contains an invalid selection")
-				}
+		for _, s := range selected {
+			if strings.TrimSpace(s) == "" || (len(options) > 0 && !slices.Contains(options, s)) {
+				return httputil.BadRequest(label + " contains an invalid selection")
 			}
 		}
 	}
@@ -688,40 +686,36 @@ func validateFieldValue(fieldType string, options []string, label, value string)
 
 // SaveRegistrationResponses persists validated form responses and updates student profile values.
 func SaveRegistrationResponses(ctx context.Context, tx pgx.Tx, uid, regID uuid.UUID, responses []FormResponseInput) error {
-	deduped := make(map[uuid.UUID]string, len(responses))
-	order := make([]uuid.UUID, 0, len(responses))
+	if len(responses) == 0 {
+		return nil
+	}
+	ids := make([]uuid.UUID, 0, len(responses))
+	values := make([]string, 0, len(responses))
 	for _, r := range responses {
-		fdID, err := uuid.Parse(r.FieldDefinitionID)
+		id, err := uuid.Parse(r.FieldDefinitionID)
 		if err != nil {
 			return httputil.BadRequest("Invalid fieldDefinitionId")
 		}
-		if _, exists := deduped[fdID]; !exists {
-			order = append(order, fdID)
-		}
-		deduped[fdID] = r.Value
+		ids = append(ids, id)
+		values = append(values, r.Value)
 	}
-
-	for _, fdID := range order {
-		val := deduped[fdID]
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO event_registration_responses (id, event_registration_id, form_id, field_definition_id, value, created_at)
-			VALUES (gen_random_uuid(), $1, NULL, $2, $3, now())
-			ON CONFLICT (event_registration_id, field_definition_id) WHERE form_id IS NULL
-			DO UPDATE SET value = EXCLUDED.value
-		`, regID, fdID, val); err != nil {
-			return err
-		}
-		var isReusable bool
-		if err := tx.QueryRow(ctx, `SELECT is_reusable FROM field_definitions WHERE id = $1`, fdID).Scan(&isReusable); err == nil && isReusable {
-			if _, uErr := tx.Exec(ctx, `
-				INSERT INTO student_profile_values (id, user_id, field_definition_id, value, updated_at)
-				VALUES (gen_random_uuid(), $1, $2, $3, now())
-				ON CONFLICT (user_id, field_definition_id)
-				DO UPDATE SET value = EXCLUDED.value, updated_at = now()
-			`, uid, fdID, val); uErr != nil {
-				return uErr
-			}
-		}
+	_, err := tx.Exec(ctx, `
+        WITH answers AS (
+            SELECT * FROM unnest($2::uuid[], $3::text[]) AS a(field_id, value)
+        ), saved AS (
+            INSERT INTO event_registration_responses (id,event_registration_id,form_id,field_definition_id,value,created_at)
+            SELECT gen_random_uuid(),$1,NULL,field_id,value,now() FROM answers
+            ON CONFLICT (event_registration_id,field_definition_id) WHERE form_id IS NULL
+            DO UPDATE SET value = EXCLUDED.value
+        )
+        INSERT INTO student_profile_values (id,user_id,field_definition_id,value,updated_at)
+        SELECT gen_random_uuid(),$4,a.field_id,a.value,now()
+        FROM answers a JOIN field_definitions f ON f.id = a.field_id WHERE f.is_reusable
+        ON CONFLICT (user_id,field_definition_id)
+        DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+    `, regID, ids, values, uid)
+	if err != nil {
+		return fmt.Errorf("save registration answers: %w", err)
 	}
 	return nil
 }

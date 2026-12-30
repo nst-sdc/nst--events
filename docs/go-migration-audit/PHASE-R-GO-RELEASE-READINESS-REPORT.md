@@ -189,3 +189,4 @@ Inspected via `gh api repos/nst-sdc/nst--events/environments`:
 2. When K3s staging cluster is online, dispatch `go-deploy.yml` (`environment=staging`, immutable SHA) and run live smoke + Alertmanager + k6 checks.
 3. Merge `feature/go-backend-migration` into `main` via reviewed PR.
 4. Dispatch `go-deploy.yml` (`environment=production`, immutable `main` SHA) with reviewer approval.
+

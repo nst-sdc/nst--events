@@ -3,7 +3,7 @@
     "name": "NST Events",
     "slug": "nst-events",
     "scheme": "nstevents",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -18,7 +18,7 @@
     },
     "ios": {
       "supportsTablet": false,
-      "buildNumber": "1",
+      "buildNumber": "2",
       "entitlements": {
         "aps-environment": "production"
       },
@@ -47,7 +47,7 @@
         "android.permission.SYSTEM_ALERT_WINDOW"
       ],
       "package": "org.nstsdc.events",
-      "versionCode": 2
+      "versionCode": 3
     },
     "web": {
       "favicon": "./assets/favicon.png"

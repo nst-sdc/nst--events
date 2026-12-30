@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState } from 'react';
 import { Send, CheckCircle2, AlertCircle, Clock, ShieldAlert } from 'lucide-react';
 import { useEventForm, useSubmitEventForm } from '../../hooks/useEventForms';
 import { useProfileValues } from '../../hooks/useProfileValues';
@@ -18,7 +18,11 @@ interface StudentEventFormModalProps {
   onSubmitted?: () => void;
 }
 
-export function StudentEventFormModal({
+export function StudentEventFormModal(props: StudentEventFormModalProps) {
+  return props.formId ? <StudentForm key={props.formId} {...props} /> : null;
+}
+
+function StudentForm({
   eventId,
   formId,
   formTitle,
@@ -26,45 +30,22 @@ export function StudentEventFormModal({
   onClose,
   onSubmitted,
 }: StudentEventFormModalProps) {
-  const { data: formDetails, isLoading } = useEventForm(eventId, formId);
+  const { data: formDetails, isLoading, isError, refetch } = useEventForm(eventId, formId);
   const { data: profileValues } = useProfileValues();
   const { mutateAsync: submitResponses, isPending: isSubmitting } = useSubmitEventForm(eventId);
 
-  const [responses, setResponses] = useState<Record<string, string>>({});
+  const [edited, setResponses] = useState<Record<string, string>>({});
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSuccess, setIsSuccess] = useState(false);
-  const [prefilledFields, setPrefilledFields] = useState<Set<string>>(new Set());
-
-  // Reset state when formId changes
-  useEffect(() => {
-    setResponses({});
-    setFieldErrors({});
-    setErrorMsg(null);
-    setIsSuccess(false);
-    setPrefilledFields(new Set());
-  }, [formId]);
-
-  // Prefill reusable fields from the student's saved profile values
-  useEffect(() => {
-    if (!formDetails?.fields || !profileValues) return;
-    setResponses((prev) => {
-      const next = { ...prev };
-      const prefilled = new Set<string>();
-      for (const field of formDetails.fields) {
-        if (next[field.fieldDefinitionId] !== undefined) continue;
-        const match = profileValues.find(
-          (p) => p.fieldDefinitionId === field.fieldDefinitionId
-        );
-        if (match && match.value) {
-          next[field.fieldDefinitionId] = match.value;
-          prefilled.add(field.fieldDefinitionId);
-        }
-      }
-      setPrefilledFields(prefilled);
-      return next;
-    });
-  }, [formDetails, profileValues]);
+  const responses: Record<string, string> = {};
+  const prefilledFields = new Set<string>();
+  for (const field of formDetails?.fields ?? []) {
+    const id = field.fieldDefinitionId;
+    const saved = profileValues?.find(value => value.fieldDefinitionId === id)?.value;
+    responses[id] = edited[id] ?? saved ?? '';
+    if (saved && edited[id] === undefined) prefilledFields.add(id);
+  }
 
   const handleFieldChange = (fieldDefId: string, value: string) => {
     setResponses((prev) => ({
@@ -81,17 +62,14 @@ export function StudentEventFormModal({
     }
   };
 
-  const isClosed = useMemo(() => {
-    if (!formDetails?.closeAt) return false;
-    return new Date(formDetails.closeAt) <= new Date();
-  }, [formDetails?.closeAt]);
+  const isClosed = !!formDetails?.closeAt && new Date(formDetails.closeAt) <= new Date();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formId || !formDetails) return;
+    if (!formId || !formDetails?.fields || isSubmitting) return;
     setErrorMsg(null);
 
-    if (isClosed) {
+    if (isClosed || (formDetails.closeAt && Date.parse(formDetails.closeAt) <= Date.now())) {
       setErrorMsg('This form has closed for submissions.');
       return;
     }
@@ -114,18 +92,15 @@ export function StudentEventFormModal({
       });
       setIsSuccess(true);
       if (onSubmitted) onSubmitted();
-      setTimeout(() => {
-        onClose();
-      }, 1500);
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to submit form. Please check your answers and try again.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not submit the form. Please try again.');
     }
   };
 
   return (
     <Modal
       isOpen={!!formId}
-      onClose={onClose}
+      onClose={() => { if (!isSubmitting) onClose(); }}
       title={`${purpose} // ${formTitle}`}
       maxWidth="max-w-2xl"
     >
@@ -134,17 +109,23 @@ export function StudentEventFormModal({
           <div className="py-12 text-center">
             <CheckCircle2 className="w-16 h-16 text-[#0057FF] dark:text-[#00E5FF] mx-auto mb-4 animate-bounce" />
             <h3 className="font-mono text-lg font-bold text-zinc-900 dark:text-white uppercase tracking-wider">
-              TRANSMISSION SUCCESSFUL
+              Responses submitted
             </h3>
             <p className="font-mono text-xs text-zinc-500 dark:text-[#a0a4b8] mt-2">
-              Your responses have been recorded in the event ledger.
+              Your responses have been saved.
             </p>
+            <button type="button" className="mt-4 underline" onClick={onClose}>Done</button>
           </div>
         ) : isLoading ? (
           <div className="py-16 text-center font-mono text-xs text-zinc-500 dark:text-[#a0a4b8] uppercase tracking-widest">
             LOADING EVENT FORM SPECIFICATIONS...
           </div>
-        ) : !formDetails || formDetails.fields.length === 0 ? (
+        ) : isError || !formDetails || !Array.isArray(formDetails.fields) ? (
+          <div role="alert" className="py-12 text-center">
+            <p>Could not load the questions for this form.</p>
+            <button type="button" className="mt-4 underline" onClick={() => void refetch()}>Retry</button>
+          </div>
+        ) : formDetails.fields.length === 0 ? (
           <div className="py-12 text-center">
             <p className="font-mono text-xs text-zinc-500 dark:text-[#a0a4b8] uppercase">
               No input fields configured for this form.

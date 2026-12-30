@@ -1,6 +1,6 @@
 'use client';
 
-import { usePathname } from 'next/navigation';
+import { usePathname, useSelectedLayoutSegments } from 'next/navigation';
 import React from 'react';
 import { LandingShell } from './LandingShell';
 
@@ -11,9 +11,11 @@ import { LandingShell } from './LandingShell';
  */
 export function TekronParticipantShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() || '/tekron';
+  const segments = useSelectedLayoutSegments();
+  const isCampaign = segments.length === 1 && segments[0] === 'hackathon';
   const isStaffRoute = pathname === '/tekron/staff' || pathname.startsWith('/tekron/staff/');
 
-  if (isStaffRoute) {
+  if (isStaffRoute || isCampaign) {
     return <>{children}</>;
   }
 

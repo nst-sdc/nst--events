@@ -61,6 +61,13 @@ func validateEventPayload(p *eventUpsertPayload) error {
 	if !slugRe.MatchString(p.Slug) || len(p.Slug) > 80 {
 		return httputil.BadRequest("Slug must be lowercase alphanumeric with hyphens (1-80 chars)")
 	}
+	if p.EventType != nil {
+		switch strings.ToUpper(strings.TrimSpace(*p.EventType)) {
+		case "", "WORKSHOP", "SEMINAR", "COMPETITION", "MEETUP", "HACKATHON", "OTHER", "CULTURAL", "SPORTS":
+		default:
+			return httputil.BadRequest("Unknown event type")
+		}
+	}
 	if p.StartTime.IsZero() || p.EndTime.IsZero() || !p.EndTime.After(p.StartTime) {
 		return httputil.BadRequest("Event endTime must be after startTime")
 	}
@@ -74,6 +81,9 @@ func validateEventPayload(p *eventUpsertPayload) error {
 	}
 	if regState != "OPEN" && regState != "CLOSED" && regState != "SCHEDULED" {
 		return httputil.BadRequest("registrationState must be OPEN, CLOSED, or SCHEDULED")
+	}
+	if regState == "SCHEDULED" && (p.RegistrationStartTime == nil || p.RegistrationEndTime == nil) {
+		return httputil.BadRequest("Scheduled registration requires an opening and closing time")
 	}
 	p.RegistrationState = regState
 
@@ -168,12 +178,20 @@ func (h *Handler) createStaffEvent(w http.ResponseWriter, r *http.Request) {
 	if body.Currency != nil && strings.TrimSpace(*body.Currency) != "" {
 		currency = strings.ToUpper(strings.TrimSpace(*body.Currency))
 	}
-	pointsJSON, _ := json.Marshal(nonNilMap(body.PointsConfig))
-	contentJSON, _ := json.Marshal(nonNilMap(body.Content))
+	pointsJSON, err := json.Marshal(nonNilMap(body.PointsConfig))
+	if err != nil {
+		httputil.HandleError(w, httputil.BadRequest("Invalid points configuration"))
+		return
+	}
+	contentJSON, err := json.Marshal(nonNilMap(body.Content))
+	if err != nil {
+		httputil.HandleError(w, httputil.BadRequest("Invalid event content"))
+		return
+	}
 
 	ctx := r.Context()
 	var createdID uuid.UUID
-	err = database.WithSystemTx(ctx, h.pool, func(tx pgx.Tx, _ *sqlc.Queries) error {
+	err = database.WithUserContextTx(ctx, h.pool, actorID, func(tx pgx.Tx, _ *sqlc.Queries) error {
 		isSRC, sErr := middleware.IsFestSRC(ctx, tx, actorID, festID)
 		if sErr != nil {
 			return sErr
@@ -269,7 +287,7 @@ func (h *Handler) getStaffEvent(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	var payload map[string]any
-	err = database.WithSystemTx(ctx, h.pool, func(tx pgx.Tx, q *sqlc.Queries) error {
+	err = database.WithUserContextReadOnlyTx(ctx, h.pool, actorID, func(tx pgx.Tx, q *sqlc.Queries) error {
 		if !h.canManageFestEvent(ctx, tx, q, actorID, eventID) {
 			return httputil.Forbidden("Insufficient permissions to manage this event")
 		}
@@ -310,28 +328,21 @@ func (h *Handler) getStaffEvent(w http.ResponseWriter, r *http.Request) {
 		}
 
 		var confirmed, pending, waitlisted, checkedIn, teamCount, indivCount, paidCount int64
-		if qErr := tx.QueryRow(ctx, `
-			SELECT
-				COUNT(*) FILTER (WHERE registration_status = 'REGISTERED')::bigint,
-				COUNT(*) FILTER (WHERE registration_status = 'PENDING_PAYMENT' AND hold_expires_at > NOW())::bigint,
-				COUNT(*) FILTER (WHERE registration_status = 'WAITLISTED')::bigint,
-				COUNT(*) FILTER (WHERE checked_in_at IS NOT NULL)::bigint,
-				COUNT(DISTINCT team_id) FILTER (WHERE team_id IS NOT NULL AND registration_status IN ('REGISTERED', 'PENDING_PAYMENT'))::bigint,
-				COUNT(*) FILTER (WHERE team_id IS NULL AND registration_status IN ('REGISTERED', 'PENDING_PAYMENT'))::bigint
-			FROM event_registrations
-			WHERE event_id = $1 AND deleted_at IS NULL
-		`, eventID).Scan(&confirmed, &pending, &waitlisted, &checkedIn, &teamCount, &indivCount); qErr != nil {
-			return qErr
+		if err := tx.QueryRow(ctx, `SELECT confirmed,pending,waitlisted,checked_in,teams,individuals,paid
+			FROM public.tekron_staff_event_totals($1)`, eventID).Scan(&confirmed, &pending, &waitlisted, &checkedIn, &teamCount, &indivCount, &paidCount); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return httputil.Forbidden("Insufficient permission to view event statistics")
+			}
+			return fmt.Errorf("load staff event totals: %w", err)
 		}
-		_ = tx.QueryRow(ctx, `
-			SELECT COUNT(*)::bigint FROM payments p
-			JOIN event_registrations r ON r.id = p.registration_id
-			WHERE r.event_id = $1 AND p.status IN ('PAID', 'REFUND_PENDING')
-		`, eventID).Scan(&paidCount)
 
 		var pointsCfg, contentCfg map[string]any
-		_ = json.Unmarshal(pointsRaw, &pointsCfg)
-		_ = json.Unmarshal(contentRaw, &contentCfg)
+		if err := json.Unmarshal(pointsRaw, &pointsCfg); err != nil {
+			return fmt.Errorf("decode pointsRaw: %w", err)
+		}
+		if err := json.Unmarshal(contentRaw, &contentCfg); err != nil {
+			return fmt.Errorf("decode contentRaw: %w", err)
+		}
 
 		var seatsLeft *int64
 		if maxCap.Valid {
@@ -432,12 +443,20 @@ func (h *Handler) updateStaffEvent(w http.ResponseWriter, r *http.Request) {
 		deptID = pgtype.UUID{Bytes: parsed, Valid: true}
 	}
 
-	pointsJSON, _ := json.Marshal(nonNilMap(body.PointsConfig))
-	contentJSON, _ := json.Marshal(nonNilMap(body.Content))
+	pointsJSON, err := json.Marshal(nonNilMap(body.PointsConfig))
+	if err != nil {
+		httputil.HandleError(w, httputil.BadRequest("Invalid points configuration"))
+		return
+	}
+	contentJSON, err := json.Marshal(nonNilMap(body.Content))
+	if err != nil {
+		httputil.HandleError(w, httputil.BadRequest("Invalid event content"))
+		return
+	}
 
 	ctx := r.Context()
 	var newVersion int32
-	err = database.WithSystemTx(ctx, h.pool, func(tx pgx.Tx, q *sqlc.Queries) error {
+	err = database.WithUserContextTx(ctx, h.pool, actorID, func(tx pgx.Tx, q *sqlc.Queries) error {
 		if !h.canManageFestEvent(ctx, tx, q, actorID, eventID) {
 			return httputil.Forbidden("Insufficient permissions to edit this event")
 		}
@@ -451,16 +470,28 @@ func (h *Handler) updateStaffEvent(w http.ResponseWriter, r *http.Request) {
 		var curSlug pgtype.Text
 		var curVisibility string
 		var curStart, curEnd time.Time
-		var curLocation pgtype.Text
+		var currentDept pgtype.UUID
 		if qErr := tx.QueryRow(ctx, `
 			SELECT fest_id, registration_type::text, is_paid, price_paise, version, title, slug,
-			       COALESCE(fest_visibility::text, 'HIDDEN'), start_time, end_time, location_name
+			       COALESCE(fest_visibility::text, 'HIDDEN'), start_time, end_time, department_id
 			FROM events WHERE id = $1 AND deleted_at IS NULL FOR UPDATE
-		`, eventID).Scan(&festID, &curRegType, &curIsPaid, &curPrice, &curVersion, &curTitle, &curSlug, &curVisibility, &curStart, &curEnd, &curLocation); qErr != nil {
+		`, eventID).Scan(&festID, &curRegType, &curIsPaid, &curPrice, &curVersion, &curTitle, &curSlug, &curVisibility, &curStart, &curEnd, &currentDept); qErr != nil {
 			if errors.Is(qErr, pgx.ErrNoRows) {
 				return httputil.NotFound("Event not found")
 			}
 			return qErr
+		}
+		if !festID.Valid {
+			return httputil.NotFound("Festival event not found")
+		}
+		if currentDept != deptID {
+			central, err := middleware.IsFestSRC(ctx, tx, actorID, uuid.UUID(festID.Bytes))
+			if err != nil {
+				return err
+			}
+			if !central {
+				return httputil.Forbidden("Only central staff can move an event between departments")
+			}
 		}
 		if body.Version != curVersion {
 			return httputil.Conflict("VERSION_CONFLICT", "Event was modified by another staff member; reload and retry")
@@ -514,24 +545,28 @@ func (h *Handler) updateStaffEvent(w http.ResponseWriter, r *http.Request) {
 			return httputil.Conflict("CAPACITY_BELOW_COMMITMENTS", "Cannot reduce maxParticipants below current active participants")
 		}
 
-		_ = tx.QueryRow(ctx, `
+		if queryErr := tx.QueryRow(ctx, `
 			SELECT COUNT(*)::int FROM payments p
 			JOIN event_registrations r ON r.id = p.registration_id
 			WHERE r.event_id = $1 AND p.status IN ('PAID', 'REFUND_PENDING')
-		`, eventID).Scan(&paidCount)
+		`, eventID).Scan(&paidCount); queryErr != nil {
+			return queryErr
+		}
 		if paidCount > 0 && (body.IsPaid != curIsPaid || body.PricePaise != curPrice) {
 			return httputil.Conflict("UNSAFE_PRICING_CHANGE", "Cannot alter pricing after payments have been captured")
 		}
 
 		if curRegType == "TEAM" && totalRegs > 0 && (body.TeamMin != nil || body.TeamMax != nil) {
 			var minTeamSize, maxTeamSize int32
-			_ = tx.QueryRow(ctx, `
+			if queryErr := tx.QueryRow(ctx, `
 				SELECT COALESCE(MIN(cnt), 0)::int, COALESCE(MAX(cnt), 0)::int FROM (
 					SELECT COUNT(*) AS cnt FROM event_registrations
 					WHERE event_id = $1 AND team_id IS NOT NULL AND deleted_at IS NULL AND registration_status IN ('REGISTERED', 'PENDING_PAYMENT')
 					GROUP BY team_id
 				) t
-			`, eventID).Scan(&minTeamSize, &maxTeamSize)
+			`, eventID).Scan(&minTeamSize, &maxTeamSize); queryErr != nil {
+				return queryErr
+			}
 			if body.TeamMax != nil && maxTeamSize > *body.TeamMax {
 				return httputil.Conflict("UNSAFE_TEAM_BOUNDS", "Existing team exceeds the requested teamMax")
 			}
@@ -598,42 +633,19 @@ func (h *Handler) updateStaffEvent(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 
-		newLoc := ""
-		if body.LocationName != nil {
-			newLoc = strings.TrimSpace(*body.LocationName)
-		}
-		scheduleChanged := !curStart.UTC().Equal(body.StartTime.UTC()) ||
-			!curEnd.UTC().Equal(body.EndTime.UTC()) ||
-			strings.TrimSpace(curLocation.String) != newLoc
-		if curVisibility == "PUBLISHED" && scheduleChanged {
-			regRows, rErr := tx.Query(ctx, `
-				SELECT id FROM event_registrations
-				WHERE event_id = $1 AND registration_status = 'REGISTERED' AND deleted_at IS NULL
-			`, eventID)
-			if rErr != nil {
-				return rErr
-			}
-			var notifyRegIDs []uuid.UUID
-			for regRows.Next() {
-				var rid uuid.UUID
-				if sErr := regRows.Scan(&rid); sErr == nil {
-					notifyRegIDs = append(notifyRegIDs, rid)
-				}
-			}
-			regRows.Close()
-			if regRows.Err() != nil {
-				return regRows.Err()
-			}
-			for _, rid := range notifyRegIDs {
-				emailPayload, _ := json.Marshal(map[string]any{
-					"category":       "SCHEDULE_VENUE_CHANGE",
-					"registrationId": rid,
-					"eventId":        eventID,
-					"idempotencyKey": fmt.Sprintf("SCHEDULE_VENUE_CHANGE:%s:%s:v%d", eventID, rid, newVersion),
-				})
-				if _, jErr := tx.Exec(ctx, `INSERT INTO jobs (kind, payload, run_at) VALUES ('email.send', $1::jsonb, $2)`, string(emailPayload), time.Now().UTC()); jErr != nil {
-					return jErr
-				}
+		// The lifecycle trigger handles venue-only changes. A timing change,
+		// including a combined move and reschedule, needs one job per registration.
+		if curVisibility == "PUBLISHED" && (!curStart.Equal(body.StartTime) || !curEnd.Equal(body.EndTime)) {
+			if _, err := tx.Exec(ctx, `
+     INSERT INTO jobs(kind,payload,run_at)
+     SELECT 'email.send',jsonb_build_object(
+       'category','SCHEDULE_VENUE_CHANGE','registrationId',r.id,'eventId',r.event_id,
+       'idempotencyKey',concat('SCHEDULE_VENUE_CHANGE:',r.event_id,':',r.id,':v',$2::integer)
+     ),now()
+     FROM event_registrations r
+     WHERE r.event_id=$1 AND r.registration_status='REGISTERED' AND r.deleted_at IS NULL
+   `, eventID, newVersion); err != nil {
+				return fmt.Errorf("queue reschedule notices: %w", err)
 			}
 		}
 		return nil

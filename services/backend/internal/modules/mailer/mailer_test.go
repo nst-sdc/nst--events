@@ -247,3 +247,14 @@ func BenchmarkRenderEventReminder(b *testing.B) {
 		}
 	}
 }
+
+func TestHackathonBroadcastTemplate(t *testing.T) {
+	const message = "Room <A> & B"
+	subject, body, plain, err := RenderTemplate(CategoryHackathonBroadcast, TemplateData{EventName: "Finals\r\nRoom", Message: message})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.ContainsAny(subject, "\r\n") || !strings.Contains(body, "Room &lt;A&gt; &amp; B") || !strings.Contains(plain, message) {
+		t.Fatalf("unexpected broadcast: %q %q %q", subject, body, plain)
+	}
+}

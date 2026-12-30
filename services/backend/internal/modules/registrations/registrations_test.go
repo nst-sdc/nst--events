@@ -35,3 +35,33 @@ func TestValidateFieldValue(t *testing.T) {
 		t.Fatal("expected invalid multiselect error")
 	}
 }
+
+func TestRegistrationAnswerTypes(t *testing.T) {
+	for _, tc := range []struct {
+		kind, value string
+		valid       bool
+	}{
+		{"RADIO", "X", false}, {"RADIO", "A", true}, {"MULTI_SELECT", `["A","B"]`, true},
+		{"MULTI_SELECT", `["X"]`, false}, {"MULTI_SELECT", `[ ]`, false}, {"MULTI_SELECT", "null", false},
+		{"NUMBER", "NaN", false}, {"NUMBER", "3.5", true}, {"EMAIL", "not-an-email", false},
+		{"EMAIL", "student@example.org", true}, {"PHONE", "+91 12345 67890", true}, {"PHONE", "ABC", false},
+	} {
+		err := validateFieldValue(tc.kind, []string{"A", "B"}, "Question", tc.value)
+		if (err == nil) != tc.valid {
+			t.Errorf("%s %q: unexpected error %v", tc.kind, tc.value, err)
+		}
+	}
+}
+
+func BenchmarkRegistrationAnswers(b *testing.B) {
+	for _, tc := range []struct{ kind, value string }{{"NUMBER", "42"}, {"RADIO", "A"}, {"MULTI_SELECT", `["A","B"]`}} {
+		b.Run(tc.kind, func(b *testing.B) {
+			options := []string{"A", "B"}
+			for b.Loop() {
+				if err := validateFieldValue(tc.kind, options, "Question", tc.value); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

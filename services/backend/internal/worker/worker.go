@@ -152,6 +152,9 @@ func (w *Worker) runMaintenanceSweeps(ctx context.Context, lastAuthRet, lastNoti
 	if _, err := RunFormReleaseSweep(ctx, w.withTx, w.logger); err != nil && w.logger != nil && ctx.Err() == nil {
 		w.logger.WarnContext(ctx, "form release sweep failed", slog.String("error", err.Error()))
 	}
+	if _, err := RunHackathonAutomation(ctx, w.withTx, time.Now().UTC(), w.logger); err != nil && w.logger != nil && ctx.Err() == nil {
+		w.logger.WarnContext(ctx, "hackathon automation sweep failed", slog.String("error", err.Error()))
+	}
 	if cleaned, err := RunExpiredPaymentReservationCleanup(ctx, w.withTx, 1800, 100, w.logger); err != nil && w.logger != nil && ctx.Err() == nil {
 		w.logger.WarnContext(ctx, "expired payment reservation cleanup failed", slog.String("error", err.Error()))
 	} else if cleaned > 0 && w.metrics != nil {

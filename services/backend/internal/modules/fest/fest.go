@@ -61,6 +61,8 @@ func (h *Handler) MountPublicRoutes(r chi.Router, optAuthn func(http.Handler) ht
 func (h *Handler) MountStaffRoutes(r chi.Router, authn func(http.Handler) http.Handler) {
 	r.Route("/staff", func(sr chi.Router) {
 		sr.Use(authn)
+		sr.Get("/workspace", h.workspace)
+		sr.Get("/search", h.searchStaff)
 		sr.Get("/me/roles", h.getMyFestRoles)
 		sr.Get("/operations", h.operations)
 		sr.Get("/events/{id}/desk", h.eventDesk)
@@ -71,6 +73,8 @@ func (h *Handler) MountStaffRoutes(r chi.Router, authn func(http.Handler) http.H
 		sr.Patch("/operations/{id}", h.operations)
 		sr.Get("/roster", h.listRoster)
 		sr.Post("/roster", h.upsertRosterMember)
+		sr.Get("/roster/{id}", h.previewRoster)
+		sr.Patch("/roster/{id}", h.changeRoster)
 		sr.Delete("/roster/{id}", h.removeRosterMember)
 		sr.Get("/departments", h.listDepartments)
 		sr.Post("/departments", h.createDepartment)
@@ -502,6 +506,7 @@ func (h *Handler) listRoster(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type rosterMember struct {
+		Revision       string     `json:"revision"`
 		ID             uuid.UUID  `json:"id"`
 		FestID         uuid.UUID  `json:"festId"`
 		Email          string     `json:"email"`
@@ -538,7 +543,7 @@ func (h *Handler) listRoster(w http.ResponseWriter, r *http.Request) {
 				SELECT fm.id, fm.fest_id, fm.email, fm.user_id, fm.fest_role::text,
 				       fm.department_id, d.name, u.full_name,
 				       public.tekron_roster_phone(fm.id),
-				       fm.phone_visible, fm.active
+				       fm.phone_visible, fm.active, fm.xmin::text
 				FROM fest_members fm
 				LEFT JOIN users u ON u.id = fm.user_id AND u.deleted_at IS NULL
 				LEFT JOIN departments d ON d.id = fm.department_id
@@ -552,7 +557,7 @@ func (h *Handler) listRoster(w http.ResponseWriter, r *http.Request) {
 			defer rows.Close()
 			for rows.Next() {
 				var m rosterMember
-				if scanErr := rows.Scan(&m.ID, &m.FestID, &m.Email, &m.UserID, &m.FestRole, &m.DepartmentID, &m.DepartmentName, &m.FullName, &m.Phone, &m.PhoneVisible, &m.Active); scanErr != nil {
+				if scanErr := rows.Scan(&m.ID, &m.FestID, &m.Email, &m.UserID, &m.FestRole, &m.DepartmentID, &m.DepartmentName, &m.FullName, &m.Phone, &m.PhoneVisible, &m.Active, &m.Revision); scanErr != nil {
 					return scanErr
 				}
 				members = append(members, m)
@@ -602,7 +607,7 @@ func (h *Handler) listRoster(w http.ResponseWriter, r *http.Request) {
 			SELECT fm.id, fm.fest_id, fm.email, fm.user_id, fm.fest_role::text,
 			       fm.department_id, d.name, u.full_name,
 			       public.tekron_roster_phone(fm.id),
-			       fm.phone_visible, fm.active
+			       fm.phone_visible, fm.active, fm.xmin::text
 			FROM fest_members fm
 			LEFT JOIN users u ON u.id = fm.user_id AND u.deleted_at IS NULL
 			LEFT JOIN departments d ON d.id = fm.department_id
@@ -619,7 +624,7 @@ func (h *Handler) listRoster(w http.ResponseWriter, r *http.Request) {
 		defer rows.Close()
 		for rows.Next() {
 			var m rosterMember
-			if scanErr := rows.Scan(&m.ID, &m.FestID, &m.Email, &m.UserID, &m.FestRole, &m.DepartmentID, &m.DepartmentName, &m.FullName, &m.Phone, &m.PhoneVisible, &m.Active); scanErr != nil {
+			if scanErr := rows.Scan(&m.ID, &m.FestID, &m.Email, &m.UserID, &m.FestRole, &m.DepartmentID, &m.DepartmentName, &m.FullName, &m.Phone, &m.PhoneVisible, &m.Active, &m.Revision); scanErr != nil {
 				return scanErr
 			}
 			members = append(members, m)
@@ -683,9 +688,13 @@ func (h *Handler) upsertRosterMember(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var created sqlc.UpsertFestMemberRow
 	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, q *sqlc.Queries) error {
+		if err := lockRoster(ctx, tx, festID); err != nil {
+			return err
+		}
+
 		targetRole, ok := festauthz.NormalizeRole(strings.ToUpper(strings.TrimSpace(body.FestRole)))
 		if !ok {
-			return httputil.BadRequest("festRole must be SRC_2YR, SRC_1YR, HEAD, SUBHEAD, or VOLUNTEER")
+			return httputil.BadRequest("Unknown fest role")
 		}
 		subj, sErr := festauthz.LoadSubject(ctx, tx, uid)
 		if sErr != nil {
@@ -698,6 +707,29 @@ func (h *Handler) upsertRosterMember(w http.ResponseWriter, r *http.Request) {
 		}
 		if !festauthz.CanAppointRole(subj, targetRole, festauthz.Target{FestID: festID, DepartmentID: deptPtr}) {
 			return httputil.Forbidden("Insufficient permission to appoint this role in the target scope")
+		}
+		if deptPtr != nil {
+			var valid bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM departments WHERE id=$1 AND fest_id=$2 AND NOT archived)`, deptPtr, festID).Scan(&valid); err != nil {
+				return err
+			}
+			if !valid {
+				return httputil.BadRequest("Department outside this fest")
+			}
+		}
+		if !deptID.Valid && (targetRole == festauthz.RoleHEAD || targetRole == festauthz.RoleSUBHEAD) {
+			return httputil.BadRequest("Department required")
+		}
+		if !deptID.Valid {
+			var existing *uuid.UUID
+			if err := tx.QueryRow(ctx, "SELECT (SELECT id FROM fest_members WHERE fest_id=$1 AND lower(email)=$2 AND fest_role=$3 AND department_id IS NULL ORDER BY active DESC,updated_at DESC LIMIT 1)", festID, email, string(targetRole)).Scan(&existing); err != nil {
+				return err
+			}
+			if existing != nil {
+				return tx.QueryRow(ctx, `UPDATE fest_members fm SET active=true,updated_at=clock_timestamp(),
+					phone_visible=coalesce($2::boolean,fm.phone_visible)
+					WHERE fm.id=$1 RETURNING id,fest_id,email,fest_role,department_id,active,user_id,phone_visible`, existing, body.PhoneVisible).Scan(&created.ID, &created.FestID, &created.Email, &created.FestRole, &created.DepartmentID, &created.Active, &created.UserID, &created.PhoneVisible)
+			}
 		}
 		var uErr error
 		created, uErr = q.UpsertFestMember(ctx, sqlc.UpsertFestMemberParams{
@@ -734,9 +766,14 @@ func (h *Handler) removeRosterMember(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, q *sqlc.Queries) error {
+		if err := lockRoster(ctx, tx, festID); err != nil {
+			return err
+		}
+
 		var rawRole string
 		var targetDept *uuid.UUID
-		if qErr := tx.QueryRow(ctx, `SELECT fest_role::text, department_id FROM fest_members WHERE id = $1 AND fest_id = $2`, memberID, festID).Scan(&rawRole, &targetDept); qErr != nil {
+		var targetUserID *uuid.UUID
+		if qErr := tx.QueryRow(ctx, `SELECT fest_role::text, department_id, user_id FROM fest_members WHERE id = $1 AND fest_id = $2`, memberID, festID).Scan(&rawRole, &targetDept, &targetUserID); qErr != nil {
 			if errors.Is(qErr, pgx.ErrNoRows) {
 				return httputil.NotFound("Fest member not found")
 			}
@@ -758,7 +795,7 @@ func (h *Handler) removeRosterMember(w http.ResponseWriter, r *http.Request) {
 			var remaining int64
 			if qErr := tx.QueryRow(ctx, `
 				SELECT COUNT(*) FROM fest_members
-				WHERE fest_id = $1 AND fest_role = 'SRC_2YR' AND active = true AND id <> $2
+				WHERE fest_id = $1 AND fest_role = 'SRC_2YR' AND active = true AND user_id IS NOT NULL AND id <> $2
 			`, festID, memberID).Scan(&remaining); qErr != nil {
 				return qErr
 			}
@@ -766,7 +803,32 @@ func (h *Handler) removeRosterMember(w http.ResponseWriter, r *http.Request) {
 				return httputil.Conflict("LAST_SRC", "Cannot remove the final SRC_2YR")
 			}
 		}
-		return q.DeactivateFestMember(ctx, sqlc.DeactivateFestMemberParams{ID: memberID, FestID: festID})
+		if dErr := q.DeactivateFestMember(ctx, sqlc.DeactivateFestMemberParams{ID: memberID, FestID: festID}); dErr != nil {
+			return dErr
+		}
+		// Revoke all event-level check-in/swag access if the user has no other active fest roles.
+		if targetUserID != nil {
+			var otherActive bool
+			if oErr := tx.QueryRow(ctx, `
+				SELECT EXISTS (
+					SELECT 1 FROM public.fest_members
+					WHERE fest_id = $1 AND user_id = $2 AND active = true AND id <> $3
+				)
+			`, festID, *targetUserID, memberID).Scan(&otherActive); oErr != nil {
+				return oErr
+			}
+			if !otherActive {
+				if _, rErr := tx.Exec(ctx, `
+					UPDATE public.event_staff es
+					SET active = false, updated_at = now()
+					FROM public.events e
+					WHERE es.event_id = e.id AND e.fest_id = $1 AND es.user_id = $2 AND es.active = true
+				`, festID, *targetUserID); rErr != nil {
+					return rErr
+				}
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		httputil.HandleError(w, err)
@@ -1256,7 +1318,7 @@ func (h *Handler) transitionEventVisibility(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	ctx := r.Context()
-	err = database.WithSystemTx(ctx, h.pool, func(tx pgx.Tx, q *sqlc.Queries) error {
+	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, q *sqlc.Queries) error {
 		if !h.canManageFestEvent(ctx, tx, q, uid, eventID) {
 			return httputil.Forbidden("Insufficient permissions for event")
 		}
@@ -1305,7 +1367,9 @@ func (h *Handler) transitionEventVisibility(w http.ResponseWriter, r *http.Reque
 			}
 			if festID.Valid && deptID.Valid {
 				var okDept bool
-				_ = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM departments WHERE id = $1 AND fest_id = $2)`, uuid.UUID(deptID.Bytes), uuid.UUID(festID.Bytes)).Scan(&okDept)
+				if queryErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM departments WHERE id = $1 AND fest_id = $2)`, uuid.UUID(deptID.Bytes), uuid.UUID(festID.Bytes)).Scan(&okDept); queryErr != nil {
+					return queryErr
+				}
 				if !okDept {
 					return httputil.BadRequest("Event department does not belong to fest")
 				}

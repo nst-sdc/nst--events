@@ -1,6 +1,6 @@
 'use client';
 
-import {downloadReport} from '@/lib/tekron-csv';
+import { downloadReport } from '@/lib/tekron-csv';
 import Link from 'next/link';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { TekronAuthButton } from '../../../../../components/tekron/TekronAuthButton';
@@ -26,6 +26,7 @@ interface EventOpRow {
   slug: string;
   departmentId: string | null;
   departmentName: string;
+  revision?: string;
   startTime: string;
   endTime: string;
   status: 'LIVE' | 'UPCOMING' | 'COMPLETED';
@@ -114,8 +115,12 @@ function formatINR(paise: number): string {
   return `₹${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
 }
 
+import { useWorkspace } from '@/components/tekron/staff/workspace';
 export default function SRCCommandCentrePage() {
-  const [state, setState] = useState<'loading' | 'unauthenticated' | 'forbidden' | 'ready' | 'error'>('loading');
+  const duties = useWorkspace()?.events;
+  const [state, setState] = useState<'loading' | 'unauthenticated' | 'forbidden' | 'ready' | 'error'>(
+    'loading',
+  );
   const [data, setData] = useState<OverviewResponse | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLogRow[]>([]);
   const [tickets, setTickets] = useState<SupportTicketRow[]>([]);
@@ -187,17 +192,20 @@ export default function SRCCommandCentrePage() {
   }, [loadOverview]);
 
   useEffect(() => {
-    if(state!=='ready'||refreshing||editingEvent)return;
-    const timer=setInterval(()=>{if(!document.hidden && navigator.onLine)void loadOverview(true)},30000);
-    return ()=>clearInterval(timer);
-  },[state,refreshing,editingEvent,loadOverview]);
+    if (state !== 'ready' || refreshing || editingEvent) return;
+    const timer = setInterval(() => {
+      if (!document.hidden && navigator.onLine) void loadOverview(true);
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [state, refreshing, editingEvent, loadOverview]);
 
   const filteredEvents = useMemo(() => {
     const list = data?.events || [];
     const q = search.trim().toLowerCase();
     return list
       .filter((ev) => {
-        if (q && !ev.title.toLowerCase().includes(q) && !ev.departmentName.toLowerCase().includes(q)) return false;
+        if (q && !ev.title.toLowerCase().includes(q) && !ev.departmentName.toLowerCase().includes(q))
+          return false;
         if (deptFilter !== 'ALL' && (ev.departmentId || 'UNASSIGNED') !== deptFilter) return false;
         if (statusFilter !== 'ALL' && ev.status !== statusFilter) return false;
         return true;
@@ -238,7 +246,9 @@ export default function SRCCommandCentrePage() {
     const startTime = toISOOrNull(newStart);
     const endTime = toISOOrNull(newEnd);
     if (!startTime || !endTime || endTime <= startTime || reason.trim().length < 3) {
-      setTimingMsg('Choose an end time after the start and enter a reason of at least three characters.');
+      setTimingMsg(
+        'Choose an end time after the start and enter a reason of at least three characters.',
+      );
       return;
     }
     setSavingTiming(true);
@@ -248,6 +258,7 @@ export default function SRCCommandCentrePage() {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          revision: editingEvent.revision,
           startTime,
           endTime,
           reason: reason.trim(),
@@ -274,7 +285,10 @@ export default function SRCCommandCentrePage() {
           <div className="h-10 w-64 animate-pulse rounded bg-slate-800/80" />
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {Array.from({ length: 8 }).map((_, i) => (
-              <div key={i} className="h-24 animate-pulse rounded-xl bg-slate-900/90 border border-slate-800" />
+              <div
+                key={i}
+                className="h-24 animate-pulse rounded-xl bg-slate-900/90 border border-slate-800"
+              />
             ))}
           </div>
         </div>
@@ -287,7 +301,9 @@ export default function SRCCommandCentrePage() {
       <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-lg space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-8 text-center">
           <h1 className="text-2xl font-bold">SRC Command Centre</h1>
-          <p className="text-sm text-slate-400">Sign in with your Google account to access fest-wide operations.</p>
+          <p className="text-sm text-slate-400">
+            Sign in with your Google account to access fest-wide operations.
+          </p>
           <TekronAuthButton />
         </div>
       </main>
@@ -300,7 +316,8 @@ export default function SRCCommandCentrePage() {
         <div className="mx-auto max-w-lg space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-8 text-center">
           <h1 className="text-xl font-bold text-amber-200">SRC Access Required</h1>
           <p className="text-sm text-slate-300">
-            The SRC Command Centre is restricted to appointed <code className="text-amber-200">SRC_2YR</code> and{' '}
+            The SRC Command Centre is restricted to appointed{' '}
+            <code className="text-amber-200">SRC_2YR</code> and{' '}
             <code className="text-amber-200">SRC_1YR</code> organisers.
           </p>
           <Link href="/tekron/staff" className="inline-block text-sm text-blue-400 hover:underline">
@@ -338,7 +355,11 @@ export default function SRCCommandCentrePage() {
     { label: 'Checked In', value: m.totalCheckedIn, accent: 'text-cyan-400' },
     { label: 'Check-In Rate', value: `${m.checkInPercentage}%` },
     { label: 'Departments', value: m.activeDepartments },
-    { label: 'Open Tickets', value: m.openSupportTickets, accent: m.openSupportTickets > 0 ? 'text-amber-400' : undefined },
+    {
+      label: 'Open Tickets',
+      value: m.openSupportTickets,
+      accent: m.openSupportTickets > 0 ? 'text-amber-400' : undefined,
+    },
   ];
 
   return (
@@ -350,9 +371,12 @@ export default function SRCCommandCentrePage() {
             <Link href="/tekron/staff" className="text-xs font-medium text-blue-400 hover:underline">
               ← Back to Staff Portal
             </Link>
-            <h1 className="mt-1 text-3xl font-extrabold tracking-tight text-white">SRC Command Centre</h1>
+            <h1 className="mt-1 text-3xl font-extrabold tracking-tight text-white">
+              SRC Command Centre
+            </h1>
             <p className="mt-1 text-xs text-slate-400">
-              {data.festName} • Auto-refresh every 30s • Last refreshed {formatDateTime(data.refreshedAt)}
+              {data.festName} • Auto-refresh every 30s • Last refreshed{' '}
+              {formatDateTime(data.refreshedAt)}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -369,7 +393,10 @@ export default function SRCCommandCentrePage() {
         </header>
 
         {/* A. Command Overview KPIs */}
-        <section aria-label="Command overview metrics" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <section
+          aria-label="Command overview metrics"
+          className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
+        >
           {kpis.map((k) => (
             <div key={k.label} className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
               <p className="text-xs font-medium uppercase tracking-wider text-slate-400">{k.label}</p>
@@ -380,31 +407,59 @@ export default function SRCCommandCentrePage() {
 
         {/* Quick Navigation */}
         <nav aria-label="SRC tools" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Link href="/tekron/staff/checkin" className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 hover:border-blue-500/50">
-            <p className="text-sm font-bold text-white">Check-In Operations →</p>
-            <p className="mt-1 text-xs text-slate-400">Scanner, lookup &amp; live attendance</p>
-          </Link>
-          <Link href="/tekron/staff/events" className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 hover:border-blue-500/50">
+          {duties?.some((e) => e.scan) && (
+            <Link className="tk-outline" href="/tekron/staff/checkin">
+              Gate scanner →
+            </Link>
+          )}
+          {duties?.some((e) => e.kit) && (
+            <Link className="tk-outline" href="/tekron/staff/checkin?mode=swag">
+              Kit pickup →
+            </Link>
+          )}
+          <Link
+            href="/tekron/staff/events"
+            className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 hover:border-blue-500/50"
+          >
             <p className="text-sm font-bold text-white">Fest CMS →</p>
             <p className="mt-1 text-xs text-slate-400">Sponsors, schedule &amp; FAQs</p>
           </Link>
-          <Link href="/tekron/staff/payments" className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 hover:border-blue-500/50">
+          <Link
+            href="/tekron/staff/payments"
+            className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 hover:border-blue-500/50"
+          >
             <p className="text-sm font-bold text-white">Payments &amp; Refunds →</p>
             <p className="mt-1 text-xs text-slate-400">Read-only payment &amp; refund analytics</p>
           </Link>
-          <Link href="/tekron/staff" className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 hover:border-blue-500/50">
+          <Link
+            href="/tekron/staff"
+            className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 hover:border-blue-500/50"
+          >
             <p className="text-sm font-bold text-white">Staff Roster →</p>
             <p className="mt-1 text-xs text-slate-400">Manage authorised staff &amp; volunteers</p>
           </Link>
-          <Link href="/tekron/staff/tasks" className="rounded-xl border border-violet-500/40 bg-violet-600/10 p-4 hover:border-violet-400">
+          <Link
+            href="/tekron/staff/tasks"
+            className="rounded-xl border border-violet-500/40 bg-violet-600/10 p-4 hover:border-violet-400"
+          >
             <p className="text-sm font-bold text-white">Tasks →</p>
-            <p className="mt-1 text-xs text-slate-300">Fest-wide task assignment &amp; overdue tracking</p>
+            <p className="mt-1 text-xs text-slate-300">
+              Fest-wide task assignment &amp; overdue tracking
+            </p>
           </Link>
-          <Link href="/tekron/staff/shifts" className="rounded-xl border border-cyan-500/40 bg-cyan-600/10 p-4 hover:border-cyan-400">
+          <Link
+            href="/tekron/staff/shifts"
+            className="rounded-xl border border-cyan-500/40 bg-cyan-600/10 p-4 hover:border-cyan-400"
+          >
             <p className="text-sm font-bold text-white">Shifts &amp; Attendance →</p>
-            <p className="mt-1 text-xs text-slate-300">Fest calendar, overrides &amp; staff attendance</p>
+            <p className="mt-1 text-xs text-slate-300">
+              Fest calendar, overrides &amp; staff attendance
+            </p>
           </Link>
-          <Link href="/tekron/staff/incidents" className="rounded-xl border border-rose-500/40 bg-rose-600/10 p-4 hover:border-rose-400">
+          <Link
+            href="/tekron/staff/incidents"
+            className="rounded-xl border border-rose-500/40 bg-rose-600/10 p-4 hover:border-rose-400"
+          >
             <p className="text-sm font-bold text-white">Incidents →</p>
             <p className="mt-1 text-xs text-slate-300">Operational issues, escalations &amp; alerts</p>
           </Link>
@@ -454,13 +509,20 @@ export default function SRCCommandCentrePage() {
 
         {/* D. Operational Attention Centre */}
         <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
-          <h2 className="text-lg font-bold text-white">Operational Attention Centre ({data.attention.length})</h2>
+          <h2 className="text-lg font-bold text-white">
+            Operational Attention Centre ({data.attention.length})
+          </h2>
           {data.attention.length === 0 ? (
-            <p className="mt-3 text-sm text-slate-400">No active attention items flagged from current database state.</p>
+            <p className="mt-3 text-sm text-slate-400">
+              No active attention items flagged from current database state.
+            </p>
           ) : (
             <ul className="mt-3 divide-y divide-slate-800">
               {data.attention.map((item, idx) => (
-                <li key={`${item.kind}-${item.entityId || idx}`} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+                <li
+                  key={`${item.kind}-${item.entityId || idx}`}
+                  className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"
+                >
                   <div>
                     <span className="mr-2 rounded bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
                       {item.kind}
@@ -468,7 +530,10 @@ export default function SRCCommandCentrePage() {
                     <span className="font-semibold text-white">{item.title}</span>
                     <span className="ml-2 text-xs text-slate-400">{item.detail}</span>
                   </div>
-                  <Link href={item.targetHref} className="text-xs font-medium text-blue-400 hover:underline">
+                  <Link
+                    href={item.targetHref}
+                    className="text-xs font-medium text-blue-400 hover:underline"
+                  >
                     View →
                   </Link>
                 </li>
@@ -481,10 +546,24 @@ export default function SRCCommandCentrePage() {
         <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-lg font-bold text-white">Live Event Operations</h2>
-            <button className="rounded-lg border border-slate-600 p-2 text-sm" onClick={()=>downloadReport('attendance',[
-              ['Event','Department','Registered','Checked in','Capacity','Start'],
-              ...filteredEvents.map(e=>[e.title,e.departmentName,e.registrationCount,e.checkedInCount,e.maxCapacity,e.startTime])
-            ])}>Export filtered CSV</button>
+            <button
+              className="rounded-lg border border-slate-600 p-2 text-sm"
+              onClick={() =>
+                downloadReport('attendance', [
+                  ['Event', 'Department', 'Registered', 'Checked in', 'Capacity', 'Start'],
+                  ...filteredEvents.map((e) => [
+                    e.title,
+                    e.departmentName,
+                    e.registrationCount,
+                    e.checkedInCount,
+                    e.maxCapacity,
+                    e.startTime,
+                  ]),
+                ])
+              }
+            >
+              Export filtered CSV
+            </button>
             <div className="flex flex-wrap gap-2">
               <input
                 type="search"
@@ -553,7 +632,10 @@ export default function SRCCommandCentrePage() {
                   filteredEvents.map((ev) => (
                     <tr key={ev.id}>
                       <td className="px-4 py-3">
-                        <Link href={`/tekron/${ev.slug}`} className="font-semibold text-white hover:text-blue-400">
+                        <Link
+                          href={`/tekron/${ev.slug}`}
+                          className="font-semibold text-white hover:text-blue-400"
+                        >
                           {ev.title}
                         </Link>
                         {ev.timingChangedCount > 0 && (
@@ -566,9 +648,9 @@ export default function SRCCommandCentrePage() {
                       <td className="px-4 py-3 text-slate-400">
                         {formatDateTime(ev.startTime)} → {formatDateTime(ev.endTime)}
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="whitespace-nowrap px-4 py-3">
                         <span
-                          className={`rounded px-2 py-0.5 font-semibold ${
+                          className={`inline-flex whitespace-nowrap rounded px-2 py-0.5 text-[11px] font-semibold ${
                             ev.status === 'LIVE'
                               ? 'bg-emerald-500/20 text-emerald-300'
                               : ev.status === 'UPCOMING'
@@ -582,17 +664,23 @@ export default function SRCCommandCentrePage() {
                       <td className="px-4 py-3 text-slate-200">
                         {ev.registrationCount}
                         {ev.maxCapacity ? ` / ${ev.maxCapacity}` : ''}
-                        {ev.maxCapacity && ev.registrationCount >= ev.maxCapacity * 0.9 ? <span className="block text-xs text-amber-300">{ev.registrationCount>=ev.maxCapacity?'Registration capacity reached':'Over 90% registered'}</span> : null}
+                        {ev.maxCapacity && ev.registrationCount >= ev.maxCapacity * 0.9 ? (
+                          <span className="block text-xs text-amber-300">
+                            {ev.registrationCount >= ev.maxCapacity
+                              ? 'Registration capacity reached'
+                              : 'Over 90% registered'}
+                          </span>
+                        ) : null}
                       </td>
                       <td className="px-4 py-3 text-slate-200">
                         {ev.checkedInCount} ({ev.attendancePercent}%)
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="whitespace-nowrap px-4 py-3 text-right">
                         {hasCap('event.change_timings') && (
                           <button
                             type="button"
                             onClick={() => openTimingEditor(ev)}
-                            className="rounded border border-blue-500/40 bg-blue-600/15 px-2.5 py-1 font-semibold text-blue-200 hover:bg-blue-600/25"
+                            className="whitespace-nowrap rounded border border-blue-500/40 bg-blue-600/15 px-3 py-1.5 font-semibold text-blue-200 hover:bg-blue-600/25"
                           >
                             Change Timings
                           </button>
@@ -611,13 +699,21 @@ export default function SRCCommandCentrePage() {
           <h2 className="text-lg font-bold text-white">Department Overview</h2>
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             {data.departments.map((d) => (
-              <div key={d.id} className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-2">
+              <div
+                key={d.id}
+                className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-2"
+              >
                 <div className="flex items-center justify-between">
                   <h3 className="font-bold text-white">{d.name}</h3>
                   <span className="text-xs text-slate-400">{d.eventCount} events</span>
                 </div>
                 <p className="text-xs text-slate-300">
-                  HEAD: {d.headNames.length > 0 ? d.headNames.join(', ') : <span className="text-amber-300">Unassigned</span>}
+                  HEAD:{' '}
+                  {d.headNames.length > 0 ? (
+                    d.headNames.join(', ')
+                  ) : (
+                    <span className="text-amber-300">Unassigned</span>
+                  )}
                 </p>
                 <div className="grid grid-cols-3 gap-2 pt-1 text-center text-xs">
                   <div className="rounded bg-slate-950 p-2">
@@ -634,7 +730,8 @@ export default function SRCCommandCentrePage() {
                   </div>
                 </div>
                 <p className="text-[11px] text-slate-400">
-                  {d.registrationTotal} regs • {d.checkedInTotal} checked in • {d.upcomingEvents} upcoming
+                  {d.registrationTotal} regs • {d.checkedInTotal} checked in • {d.upcomingEvents}{' '}
+                  upcoming
                 </p>
               </div>
             ))}
@@ -647,17 +744,23 @@ export default function SRCCommandCentrePage() {
             <div>
               <h2 className="text-lg font-bold text-white">Payment &amp; Refund Overview (Read-Only)</h2>
               <p className="text-xs text-slate-400">
-                Refund execution and Razorpay settings are handled exclusively by the backend payment-gateway workflow.
+                Refund execution and Razorpay settings are handled exclusively by the backend
+                payment-gateway workflow.
               </p>
             </div>
-            <Link href="/tekron/staff/payments" className="text-xs font-semibold text-blue-400 hover:underline">
+            <Link
+              href="/tekron/staff/payments"
+              className="text-xs font-semibold text-blue-400 hover:underline"
+            >
               Open Read-Only Ledger →
             </Link>
           </div>
           <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6 text-center text-xs">
             <div className="rounded-lg bg-slate-950 p-3">
               <p className="text-slate-400">Collected</p>
-              <p className="mt-1 text-base font-bold text-emerald-400">{formatINR(data.payments.collectedPaise)}</p>
+              <p className="mt-1 text-base font-bold text-emerald-400">
+                {formatINR(data.payments.collectedPaise)}
+              </p>
             </div>
             <div className="rounded-lg bg-slate-950 p-3">
               <p className="text-slate-400">Paid</p>
@@ -673,7 +776,9 @@ export default function SRCCommandCentrePage() {
             </div>
             <div className="rounded-lg bg-slate-950 p-3">
               <p className="text-slate-400">Refund Pending</p>
-              <p className="mt-1 text-base font-bold text-amber-300">{data.payments.refundPendingCount}</p>
+              <p className="mt-1 text-base font-bold text-amber-300">
+                {data.payments.refundPendingCount}
+              </p>
             </div>
             <div className="rounded-lg bg-slate-950 p-3">
               <p className="text-slate-400">Refunded</p>
@@ -684,7 +789,9 @@ export default function SRCCommandCentrePage() {
 
         {/* Emergency Announcements status note */}
         <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-4 text-xs text-slate-400">
-          <strong className="text-slate-200">Emergency Announcements:</strong> Fest-wide emergency announcement broadcast API is not yet implemented in the backend. No email-blast stub is exposed.
+          <strong className="text-slate-200">Emergency Announcements:</strong> Fest-wide emergency
+          announcement broadcast API is not yet implemented in the backend. No email-blast stub is
+          exposed.
         </section>
 
         {/* F & G. Support & Audit Grid */}
@@ -706,7 +813,9 @@ export default function SRCCommandCentrePage() {
                       <p className="font-semibold text-white">{t.subject}</p>
                       <p className="text-slate-400">{t.category}</p>
                     </div>
-                    <span className="rounded bg-slate-800 px-2 py-0.5 font-semibold text-slate-300">{t.status}</span>
+                    <span className="rounded bg-slate-800 px-2 py-0.5 font-semibold text-slate-300">
+                      {t.status}
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -717,7 +826,10 @@ export default function SRCCommandCentrePage() {
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-3">
                 <h2 className="text-lg font-bold text-white">Audit Activity (Read-Only)</h2>
-                <Link href="/tekron/staff/audit" className="text-xs font-medium text-blue-400 hover:underline">
+                <Link
+                  href="/tekron/staff/audit"
+                  className="text-xs font-medium text-blue-400 hover:underline"
+                >
                   View all →
                 </Link>
               </div>
@@ -750,19 +862,26 @@ export default function SRCCommandCentrePage() {
 
       {/* Restricted Timing-Change Modal */}
       {editingEvent && (
-        <div role="dialog" aria-modal="true" aria-label="Change Event Timings" className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Change Event Timings"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+        >
           <form
             onSubmit={handleSaveTimings}
             className="w-full max-w-md space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-6"
           >
             <h3 className="text-lg font-bold text-white">Change Event Timings</h3>
             <p className="text-xs text-slate-400">
-              {editingEvent.title} — Current: {formatDateTime(editingEvent.startTime)} → {formatDateTime(editingEvent.endTime)}
+              {editingEvent.title} — Current: {formatDateTime(editingEvent.startTime)} →{' '}
+              {formatDateTime(editingEvent.endTime)}
             </p>
             <label className="block text-xs text-slate-300">
               New Start Time
               <input
-                type="datetime-local" title="India Standard Time (IST)"
+                type="datetime-local"
+                title="India Standard Time (IST)"
                 required
                 value={newStart}
                 onChange={(e) => setNewStart(e.target.value)}
@@ -772,7 +891,8 @@ export default function SRCCommandCentrePage() {
             <label className="block text-xs text-slate-300">
               New End Time
               <input
-                type="datetime-local" title="India Standard Time (IST)"
+                type="datetime-local"
+                title="India Standard Time (IST)"
                 required
                 value={newEnd}
                 onChange={(e) => setNewEnd(e.target.value)}

@@ -78,7 +78,7 @@ export function TicketQRModal({ registrationId, eventTitle, onClose }: TicketQRM
     <ParticipantDialog label={`Entry pass for ${eventTitle}`} onClose={onClose}>
       <div className="w-full max-w-sm rounded-2xl border border-[var(--tekron-border-strong)] bg-[var(--tekron-surface)] p-6 text-center text-[var(--tekron-text-primary)] shadow-[var(--tekron-shadow-card)]">
         <div className="flex items-start justify-between gap-3 border-b border-[var(--tekron-border)] pb-3 text-left">
-          <div>
+          <div className="min-w-0 flex-1">
             <p className="text-sm font-semibold uppercase tracking-wider text-[var(--tekron-accent-hover)]">
               Entry Pass
             </p>
@@ -87,7 +87,7 @@ export function TicketQRModal({ registrationId, eventTitle, onClose }: TicketQRM
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border border-[var(--tekron-border-strong)] px-3 py-1.5 text-sm font-medium text-[var(--tekron-text-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tekron-accent)] motion-reduce:transition-none"
+            className="shrink-0 whitespace-nowrap rounded-xl border border-[var(--tekron-border-strong)] px-3 py-1.5 text-sm font-medium text-[var(--tekron-text-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tekron-accent)] motion-reduce:transition-none"
           >
             Close
           </button>

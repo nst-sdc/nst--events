@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -410,7 +411,8 @@ func (h *Handler) createTeam(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, dErr)
 		return
 	}
-	if len(body.TeamName) < 3 || len(body.TeamName) > 50 {
+	body.TeamName = strings.TrimSpace(body.TeamName)
+	if n := utf8.RuneCountInString(body.TeamName); n < 3 || n > 50 {
 		httputil.HandleError(w, httputil.BadRequest("team_name must be between 3 and 50 characters"))
 		return
 	}

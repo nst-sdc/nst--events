@@ -970,8 +970,19 @@ func (q *Queries) ListFestSponsors(ctx context.Context, festID uuid.UUID) ([]Spo
 const listFestSupportTickets = `-- name: ListFestSupportTickets :many
 SELECT id, fest_id, user_id, event_id, email, category, subject, body, status, assigned_to, created_at, updated_at
 FROM support_tickets WHERE fest_id = $1
-ORDER BY created_at DESC LIMIT 100
+ AND ($2::text='' OR id::text=$2)
+ AND ($3::text='' OR status::text=$3)
+ AND ($4::text='' OR strpos(lower(concat_ws(' ',subject,email,category,body)),lower($4))>0)
+ORDER BY updated_at DESC,id LIMIT 200 OFFSET $5::integer
 `
+
+type ListFestSupportTicketsParams struct {
+	FestID       uuid.UUID `json:"fest_id"`
+	TicketID     string    `json:"ticket_id"`
+	StatusFilter string    `json:"status_filter"`
+	Term         string    `json:"term"`
+	PageOffset   int32     `json:"page_offset"`
+}
 
 type ListFestSupportTicketsRow struct {
 	ID         uuid.UUID           `json:"id"`
@@ -988,8 +999,14 @@ type ListFestSupportTicketsRow struct {
 	UpdatedAt  time.Time           `json:"updated_at"`
 }
 
-func (q *Queries) ListFestSupportTickets(ctx context.Context, festID uuid.UUID) ([]ListFestSupportTicketsRow, error) {
-	rows, err := q.db.Query(ctx, listFestSupportTickets, festID)
+func (q *Queries) ListFestSupportTickets(ctx context.Context, arg ListFestSupportTicketsParams) ([]ListFestSupportTicketsRow, error) {
+	rows, err := q.db.Query(ctx, listFestSupportTickets,
+		arg.FestID,
+		arg.TicketID,
+		arg.StatusFilter,
+		arg.Term,
+		arg.PageOffset,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -1207,7 +1224,7 @@ func (q *Queries) UpsertAppConfig(ctx context.Context, arg UpsertAppConfigParams
 
 const upsertFestMember = `-- name: UpsertFestMember :one
 INSERT INTO fest_members (fest_id, email, user_id, fest_role, department_id, phone_visible, active)
-VALUES ($1, LOWER($2), (SELECT id FROM users WHERE LOWER(email) = LOWER($2) LIMIT 1), $3, $4, $5, true)
+VALUES ($1, LOWER($2), NULL, $3, $4, $5, true)
 ON CONFLICT (fest_id, email, fest_role, department_id) DO UPDATE SET active = true, updated_at = NOW()
 RETURNING id, fest_id, email, user_id, fest_role, department_id, phone_visible, active
 `

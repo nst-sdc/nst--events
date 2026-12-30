@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { getWebAuthStore } from '../lib/auth-store';
-import { apiClient, API_BASE_URL, ApiError } from '../lib/api';
+import { apiClient, API_BASE_URL } from '../lib/api';
 import { EventDetail } from './useEventDetail';
 
 export function useEventLiveUpdates(eventId: string) {
@@ -15,29 +15,36 @@ export function useEventLiveUpdates(eventId: string) {
 
     let cancelled = false;
     let eventSource: EventSource | null = null;
+    let reconnect: ReturnType<typeof setTimeout> | undefined;
+    let failures = 0;
+
+    const refreshMembership = () => {
+      void queryClient.invalidateQueries({ queryKey: ['event-my-registration', eventId] });
+      void queryClient.invalidateQueries({ queryKey: ['my-registrations'] });
+      const membership = queryClient.getQueryData<{ team_id?: string }>(['event-my-registration', eventId]);
+      if (membership?.team_id) void queryClient.invalidateQueries({ queryKey: ['team', membership.team_id] });
+    };
 
     const connect = async () => {
-      let queryParam = `token=${encodeURIComponent(token)}`;
+      let ticket: string;
       try {
         const res = await apiClient<{ ticket: string }>('/v1/sse/ticket', {
           method: 'POST',
           body: JSON.stringify({ stream: 'event_live', event_id: eventId }),
         });
-        if (res?.ticket) {
-          queryParam = `ticket=${encodeURIComponent(res.ticket)}`;
-        }
-      } catch (err) {
-        // Only fall back to token query param if talking to a pre-ticket Node instance (404).
-        if (!(err instanceof ApiError && err.status === 404)) {
-          return;
-        }
+        ticket = res.ticket;
+      } catch {
+        return;
       }
 
-      if (cancelled) return;
-
-      const sseUrl = `${API_BASE_URL}/v1/events/${eventId}/live?${queryParam}`;
-      eventSource = new EventSource(sseUrl);
-
+      if (cancelled || !ticket) return;
+      eventSource = new EventSource(`${API_BASE_URL}/v1/events/${eventId}/live?ticket=${encodeURIComponent(ticket)}`);
+      eventSource.onopen = () => { failures = 0; };
+      eventSource.onerror = () => {
+        // Stream tickets are single-use. Native reconnect would reuse a consumed ticket.
+        eventSource?.close();
+        if (!cancelled && failures < 3) reconnect = setTimeout(connect, 1000 * 2 ** failures++);
+      };
       eventSource.onmessage = (e) => {
         try {
           const data = JSON.parse(e.data);
@@ -51,10 +58,11 @@ export function useEventLiveUpdates(eventId: string) {
                 registrationCount: data.payload.count,
               };
             });
-          } else if (data.type === 'RESYNC_REQUIRED') {
+          }
+          if (data.type === 'waitlist_update' || data.type === 'RESYNC_REQUIRED' || data.resync) {
+            refreshMembership();
             queryClient.invalidateQueries({ queryKey: ['event', eventId] });
           }
-          // waitlist_update and heartbeat are acknowledged per contract but require no UX change here.
         } catch {
           // Silent catch for JSON parse errors
         }
@@ -65,6 +73,7 @@ export function useEventLiveUpdates(eventId: string) {
 
     return () => {
       cancelled = true;
+      clearTimeout(reconnect);
       eventSource?.close();
     };
   }, [eventId, queryClient]);

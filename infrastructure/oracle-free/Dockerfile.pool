@@ -1,0 +1,6 @@
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends pgbouncer \
+    && rm -rf /var/lib/apt/lists/*
+COPY pgbouncer.ini /etc/pgbouncer/nst.ini
+USER 10001:10001
+CMD ["sh", "-ec", "umask 077; printf '\"nst_app\" \"%s\"\\n' \"$DB_APP\" > /run/pool/users; unset DB_APP; exec pgbouncer /etc/pgbouncer/nst.ini"]

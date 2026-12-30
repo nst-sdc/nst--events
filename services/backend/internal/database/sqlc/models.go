@@ -880,12 +880,16 @@ func (ns NullFestResultStatus) Value() (driver.Value, error) {
 type FestRole string
 
 const (
-	FestRoleSRC       FestRole = "SRC"
-	FestRoleHEAD      FestRole = "HEAD"
-	FestRoleSUBHEAD   FestRole = "SUBHEAD"
-	FestRoleVOLUNTEER FestRole = "VOLUNTEER"
-	FestRoleSRC2YR    FestRole = "SRC_2YR"
-	FestRoleSRC1YR    FestRole = "SRC_1YR"
+	FestRoleSRC                FestRole = "SRC"
+	FestRoleHEAD               FestRole = "HEAD"
+	FestRoleSUBHEAD            FestRole = "SUBHEAD"
+	FestRoleVOLUNTEER          FestRole = "VOLUNTEER"
+	FestRoleSRC2YR             FestRole = "SRC_2YR"
+	FestRoleSRC1YR             FestRole = "SRC_1YR"
+	FestRoleJUDGE              FestRole = "JUDGE"
+	FestRoleMENTOR             FestRole = "MENTOR"
+	FestRoleFACULTYCOORDINATOR FestRole = "FACULTY_COORDINATOR"
+	FestRoleCAMPUSREP          FestRole = "CAMPUS_REP"
 )
 
 func (e *FestRole) Scan(src interface{}) error {
@@ -2832,6 +2836,384 @@ type FieldDefinition struct {
 	CreatedAt       time.Time   `json:"created_at"`
 }
 
+type HackathonAppeal struct {
+	ID          uuid.UUID   `json:"id"`
+	TeamID      uuid.UUID   `json:"team_id"`
+	CampusID    uuid.UUID   `json:"campus_id"`
+	Round       string      `json:"round"`
+	Reason      string      `json:"reason"`
+	Status      string      `json:"status"`
+	Resolution  pgtype.Text `json:"resolution"`
+	SubmittedBy pgtype.UUID `json:"submitted_by"`
+	ResolvedBy  pgtype.UUID `json:"resolved_by"`
+	CreatedAt   time.Time   `json:"created_at"`
+	UpdatedAt   time.Time   `json:"updated_at"`
+}
+
+type HackathonBroadcast struct {
+	ID             uuid.UUID   `json:"id"`
+	EditionID      uuid.UUID   `json:"edition_id"`
+	CampusID       pgtype.UUID `json:"campus_id"`
+	Audience       string      `json:"audience"`
+	Subject        string      `json:"subject"`
+	Body           string      `json:"body"`
+	Channels       []string    `json:"channels"`
+	RecipientCount int32       `json:"recipient_count"`
+	SentBy         pgtype.UUID `json:"sent_by"`
+	SentAt         time.Time   `json:"sent_at"`
+	JobID          pgtype.UUID `json:"job_id"`
+}
+
+type HackathonCampuse struct {
+	ID                         uuid.UUID          `json:"id"`
+	EditionID                  uuid.UUID          `json:"edition_id"`
+	EventID                    uuid.UUID          `json:"event_id"`
+	Code                       string             `json:"code"`
+	DisplayName                string             `json:"display_name"`
+	EmailDomains               []string           `json:"email_domains"`
+	IsOutstation               bool               `json:"is_outstation"`
+	ShortlistTargetMin         int32              `json:"shortlist_target_min"`
+	ShortlistTargetMax         int32              `json:"shortlist_target_max"`
+	WaitlistLimit              int32              `json:"waitlist_limit"`
+	HackathonStartsAt          pgtype.Timestamptz `json:"hackathon_starts_at"`
+	HackathonEndsAt            pgtype.Timestamptz `json:"hackathon_ends_at"`
+	CurrentPhase               string             `json:"current_phase"`
+	PhaseStartedAt             pgtype.Timestamptz `json:"phase_started_at"`
+	PhaseEndsAt                pgtype.Timestamptz `json:"phase_ends_at"`
+	PhasePausedAt              pgtype.Timestamptz `json:"phase_paused_at"`
+	PhasePausedRemainingSec    pgtype.Int4        `json:"phase_paused_remaining_sec"`
+	RequireShortlistForCheckin bool               `json:"require_shortlist_for_checkin"`
+	PsLocked                   bool               `json:"ps_locked"`
+	LeadUserID                 pgtype.UUID        `json:"lead_user_id"`
+	FacultyUserID              pgtype.UUID        `json:"faculty_user_id"`
+	RepUserID                  pgtype.UUID        `json:"rep_user_id"`
+	SortOrder                  int32              `json:"sort_order"`
+	CreatedAt                  time.Time          `json:"created_at"`
+	UpdatedAt                  time.Time          `json:"updated_at"`
+}
+
+type HackathonEdition struct {
+	ID                      uuid.UUID          `json:"id"`
+	FestID                  uuid.UUID          `json:"fest_id"`
+	Slug                    string             `json:"slug"`
+	Name                    string             `json:"name"`
+	Theme                   string             `json:"theme"`
+	Description             string             `json:"description"`
+	TeamMin                 int32              `json:"team_min"`
+	TeamMax                 int32              `json:"team_max"`
+	RegOpensAt              pgtype.Timestamptz `json:"reg_opens_at"`
+	RegClosesAt             pgtype.Timestamptz `json:"reg_closes_at"`
+	R1OpensAt               pgtype.Timestamptz `json:"r1_opens_at"`
+	R1ClosesAt              pgtype.Timestamptz `json:"r1_closes_at"`
+	R1EvalOpensAt           pgtype.Timestamptz `json:"r1_eval_opens_at"`
+	R1EvalClosesAt          pgtype.Timestamptz `json:"r1_eval_closes_at"`
+	R2ConfirmBy             pgtype.Timestamptz `json:"r2_confirm_by"`
+	LogisticsCutoffAt       pgtype.Timestamptz `json:"logistics_cutoff_at"`
+	AllowLateR1             bool               `json:"allow_late_r1"`
+	BlindJudgingR1          bool               `json:"blind_judging_r1"`
+	BlindJudgingR2          bool               `json:"blind_judging_r2"`
+	AppealWindowMinutes     int32              `json:"appeal_window_minutes"`
+	ThirdJudgeDiffThreshold pgtype.Numeric     `json:"third_judge_diff_threshold"`
+	Status                  string             `json:"status"`
+	CreatedBy               pgtype.UUID        `json:"created_by"`
+	CreatedAt               time.Time          `json:"created_at"`
+	UpdatedAt               time.Time          `json:"updated_at"`
+	AutoAdvance             bool               `json:"auto_advance"`
+}
+
+type HackathonEvaluation struct {
+	ID                   uuid.UUID          `json:"id"`
+	RubricID             uuid.UUID          `json:"rubric_id"`
+	CampusID             uuid.UUID          `json:"campus_id"`
+	TeamID               uuid.UUID          `json:"team_id"`
+	Round                string             `json:"round"`
+	JudgeUserID          uuid.UUID          `json:"judge_user_id"`
+	Status               string             `json:"status"`
+	CriterionScores      []byte             `json:"criterion_scores"`
+	WeightedTotal        pgtype.Numeric     `json:"weighted_total"`
+	EligibilityPass      pgtype.Bool        `json:"eligibility_pass"`
+	OverallComment       string             `json:"overall_comment"`
+	PrivateOrganizerNote string             `json:"private_organizer_note"`
+	SubmittedAt          pgtype.Timestamptz `json:"submitted_at"`
+	CreatedAt            time.Time          `json:"created_at"`
+	UpdatedAt            time.Time          `json:"updated_at"`
+	Revision             int32              `json:"revision"`
+}
+
+type HackathonEvaluationChange struct {
+	ID             int64       `json:"id"`
+	EvaluationID   uuid.UUID   `json:"evaluation_id"`
+	Field          string      `json:"field"`
+	BeforeValue    pgtype.Text `json:"before_value"`
+	AfterValue     pgtype.Text `json:"after_value"`
+	Reason         pgtype.Text `json:"reason"`
+	ChangedBy      pgtype.UUID `json:"changed_by"`
+	ChangedByEmail pgtype.Text `json:"changed_by_email"`
+	ChangedAt      time.Time   `json:"changed_at"`
+}
+
+type HackathonJudgeAssignment struct {
+	ID             uuid.UUID          `json:"id"`
+	EditionID      uuid.UUID          `json:"edition_id"`
+	CampusID       uuid.UUID          `json:"campus_id"`
+	Round          string             `json:"round"`
+	UserID         uuid.UUID          `json:"user_id"`
+	PanelID        pgtype.UUID        `json:"panel_id"`
+	IsBackup       bool               `json:"is_backup"`
+	CoiDeclared    bool               `json:"coi_declared"`
+	CoiHasConflict bool               `json:"coi_has_conflict"`
+	CoiNote        pgtype.Text        `json:"coi_note"`
+	CoiDeclaredAt  pgtype.Timestamptz `json:"coi_declared_at"`
+	Active         bool               `json:"active"`
+	AssignedBy     pgtype.UUID        `json:"assigned_by"`
+	CreatedAt      time.Time          `json:"created_at"`
+}
+
+type HackathonJudgeTeamAssignment struct {
+	ID               uuid.UUID   `json:"id"`
+	CampusID         uuid.UUID   `json:"campus_id"`
+	Round            string      `json:"round"`
+	JudgeUserID      uuid.UUID   `json:"judge_user_id"`
+	TeamID           uuid.UUID   `json:"team_id"`
+	Status           string      `json:"status"`
+	ExcludedDueToCoi bool        `json:"excluded_due_to_coi"`
+	CoiReason        pgtype.Text `json:"coi_reason"`
+	IsThirdJudge     bool        `json:"is_third_judge"`
+	CreatedAt        time.Time   `json:"created_at"`
+	UpdatedAt        time.Time   `json:"updated_at"`
+	AssignmentID     uuid.UUID   `json:"assignment_id"`
+}
+
+type HackathonJudgingPanel struct {
+	ID        uuid.UUID          `json:"id"`
+	CampusID  uuid.UUID          `json:"campus_id"`
+	Name      string             `json:"name"`
+	Room      string             `json:"room"`
+	StartsAt  pgtype.Timestamptz `json:"starts_at"`
+	EndsAt    pgtype.Timestamptz `json:"ends_at"`
+	CreatedAt time.Time          `json:"created_at"`
+}
+
+type HackathonMealClaim struct {
+	ID             uuid.UUID   `json:"id"`
+	SlotID         uuid.UUID   `json:"slot_id"`
+	RegistrationID uuid.UUID   `json:"registration_id"`
+	ClaimedBy      pgtype.UUID `json:"claimed_by"`
+	ClaimedAt      time.Time   `json:"claimed_at"`
+}
+
+type HackathonMealSlot struct {
+	ID        uuid.UUID          `json:"id"`
+	CampusID  uuid.UUID          `json:"campus_id"`
+	Code      string             `json:"code"`
+	Label     string             `json:"label"`
+	OpensAt   pgtype.Timestamptz `json:"opens_at"`
+	ClosesAt  pgtype.Timestamptz `json:"closes_at"`
+	CreatedAt time.Time          `json:"created_at"`
+}
+
+type HackathonMentorRequest struct {
+	ID             uuid.UUID          `json:"id"`
+	CampusID       uuid.UUID          `json:"campus_id"`
+	TeamID         uuid.UUID          `json:"team_id"`
+	RequestedBy    uuid.UUID          `json:"requested_by"`
+	Category       string             `json:"category"`
+	Summary        string             `json:"summary"`
+	TableLocation  string             `json:"table_location"`
+	Priority       string             `json:"priority"`
+	Status         string             `json:"status"`
+	MentorUserID   pgtype.UUID        `json:"mentor_user_id"`
+	ClaimedAt      pgtype.Timestamptz `json:"claimed_at"`
+	ResolvedAt     pgtype.Timestamptz `json:"resolved_at"`
+	ResolutionNote pgtype.Text        `json:"resolution_note"`
+	CreatedAt      time.Time          `json:"created_at"`
+	UpdatedAt      time.Time          `json:"updated_at"`
+}
+
+type HackathonParticipant struct {
+	EditionID      uuid.UUID          `json:"edition_id"`
+	UserID         uuid.UUID          `json:"user_id"`
+	CampusID       uuid.UUID          `json:"campus_id"`
+	RollNo         pgtype.Text        `json:"roll_no"`
+	Phone          string             `json:"phone"`
+	VerifiedAt     pgtype.Timestamptz `json:"verified_at"`
+	VerifiedBy     pgtype.UUID        `json:"verified_by"`
+	CreatedAt      time.Time          `json:"created_at"`
+	RegistrationID pgtype.UUID        `json:"registration_id"`
+}
+
+type HackathonProblemStatement struct {
+	ID                   uuid.UUID   `json:"id"`
+	EditionID            uuid.UUID   `json:"edition_id"`
+	Code                 string      `json:"code"`
+	Domain               string      `json:"domain"`
+	Title                string      `json:"title"`
+	Description          string      `json:"description"`
+	DemoTest             string      `json:"demo_test"`
+	ExpectedCapabilities []string    `json:"expected_capabilities"`
+	ApiGuidelines        string      `json:"api_guidelines"`
+	MaxTeamsPerCampus    pgtype.Int4 `json:"max_teams_per_campus"`
+	Active               bool        `json:"active"`
+	SortOrder            int32       `json:"sort_order"`
+	CreatedAt            time.Time   `json:"created_at"`
+}
+
+type HackathonRepReport struct {
+	ID           uuid.UUID   `json:"id"`
+	CampusID     uuid.UUID   `json:"campus_id"`
+	AuthorUserID uuid.UUID   `json:"author_user_id"`
+	ReportType   string      `json:"report_type"`
+	Severity     string      `json:"severity"`
+	Checklist    []byte      `json:"checklist"`
+	Summary      string      `json:"summary"`
+	Resolution   pgtype.Text `json:"resolution"`
+	Status       string      `json:"status"`
+	CreatedAt    time.Time   `json:"created_at"`
+	UpdatedAt    time.Time   `json:"updated_at"`
+}
+
+type HackathonRubric struct {
+	ID               uuid.UUID `json:"id"`
+	EditionID        uuid.UUID `json:"edition_id"`
+	Round            string    `json:"round"`
+	Name             string    `json:"name"`
+	EligibilityRule  string    `json:"eligibility_rule"`
+	EligibilityShort string    `json:"eligibility_short"`
+	MaxScore         int32     `json:"max_score"`
+	TotalMarks       int32     `json:"total_marks"`
+	TieBreakKeys     []string  `json:"tie_break_keys"`
+	Locked           bool      `json:"locked"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+type HackathonRubricCriterium struct {
+	ID                uuid.UUID      `json:"id"`
+	RubricID          uuid.UUID      `json:"rubric_id"`
+	Code              string         `json:"code"`
+	Label             string         `json:"label"`
+	Description       string         `json:"description"`
+	LevelDescriptions []string       `json:"level_descriptions"`
+	WeightPct         pgtype.Numeric `json:"weight_pct"`
+	SortOrder         int32          `json:"sort_order"`
+}
+
+type HackathonSubmission struct {
+	ID                 uuid.UUID          `json:"id"`
+	TeamID             uuid.UUID          `json:"team_id"`
+	EditionID          uuid.UUID          `json:"edition_id"`
+	CampusID           uuid.UUID          `json:"campus_id"`
+	Round              string             `json:"round"`
+	Status             string             `json:"status"`
+	Version            int32              `json:"version"`
+	ProblemSummary     string             `json:"problem_summary"`
+	TargetUsers        string             `json:"target_users"`
+	SolutionSummary    string             `json:"solution_summary"`
+	AgenticApproach    string             `json:"agentic_approach"`
+	ArchitectureNotes  string             `json:"architecture_notes"`
+	TechStack          []string           `json:"tech_stack"`
+	ImpactFeasibility  string             `json:"impact_feasibility"`
+	Assumptions        string             `json:"assumptions"`
+	ExternalDeckUrl    pgtype.Text        `json:"external_deck_url"`
+	RepoUrl            pgtype.Text        `json:"repo_url"`
+	CommitSha          pgtype.Text        `json:"commit_sha"`
+	DemoUrl            pgtype.Text        `json:"demo_url"`
+	VideoUrl           pgtype.Text        `json:"video_url"`
+	FinalDeckUrl       pgtype.Text        `json:"final_deck_url"`
+	ThirdPartyApisUsed string             `json:"third_party_apis_used"`
+	SetupInstructions  string             `json:"setup_instructions"`
+	SubmittedBy        pgtype.UUID        `json:"submitted_by"`
+	SubmittedAt        pgtype.Timestamptz `json:"submitted_at"`
+	IsLate             bool               `json:"is_late"`
+	LateOverrideBy     pgtype.UUID        `json:"late_override_by"`
+	LateOverrideReason pgtype.Text        `json:"late_override_reason"`
+	ChecklistComplete  bool               `json:"checklist_complete"`
+	LockedAt           pgtype.Timestamptz `json:"locked_at"`
+	CreatedAt          time.Time          `json:"created_at"`
+	UpdatedAt          time.Time          `json:"updated_at"`
+	LateAllowedUntil   pgtype.Timestamptz `json:"late_allowed_until"`
+}
+
+type HackathonTeamMetum struct {
+	TeamID                uuid.UUID          `json:"team_id"`
+	EditionID             uuid.UUID          `json:"edition_id"`
+	CampusID              uuid.UUID          `json:"campus_id"`
+	ProblemStatementID    pgtype.UUID        `json:"problem_statement_id"`
+	PsSelectedAt          pgtype.Timestamptz `json:"ps_selected_at"`
+	PsLocked              bool               `json:"ps_locked"`
+	TrackStatus           string             `json:"track_status"`
+	DirectEntryReason     pgtype.Text        `json:"direct_entry_reason"`
+	DirectEntryApprovedBy pgtype.UUID        `json:"direct_entry_approved_by"`
+	DirectEntryApprovedAt pgtype.Timestamptz `json:"direct_entry_approved_at"`
+	DqReason              pgtype.Text        `json:"dq_reason"`
+	DqCampusApprovedBy    pgtype.UUID        `json:"dq_campus_approved_by"`
+	DqCentralApprovedBy   pgtype.UUID        `json:"dq_central_approved_by"`
+	R2ConfirmedAt         pgtype.Timestamptz `json:"r2_confirmed_at"`
+	R2ConfirmedBy         pgtype.UUID        `json:"r2_confirmed_by"`
+	DemoSlotOrder         pgtype.Int4        `json:"demo_slot_order"`
+	DemoStartsAt          pgtype.Timestamptz `json:"demo_starts_at"`
+	DemoEndsAt            pgtype.Timestamptz `json:"demo_ends_at"`
+	DemoRoom              pgtype.Text        `json:"demo_room"`
+	DemoPanelID           pgtype.UUID        `json:"demo_panel_id"`
+	IDVerifiedAt          pgtype.Timestamptz `json:"id_verified_at"`
+	IDVerifiedBy          pgtype.UUID        `json:"id_verified_by"`
+	ApiCreditRef          pgtype.Text        `json:"api_credit_ref"`
+	ApiCreditIssuedAt     pgtype.Timestamptz `json:"api_credit_issued_at"`
+	Version               int32              `json:"version"`
+	CreatedAt             time.Time          `json:"created_at"`
+	UpdatedAt             time.Time          `json:"updated_at"`
+	ReserveUntil          pgtype.Timestamptz `json:"reserve_until"`
+}
+
+type HackathonTwist struct {
+	CampusID  uuid.UUID   `json:"campus_id"`
+	Title     string      `json:"title"`
+	Body      string      `json:"body"`
+	ReleaseAt time.Time   `json:"release_at"`
+	UpdatedBy pgtype.UUID `json:"updated_by"`
+	UpdatedAt time.Time   `json:"updated_at"`
+}
+
+type HackathonWinnerLogistic struct {
+	ID                    uuid.UUID          `json:"id"`
+	EditionID             uuid.UUID          `json:"edition_id"`
+	CampusID              uuid.UUID          `json:"campus_id"`
+	TeamID                uuid.UUID          `json:"team_id"`
+	VerificationStatus    string             `json:"verification_status"`
+	TekronPassStatus      string             `json:"tekron_pass_status"`
+	AccommodationRequired bool               `json:"accommodation_required"`
+	AccommodationStatus   string             `json:"accommodation_status"`
+	AccommodationDetails  string             `json:"accommodation_details"`
+	TravelSupportApproved bool               `json:"travel_support_approved"`
+	TravelStatus          string             `json:"travel_status"`
+	ArrivalAt             pgtype.Timestamptz `json:"arrival_at"`
+	DepartureAt           pgtype.Timestamptz `json:"departure_at"`
+	ArrivalMode           pgtype.Text        `json:"arrival_mode"`
+	PnrRef                pgtype.Text        `json:"pnr_ref"`
+	EmergencyContactName  string             `json:"emergency_contact_name"`
+	EmergencyContactPhone string             `json:"emergency_contact_phone"`
+	ShowcaseOptIn         bool               `json:"showcase_opt_in"`
+	ShowcaseSlot          pgtype.Text        `json:"showcase_slot"`
+	VerifiedBy            pgtype.UUID        `json:"verified_by"`
+	VerifiedAt            pgtype.Timestamptz `json:"verified_at"`
+	LockedAt              pgtype.Timestamptz `json:"locked_at"`
+	CreatedAt             time.Time          `json:"created_at"`
+	UpdatedAt             time.Time          `json:"updated_at"`
+}
+
+type HackathonWinnerMemberDoc struct {
+	ID               uuid.UUID   `json:"id"`
+	LogisticsID      uuid.UUID   `json:"logistics_id"`
+	UserID           uuid.UUID   `json:"user_id"`
+	IDDocUrl         pgtype.Text `json:"id_doc_url"`
+	VerifiedFullName string      `json:"verified_full_name"`
+	Phone            string      `json:"phone"`
+	RollNo           string      `json:"roll_no"`
+	TshirtSize       pgtype.Text `json:"tshirt_size"`
+	DietaryNote      pgtype.Text `json:"dietary_note"`
+	Verified         bool        `json:"verified"`
+}
+
 type IssueReport struct {
 	ID           uuid.UUID   `json:"id"`
 	EventID      uuid.UUID   `json:"event_id"`
@@ -3376,6 +3758,8 @@ type StaffTask struct {
 	Version        int32              `json:"version"`
 	CreatedAt      time.Time          `json:"created_at"`
 	UpdatedAt      time.Time          `json:"updated_at"`
+	Checklist      []byte             `json:"checklist"`
+	DependsOn      pgtype.UUID        `json:"depends_on"`
 }
 
 type StaffTaskActivity struct {

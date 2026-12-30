@@ -30,6 +30,7 @@ interface HeadEventRow {
   slug: string;
   departmentId: string;
   departmentName: string;
+  revision?: string;
   startTime: string;
   endTime: string;
   status: 'LIVE' | 'UPCOMING' | 'COMPLETED';
@@ -112,15 +113,25 @@ interface RefundRow {
 function fmtDT(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 function fmtINR(paise: number): string {
   return `₹${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
 }
 
+import { useWorkspace } from '@/components/tekron/staff/workspace';
 export default function HeadDepartmentConsolePage() {
-  const [state, setState] = useState<'loading' | 'unauthenticated' | 'forbidden' | 'ready' | 'error'>('loading');
+  const duties = useWorkspace()?.events;
+  const [state, setState] = useState<'loading' | 'unauthenticated' | 'forbidden' | 'ready' | 'error'>(
+    'loading',
+  );
   const [data, setData] = useState<HeadOverviewResponse | null>(null);
   const [tickets, setTickets] = useState<SupportTicketRow[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogRow[]>([]);
@@ -201,7 +212,9 @@ export default function HeadDepartmentConsolePage() {
   const filteredAudit = useMemo(() => {
     const q = auditFilter.trim().toLowerCase();
     if (!q) return auditLogs;
-    return auditLogs.filter((l) => l.action.toLowerCase().includes(q) || l.entityType.toLowerCase().includes(q));
+    return auditLogs.filter(
+      (l) => l.action.toLowerCase().includes(q) || l.entityType.toLowerCase().includes(q),
+    );
   }, [auditLogs, auditFilter]);
 
   const openTimingEditor = (ev: HeadEventRow) => {
@@ -218,7 +231,9 @@ export default function HeadDepartmentConsolePage() {
     const startTime = toISOOrNull(newStart);
     const endTime = toISOOrNull(newEnd);
     if (!startTime || !endTime || endTime <= startTime || reason.trim().length < 3) {
-      setTimingMsg('Choose an end time after the start and enter a reason of at least three characters.');
+      setTimingMsg(
+        'Choose an end time after the start and enter a reason of at least three characters.',
+      );
       return;
     }
     setSavingTiming(true);
@@ -228,6 +243,7 @@ export default function HeadDepartmentConsolePage() {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          revision: editingEvent.revision,
           startTime,
           endTime,
           reason: reason.trim(),
@@ -254,7 +270,10 @@ export default function HeadDepartmentConsolePage() {
           <div className="h-10 w-72 animate-pulse rounded bg-slate-800/80" />
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
             {Array.from({ length: 5 }).map((_, i) => (
-              <div key={i} className="h-24 animate-pulse rounded-xl border border-slate-800 bg-slate-900/80" />
+              <div
+                key={i}
+                className="h-24 animate-pulse rounded-xl border border-slate-800 bg-slate-900/80"
+              />
             ))}
           </div>
         </div>
@@ -267,7 +286,9 @@ export default function HeadDepartmentConsolePage() {
       <main className="bg-[var(--tekron-canvas)] px-6 py-16 text-slate-100">
         <div className="mx-auto max-w-lg space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-8 text-center">
           <h1 className="text-2xl font-bold">HEAD Department Console</h1>
-          <p className="text-sm text-slate-400">Sign in with your Google account to manage your department.</p>
+          <p className="text-sm text-slate-400">
+            Sign in with your Google account to manage your department.
+          </p>
           <TekronAuthButton />
         </div>
       </main>
@@ -280,7 +301,8 @@ export default function HeadDepartmentConsolePage() {
         <div className="mx-auto max-w-lg space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-8 text-center">
           <h1 className="text-xl font-bold text-amber-200">HEAD Access Required</h1>
           <p className="text-sm text-slate-300">
-            This console is restricted to appointed department <code className="text-amber-200">HEAD</code> members.
+            This console is restricted to appointed department{' '}
+            <code className="text-amber-200">HEAD</code> members.
           </p>
           <Link href="/tekron/staff" className="inline-block text-sm text-blue-400 hover:underline">
             ← Return to Staff Portal
@@ -312,9 +334,17 @@ export default function HeadDepartmentConsolePage() {
   const deptLabel = data.departments.map((d) => d.name).join(', ');
   const kpis = [
     { label: 'Dept Events', value: m.totalEvents },
-    { label: 'Live / Upcoming', value: `${m.ongoingEvents} / ${m.upcomingEvents}`, accent: 'text-blue-400' },
+    {
+      label: 'Live / Upcoming',
+      value: `${m.ongoingEvents} / ${m.upcomingEvents}`,
+      accent: 'text-blue-400',
+    },
     { label: 'Registrations', value: m.totalRegistrations },
-    { label: 'Checked In', value: `${m.totalCheckedIn} (${m.checkInPercentage}%)`, accent: 'text-emerald-400' },
+    {
+      label: 'Checked In',
+      value: `${m.totalCheckedIn} (${m.checkInPercentage}%)`,
+      accent: 'text-emerald-400',
+    },
     { label: 'SUBHEAD / Vol', value: `${m.activeSubheads} / ${m.activeVolunteers}` },
   ];
 
@@ -326,7 +356,9 @@ export default function HeadDepartmentConsolePage() {
             <Link href="/tekron/staff" className="text-xs font-medium text-blue-400 hover:underline">
               ← Back to Staff Portal
             </Link>
-            <h1 className="mt-1 text-3xl font-extrabold tracking-tight text-white">HEAD Department Console</h1>
+            <h1 className="mt-1 text-3xl font-extrabold tracking-tight text-white">
+              HEAD Department Console
+            </h1>
             <p className="mt-1 text-xs text-slate-400">
               {deptLabel} • {data.festName} • Refreshed {fmtDT(data.refreshedAt)}
             </p>
@@ -356,31 +388,55 @@ export default function HeadDepartmentConsolePage() {
 
         {/* Quick Navigation */}
         <nav aria-label="HEAD tools" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Link href="/tekron/staff/checkin" className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 hover:border-blue-500/50">
-            <p className="text-sm font-bold text-white">Check-In &amp; Swag →</p>
-            <p className="mt-1 text-xs text-slate-400">Scanner, lookup &amp; undo check-in</p>
-          </Link>
-          <Link href="/tekron/staff/results" className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 hover:border-blue-500/50">
+          {duties?.some((e) => e.scan) && (
+            <Link className="tk-outline" href="/tekron/staff/checkin">
+              Gate scanner →
+            </Link>
+          )}
+          {duties?.some((e) => e.kit) && (
+            <Link className="tk-outline" href="/tekron/staff/checkin?mode=swag">
+              Kit pickup →
+            </Link>
+          )}
+          <Link
+            href="/tekron/staff/results"
+            className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 hover:border-blue-500/50"
+          >
             <p className="text-sm font-bold text-white">Department Results →</p>
             <p className="mt-1 text-xs text-slate-400">Publish final results &amp; certificates</p>
           </Link>
-          <Link href="/tekron/staff/events" className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 hover:border-blue-500/50">
+          <Link
+            href="/tekron/staff/events"
+            className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 hover:border-blue-500/50"
+          >
             <p className="text-sm font-bold text-white">Global Fest CMS →</p>
             <p className="mt-1 text-xs text-slate-400">Sponsors, schedule &amp; FAQs</p>
           </Link>
-          <Link href="/tekron/staff" className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 hover:border-blue-500/50">
+          <Link
+            href="/tekron/staff"
+            className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 hover:border-blue-500/50"
+          >
             <p className="text-sm font-bold text-white">Roster &amp; Assignments →</p>
             <p className="mt-1 text-xs text-slate-400">SUBHEADs, volunteers &amp; delegations</p>
           </Link>
-          <Link href="/tekron/staff/tasks" className="rounded-xl border border-violet-500/40 bg-violet-600/10 p-4 hover:border-violet-400">
+          <Link
+            href="/tekron/staff/tasks"
+            className="rounded-xl border border-violet-500/40 bg-violet-600/10 p-4 hover:border-violet-400"
+          >
             <p className="text-sm font-bold text-white">Department Tasks →</p>
             <p className="mt-1 text-xs text-slate-300">Assign &amp; track department tasks</p>
           </Link>
-          <Link href="/tekron/staff/shifts" className="rounded-xl border border-cyan-500/40 bg-cyan-600/10 p-4 hover:border-cyan-400">
+          <Link
+            href="/tekron/staff/shifts"
+            className="rounded-xl border border-cyan-500/40 bg-cyan-600/10 p-4 hover:border-cyan-400"
+          >
             <p className="text-sm font-bold text-white">Department Shifts →</p>
             <p className="mt-1 text-xs text-slate-300">Schedules &amp; staff attendance</p>
           </Link>
-          <Link href="/tekron/staff/incidents" className="rounded-xl border border-rose-500/40 bg-rose-600/10 p-4 hover:border-rose-400">
+          <Link
+            href="/tekron/staff/incidents"
+            className="rounded-xl border border-rose-500/40 bg-rose-600/10 p-4 hover:border-rose-400"
+          >
             <p className="text-sm font-bold text-white">Incidents →</p>
             <p className="mt-1 text-xs text-slate-300">Department incident handling &amp; escalation</p>
           </Link>
@@ -388,13 +444,18 @@ export default function HeadDepartmentConsolePage() {
 
         {/* Attention */}
         <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
-          <h2 className="text-lg font-bold text-white">Operational Attention ({data.attention.length})</h2>
+          <h2 className="text-lg font-bold text-white">
+            Operational Attention ({data.attention.length})
+          </h2>
           {data.attention.length === 0 ? (
             <p className="mt-2 text-xs text-slate-400">No active department alerts.</p>
           ) : (
             <ul className="mt-3 divide-y divide-slate-800 text-xs">
               {data.attention.map((item, i) => (
-                <li key={`${item.kind}-${item.entityId || i}`} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                <li
+                  key={`${item.kind}-${item.entityId || i}`}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2.5"
+                >
                   <div>
                     <span className="mr-2 rounded bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
                       {item.kind}
@@ -460,7 +521,10 @@ export default function HeadDepartmentConsolePage() {
                   filteredEvents.map((ev) => (
                     <tr key={ev.id}>
                       <td className="px-4 py-3">
-                        <Link href={`/tekron/${ev.slug}`} className="font-semibold text-white hover:text-blue-400">
+                        <Link
+                          href={`/tekron/${ev.slug}`}
+                          className="font-semibold text-white hover:text-blue-400"
+                        >
                           {ev.title}
                         </Link>
                         {ev.timingChangedCount > 0 && (
@@ -547,7 +611,9 @@ export default function HeadDepartmentConsolePage() {
           <div className="grid gap-3 sm:grid-cols-4 text-center text-xs">
             <div className="rounded-lg bg-slate-950 p-3">
               <p className="text-slate-400">Collected</p>
-              <p className="mt-1 text-base font-bold text-emerald-400">{fmtINR(data.payments.collectedPaise)}</p>
+              <p className="mt-1 text-base font-bold text-emerald-400">
+                {fmtINR(data.payments.collectedPaise)}
+              </p>
             </div>
             <div className="rounded-lg bg-slate-950 p-3">
               <p className="text-slate-400">Paid</p>
@@ -569,7 +635,10 @@ export default function HeadDepartmentConsolePage() {
           <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-bold text-white">Global Support Tickets ({tickets.length})</h2>
-              <Link href="/tekron/staff#support" className="text-[11px] font-medium text-blue-400 hover:underline">
+              <Link
+                href="/tekron/staff#support"
+                className="text-[11px] font-medium text-blue-400 hover:underline"
+              >
                 View all →
               </Link>
             </div>
@@ -577,7 +646,9 @@ export default function HeadDepartmentConsolePage() {
               {tickets.slice(0, 6).map((t) => (
                 <li key={t.id} className="py-2 flex items-center justify-between gap-2">
                   <span className="truncate text-slate-200">{t.subject}</span>
-                  <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">{t.status}</span>
+                  <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                    {t.status}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -587,7 +658,10 @@ export default function HeadDepartmentConsolePage() {
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <h2 className="text-sm font-bold text-white">Global Audit Logs</h2>
-                <Link href="/tekron/staff/audit" className="text-[11px] font-medium text-blue-400 hover:underline">
+                <Link
+                  href="/tekron/staff/audit"
+                  className="text-[11px] font-medium text-blue-400 hover:underline"
+                >
                   View all →
                 </Link>
               </div>
@@ -603,7 +677,9 @@ export default function HeadDepartmentConsolePage() {
               {filteredAudit.slice(0, 6).map((l) => (
                 <li key={l.id} className="py-2">
                   <p className="font-semibold text-blue-300">{l.action}</p>
-                  <p className="text-slate-500">{l.entityType} • {fmtDT(l.createdAt)}</p>
+                  <p className="text-slate-500">
+                    {l.entityType} • {fmtDT(l.createdAt)}
+                  </p>
                 </li>
               ))}
             </ul>
@@ -612,7 +688,10 @@ export default function HeadDepartmentConsolePage() {
           <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-bold text-white">Global Refund History (Read-Only)</h2>
-              <Link href="/tekron/staff/refunds" className="text-[11px] font-medium text-blue-400 hover:underline">
+              <Link
+                href="/tekron/staff/refunds"
+                className="text-[11px] font-medium text-blue-400 hover:underline"
+              >
                 View all →
               </Link>
             </div>
@@ -633,21 +712,60 @@ export default function HeadDepartmentConsolePage() {
 
       {/* Timing Change Modal */}
       {editingEvent && (
-        <div role="dialog" aria-modal="true" aria-label="Change Event Timings" className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <form onSubmit={handleSaveTimings} className="w-full max-w-md space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-6">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Change Event Timings"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+        >
+          <form
+            onSubmit={handleSaveTimings}
+            className="w-full max-w-md space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-6"
+          >
             <h3 className="text-lg font-bold text-white">Change Event Timings</h3>
             <p className="text-xs text-slate-400">
-              {editingEvent.title} — Current: {fmtDT(editingEvent.startTime)} → {fmtDT(editingEvent.endTime)}
+              {editingEvent.title} — Current: {fmtDT(editingEvent.startTime)} →{' '}
+              {fmtDT(editingEvent.endTime)}
             </p>
-            <input type="datetime-local" title="India Standard Time (IST)" required value={newStart} onChange={(e) => setNewStart(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" />
-            <input type="datetime-local" title="India Standard Time (IST)" required value={newEnd} onChange={(e) => setNewEnd(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" />
-            <input type="text" required minLength={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Change reason (required)" className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" />
+            <input
+              type="datetime-local"
+              title="India Standard Time (IST)"
+              required
+              value={newStart}
+              onChange={(e) => setNewStart(e.target.value)}
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+            />
+            <input
+              type="datetime-local"
+              title="India Standard Time (IST)"
+              required
+              value={newEnd}
+              onChange={(e) => setNewEnd(e.target.value)}
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+            />
+            <input
+              type="text"
+              required
+              minLength={3}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Change reason (required)"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+            />
             {timingMsg && <p className="text-xs text-red-300">{timingMsg}</p>}
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setEditingEvent(null)} className="rounded-lg border border-slate-700 px-3.5 py-2 text-xs text-slate-300">
+              <button
+                type="button"
+                onClick={() => setEditingEvent(null)}
+                className="rounded-lg border border-slate-700 px-3.5 py-2 text-xs text-slate-300"
+              >
                 Cancel
               </button>
-              <button type="submit" disabled={savingTiming} className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">
+              <button
+                type="submit"
+                disabled={savingTiming}
+                className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
+              >
                 {savingTiming ? 'Saving…' : 'Confirm'}
               </button>
             </div>

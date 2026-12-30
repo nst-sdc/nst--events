@@ -2,7 +2,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import TekronStaffPage from '../app/(fest)/tekron/staff/page';
+import { staffView } from './tekron-fixtures';
+import TekronStaffPage from '../app/(fest)/tekron/staff/roster/page';
 import { EventStaffManager } from '../components/tekron/EventStaffManager';
 
 vi.mock('next/link', () => ({
@@ -37,7 +38,7 @@ describe('Tekron Event Staff & Volunteer Management', () => {
       if (url.includes('/v1/staff/departments')) {
         return new Response(
           JSON.stringify({ departments: [{ id: 'd-1', name: 'Technical', slug: 'technical' }] }),
-          { status: 200 }
+          { status: 200 },
         );
       }
       if (url.endsWith('/v1/staff/events/ev-1/staff') && (!init?.method || init.method === 'GET')) {
@@ -54,7 +55,7 @@ describe('Tekron Event Staff & Volunteer Management', () => {
               },
             ],
           }),
-          { status: 200 }
+          { status: 200 },
         );
       }
       if (url.endsWith('/v1/staff/events/ev-1/staff') && init?.method === 'POST') {
@@ -75,14 +76,14 @@ describe('Tekron Event Staff & Volunteer Management', () => {
           ];
         } else {
           staffState = staffState.map((s) =>
-            s.userId === body.userId ? { ...s, canCheckin: body.canCheckin } : s
+            s.userId === body.userId ? { ...s, canCheckin: body.canCheckin } : s,
           );
         }
         return new Response(JSON.stringify({ id: 'es-2', active: true }), { status: 200 });
       }
       if (url.endsWith('/v1/staff/events/ev-1/staff/u-vol-1') && init?.method === 'DELETE') {
         staffState = staffState.map((s) =>
-          s.userId === 'u-vol-1' ? { ...s, active: false, canCheckin: false } : s
+          s.userId === 'u-vol-1' ? { ...s, active: false, canCheckin: false } : s,
         );
         return new Response(JSON.stringify({ revoked: true }), { status: 200 });
       }
@@ -94,7 +95,7 @@ describe('Tekron Event Staff & Volunteer Management', () => {
       <EventStaffManager
         festId="fest-1"
         events={[{ id: 'ev-1', title: 'Hackathon 3.0', fest_visibility: 'PUBLISHED' }]}
-      />
+      />,
     );
 
     await waitFor(() => {
@@ -150,7 +151,7 @@ describe('Tekron Event Staff & Volunteer Management', () => {
                 'support.manage': true,
               },
             }),
-            { status: 200 }
+            { status: 200 },
           );
         }
         if (url.includes('/v1/staff/roster')) {
@@ -173,7 +174,7 @@ describe('Tekron Event Staff & Volunteer Management', () => {
                 },
               ],
             }),
-            { status: 200 }
+            { status: 200 },
           );
         }
         if (url.includes('/v1/staff/support/tickets')) {
@@ -183,16 +184,16 @@ describe('Tekron Event Staff & Volunteer Management', () => {
           return new Response(JSON.stringify({ departments: [] }), { status: 200 });
         }
         return new Response('{}', { status: 404 });
-      })
+      }),
     );
 
-    render(<TekronStaffPage />);
+    staffView(<TekronStaffPage />, { roles: ['SUBHEAD'], caps: { 'dept.ops': true } });
 
     await waitFor(() => {
-      expect(screen.getByText('Department Staff Roster')).toBeTruthy();
-      expect(screen.getByText('Department: Robotics')).toBeTruthy();
+      expect(screen.getByText('Staff Roster & Roles')).toBeTruthy();
+      expect(screen.getByText('Robotics')).toBeTruthy();
       expect(screen.getByText('Arjun')).toBeTruthy();
-      expect(screen.getByText('Hidden')).toBeTruthy();
+      expect(screen.getByText('Phone hidden')).toBeTruthy();
     });
     expect(screen.queryByText('Add to Roster')).toBeNull();
   });
