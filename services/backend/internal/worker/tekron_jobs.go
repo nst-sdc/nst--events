@@ -563,7 +563,8 @@ func (w *Worker) handleEmailJob(ctx context.Context, m mailer.Mailer, job jobRow
 		venue           pgtype.Text
 		dashboardURL    = w.cfg.WebAppURL + "/tekron/me"
 	)
-	if isIncidentAlert || isBroadcast {
+	switch {
+	case isIncidentAlert || isBroadcast:
 		dashboardURL = w.cfg.WebAppURL + "/tekron/staff/incidents"
 		if err := w.withClaim(ctx, job, func(tx pgx.Tx, _ *sqlc.Queries) error {
 			return tx.QueryRow(ctx, `
@@ -585,7 +586,7 @@ func (w *Worker) handleEmailJob(ctx context.Context, m mailer.Mailer, job jobRow
 			venue = pgtype.Text{String: loc, Valid: true}
 		}
 		eventID = payload.EventID
-	} else if payload.RegistrationID != nil {
+	case payload.RegistrationID != nil:
 		var regStatus string
 		var published bool
 		current := true
@@ -637,7 +638,7 @@ func (w *Worker) handleEmailJob(ctx context.Context, m mailer.Mailer, job jobRow
 		if (payload.Category == mailer.CategoryWaitlistPromoted || payload.Category == mailer.CategoryScheduleVenueChange) && regStatus != "REGISTERED" && regStatus != "PENDING_PAYMENT" {
 			return nil
 		}
-	} else {
+	default:
 		if err := w.withClaim(ctx, job, func(tx pgx.Tx, _ *sqlc.Queries) error {
 			var eid uuid.UUID
 			if qErr := tx.QueryRow(ctx, `
