@@ -38,7 +38,9 @@ describe('Tekron landing', () => {
     expect((input as HTMLInputElement).value).toBe('one');
     expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('11 Mar 2027');
     expect(screen.getByText('One').closest('a')?.getAttribute('href')).toBe('/tekron/one');
-    expect(screen.getByRole('link', { name: /explore events/i }).getAttribute('href')).toBe('#events');
+    expect(screen.getByRole('link', { name: /explore events/i }).getAttribute('href')).toBe(
+      '#events',
+    );
     expect(screen.getByRole('link', { name: /view schedule/i }).getAttribute('href')).toBe(
       '/tekron/schedule',
     );
@@ -56,4 +58,18 @@ describe('Tekron landing', () => {
       fetchMock.mockRestore();
     }
   });
+});
+
+it('wraps the era controls and requests only the selected full scene', () => {
+  localStorage.setItem('tekron:era', 'arabian-nights');
+  const { container } = render(<EraHero name="Tekron 3.0" dates={null} venue="Pune" />);
+  expect(container.querySelectorAll('picture')).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Previous era' }));
+  expect(container.querySelector('picture img')?.getAttribute('src')).toContain('future-era.webp');
+  fireEvent.click(screen.getByRole('button', { name: 'Next era' }));
+  expect(container.querySelector('picture source')?.getAttribute('srcset')).toContain(
+    'arabian-nights-compact.webp',
+  );
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Arabian Nights' }), { key: 'ArrowRight' });
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Retro Theme' }));
 });

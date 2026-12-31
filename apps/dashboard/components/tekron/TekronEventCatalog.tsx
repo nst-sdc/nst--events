@@ -38,6 +38,24 @@ function dayOf(event: FestEventCard) {
 type FormatFilter = 'ALL' | 'INDIVIDUAL' | 'TEAM';
 type PriceFilter = 'ALL' | 'FREE' | 'PAID';
 
+export function HackathonFeature() {
+  return (
+    <Link className={s.feature} href="/tekron/hackathon" prefetch={false}>
+      <div>
+        <span className={s.kicker}>Featured competition</span>
+        <h3>Inter-NST Hackathon</h3>
+        <p>Build an AI agent in 12 hours at RU, Pune, Bangalore or Hyderabad.</p>
+        <span className={s.featureLink}>
+          View hackathon <ArrowUpRight aria-hidden="true" />
+        </span>
+      </div>
+      {/* The abstract artwork carries no event information. */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/tekron/portals/loop.webp" alt="" loading="lazy" width="508" height="508" />
+    </Link>
+  );
+}
+
 export function TekronEventCatalog({ events }: { events: FestEventCard[] }) {
   const [query, setQuery] = useState('');
   const [format, setFormat] = useState<FormatFilter>('ALL');
@@ -61,38 +79,6 @@ export function TekronEventCatalog({ events }: { events: FestEventCard[] }) {
     });
   }, [events, query, format, price, day]);
 
-  const interNstHackathonCard = (
-    <Link className={s.event} href="/tekron/hackathon">
-      <div className={s.cardTop}>
-        <span>
-          <Users />
-          Team
-        </span>
-        <strong>Free</strong>
-      </div>
-      <h3>Inter-NST Hackathon</h3>
-      <p>Flagship multi-campus Agentic AI hackathon across RU, Pune, Bangalore &amp; Hyderabad.</p>
-      <div className={s.eventInfo}>
-        <span>
-          <Calendar />
-          12-hour build
-        </span>
-        <span>
-          <MapPin />
-          4 NST Campuses
-        </span>
-      </div>
-      <div className={s.cardBottom}>
-        <span>inter-nst flagship</span>
-        <strong>
-          View hackathon <ArrowUpRight />
-        </strong>
-      </div>
-    </Link>
-  );
-
-  const hasFilters = Boolean(query || day || format !== 'ALL' || price !== 'ALL');
-
   const reset = (
     <button
       type="button"
@@ -110,12 +96,13 @@ export function TekronEventCatalog({ events }: { events: FestEventCard[] }) {
   if (!events.length)
     return (
       <>
-        <div className={s.cards}>{interNstHackathonCard}</div>
+        <HackathonFeature />
         <p className={s.notice}>More events will appear here as soon as the lineup is announced.</p>
       </>
     );
   return (
     <>
+      <HackathonFeature />
       <div className={s.tools}>
         <label className={s.search}>
           <Search aria-hidden="true" />
@@ -164,12 +151,11 @@ export function TekronEventCatalog({ events }: { events: FestEventCard[] }) {
             {(query || day || format !== 'ALL' || price !== 'ALL') && reset}
           </div>
           <div className={s.cards}>
-            {!hasFilters && interNstHackathonCard}
             {filtered.map((ev) => {
               const team = ev.registration_type === 'TEAM';
               const dayLabel = dayOf(ev);
               return (
-                <Link className={s.event} key={ev.id} href={`/tekron/${ev.slug}`}>
+                <Link className={s.event} key={ev.id} prefetch={false} href={`/tekron/${ev.slug}`}>
                   <div className={s.cardTop}>
                     <span>
                       {team ? <Users /> : <User />}

@@ -36,6 +36,20 @@ export function LandingShell({
   const home = pathname === '/tekron';
   const [selected, select] = useEra();
   const era = eras[selected];
+  const [active, setActive] = useState('home');
+  useEffect(() => {
+    if (!home) return;
+    const sections = ['home', 'events', 'about'].map((id) => document.getElementById(id));
+    const update = () => {
+      const current = sections
+        .filter((section) => section && section.getBoundingClientRect().top <= 130)
+        .at(-1);
+      setActive(current?.id ?? 'home');
+    };
+    update();
+    window.addEventListener('scroll', update, { passive: true });
+    return () => window.removeEventListener('scroll', update);
+  }, [home]);
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -70,7 +84,7 @@ export function LandingShell({
     <Link
       key={href}
       href={href}
-      aria-current={href === pathname ? 'page' : undefined}
+      aria-current={href === (home ? '/tekron#' + active : pathname) ? 'page' : undefined}
       onClick={() => setOpen(false)}
     >
       {name}

@@ -1,125 +1,133 @@
 'use client';
 
-import React, { useState } from 'react';
 import Link from 'next/link';
-import { ArrowDown, ArrowUpRight, CalendarDays, MapPin } from 'lucide-react';
+import { useId } from 'react';
+import { ArrowDown, CalendarDays, ChevronLeft, ChevronRight, MapPin, Sparkle } from 'lucide-react';
+import { eras, useEra } from './useEra';
 import s from './landing.module.css';
 
-import { eras, useEra } from './useEra';
-
-// The festival lockup uses a live local clock in the O.
-function Wordmark() {
-  const [time, setTime] = useState<Date | null>(null);
-  React.useEffect(() => {
-    const tick = () => setTime(new Date());
-    tick();
-    const timer = window.setInterval(tick, 15000);
-    return () => window.clearInterval(timer);
-  }, []);
-  const minute = time?.getMinutes() ?? 10;
-  const hour = time?.getHours() ?? 10;
+// Keep the title sharp at every width. The concentric O echoes the portals in the artwork.
+function Wordmark({ version }: { version?: string }) {
+  const id = useId();
   return (
     <span className={s.wordmark} aria-hidden="true">
-      TEKR
-      <span>
-        O
-        <svg viewBox="-50 -50 100 100">
-          <path d="M0 0V-21" transform={`rotate(${minute * 6})`} />
-          <path d="M0 0V-14" transform={`rotate(${hour * 30 + minute / 2})`} />
-          <circle r="3" />
-        </svg>
-      </span>
-      N
+      <svg viewBox="0 0 615 104" fill={`url(#${id})`}>
+        <defs>
+          <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
+            <stop stopColor="white" />
+            <stop offset=".54" stopColor="var(--highlight)" />
+            <stop offset="1" stopColor="var(--accent)" />
+          </linearGradient>
+        </defs>
+        <path d="M0 4H98L87 23H58V100H37V23H0Z" />
+        <path d="M108 4H193L182 23H97ZM97 42H180L169 60H118V81H193L182 100H97Z" />
+        <path d="M204 4H225V43H235L270 4H297L254 51L299 100H270L235 62H225V100H204Z" />
+        <path
+          fillRule="evenodd"
+          d="M306 4H379L395 20V54L379 69H373L401 100H373L345 69H327V100H306ZM327 23V50H369L374 45V28L369 23Z"
+        />
+        <path
+          fillRule="evenodd"
+          d="M457 2a50 50 0 1 1 0 100a50 50 0 1 1 0-100M457 19a33 33 0 1 0 0 66a33 33 0 1 0 0-66"
+        />
+        <g transform="translate(457 52)">
+          <circle r="28" fill="none" stroke="currentColor" strokeDasharray="1.2 4.3" />
+          <path d="M0-29L4-4L20 0L4 4L0 29L-4 4L-20 0L-4-4Z" />
+        </g>
+        <path d="M519 100V4H539L594 68V4H615V100H595L540 36V100Z" />
+      </svg>
+      {version && <sup>{version}</sup>}
     </span>
   );
 }
 
-export function EraHero({ name, dates, venue }: { name: string; dates: string | null; venue: string }) {
+export function EraHero({
+  name,
+  dates,
+  venue,
+}: {
+  name: string;
+  dates: string | null;
+  venue: string;
+}) {
   const [selected, select] = useEra();
   const brand = /^tekron(?:\s*([\d.]+))?$/i.exec(name.trim());
+  const scene = eras[selected];
+  const step = (delta: number) => (selected + delta + eras.length) % eras.length;
   return (
     <section aria-label="Festival overview" className={s.hero}>
       <div className={s.sky} aria-hidden="true">
-        {eras.map(({ id }, i) => (
-          <picture key={id} data-scene={id}>
-            <source media="(max-width:740px)" srcSet={`/tekron/eras/${id}-mobile.webp`} />
-            <img src={`/tekron/eras/${id}.webp`} alt="" fetchPriority={i === 0 ? 'high' : 'low'} />
-          </picture>
-        ))}
-        <div className={s.dust}>
-          {Array.from({ length: 22 }, (_, i) => (
-            <i
-              key={i}
-              style={{
-                left: ((i * 37) % 100) + '%',
-                top: ((i * 29) % 82) + '%',
-                animationDelay: -(i % 9) + 's',
-                animationDuration: 5 + (i % 6) + 's',
-              }}
-            />
-          ))}
-        </div>
+        <picture key={scene.id}>
+          <source media="(max-width: 760px)" srcSet={`/tekron/portals/${scene.id}-compact.webp`} />
+          <img src={`/tekron/portals/${scene.id}.webp`} alt="" fetchPriority="high" />
+        </picture>
       </div>
       <div className={s.stage}>
         <div className={s.intro}>
-          <p className={s.present}>A Journey Through Time</p>
+          <p className={s.present}>
+            <Sparkle aria-hidden="true" />
+            Newton School of Technology presents
+          </p>
           <h1>
             {brand ? (
               <>
                 <span className="sr-only">{name}</span>
-                <Wordmark />
-                {brand[1] && (
-                  <span aria-hidden="true" className={s.edition}>
-                    <i />
-                    {brand[1]}
-                    <i />
-                  </span>
-                )}
+                <Wordmark version={brand[1]} />
               </>
             ) : (
               name
             )}
           </h1>
+          <p className={s.tagline}>A Journey Through Time</p>
           <div className={s.info}>
             {dates && (
               <span>
-                <CalendarDays />
+                <CalendarDays aria-hidden="true" />
                 {dates}
               </span>
             )}
             <span>
-              <MapPin />
+              <MapPin aria-hidden="true" />
               {venue}
             </span>
           </div>
           <div className={s.actions}>
             <a className={s.gold} href="#events">
-              Explore events <ArrowDown />
+              Explore events <ArrowDown aria-hidden="true" />
             </a>
             <Link className={s.outline} href="/tekron/schedule">
-              View schedule <ArrowUpRight />
+              <CalendarDays aria-hidden="true" /> View schedule
             </Link>
           </div>
         </div>
       </div>
-      <div
-        className={s.chooser}
-        role="group"
-        aria-label="Choose your era"
-        onKeyDown={(e) => {
-          if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || !['1', '2', '3'].includes(e.key))
-            return;
-          const index = Number(e.key) - 1;
-          select(index);
-          e.currentTarget.querySelectorAll('button')[index]?.focus();
-        }}
-      >
-        <p className={s.legend}>
-          <i />
-          Choose your era
-          <i />
-        </p>
-        <div className={s.choices}>
+      <div className={s.chooser}>
+        <div className={s.legend}>
+          <span>Choose your era</span>
+          <span className={s.index} aria-live="polite">
+            <span className="sr-only">{scene.name}, era </span>0{selected + 1} <i /> 03
+          </span>
+        </div>
+        <div
+          role="group"
+          aria-label="Choose your era"
+          className={s.choices}
+          onKeyDown={(e) => {
+            if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+            const index =
+              e.key === 'ArrowRight'
+                ? step(1)
+                : e.key === 'ArrowLeft'
+                  ? step(-1)
+                  : ['1', '2', '3'].includes(e.key)
+                    ? Number(e.key) - 1
+                    : -1;
+            if (index < 0) return;
+            e.preventDefault();
+            select(index);
+            e.currentTarget.querySelectorAll('button')[index]?.focus();
+          }}
+        >
           {eras.map(({ id, name, year }, i) => (
             <button
               key={id}
@@ -127,16 +135,26 @@ export function EraHero({ name, dates, venue }: { name: string; dates: string | 
               aria-label={name}
               aria-pressed={selected === i}
               onClick={() => select(i)}
-              style={{ backgroundImage: `url(/tekron/eras/${id}-preview.webp)` }}
             >
+              <span
+                className={s.thumb}
+                style={{ backgroundImage: `url(/tekron/portals/${id}-thumb.webp)` }}
+              />
               <span>
                 <small>{year}</small>
-                {name.slice(0, name.lastIndexOf(' '))}{' '}
-                <span className={s.lastWord}>{name.slice(name.lastIndexOf(' ') + 1)}</span>
+                {name}
               </span>
-              <i aria-hidden="true">{i + 1}</i>
+              <Sparkle aria-hidden="true" />
             </button>
           ))}
+        </div>
+        <div className={s.arrows}>
+          <button type="button" aria-label="Previous era" onClick={() => select(step(-1))}>
+            <ChevronLeft />
+          </button>
+          <button type="button" aria-label="Next era" onClick={() => select(step(1))}>
+            <ChevronRight />
+          </button>
         </div>
       </div>
     </section>
