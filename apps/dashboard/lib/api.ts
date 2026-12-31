@@ -7,8 +7,12 @@
 export function getServerApiBase(): string {
   return (
     process.env.API_INTERNAL_URL ||
+    process.env.INTERNAL_API_URL ||
+    process.env.INTERNAL_SERVICE_URL ||
     process.env.NEXT_PUBLIC_API_URL ||
-    'http://localhost:3001'
+    (process.env.NODE_ENV === 'production'
+      ? 'http://nst-api-service.nst-events.svc.cluster.local'
+      : 'http://localhost:3001')
   );
 }
 
