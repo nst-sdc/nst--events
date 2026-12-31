@@ -8687,6 +8687,24 @@ paths:
                 $ref: '#/components/schemas/GenericObject'
         default:
           description: Request rejected or operation failed
+  /v1/staff/mentor/requests/{id}/release:
+    post:
+      operationId: post_v1_staff_mentor_requests_id_release
+      summary: Release claimed mentor request back to open queue
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        default:
+          description: Request rejected or operation failed
   /v1/staff/mentor/requests/{id}/resolve:
     post:
       operationId: post_v1_staff_mentor_requests_id_resolve

@@ -2256,7 +2256,7 @@ CREATE FUNCTION public.hackathon_broadcast_users(eid uuid, cid uuid, aud text) R
  LEFT JOIN public.hackathon_team_meta m ON m.team_id=r.team_id
  LEFT JOIN public.hackathon_submissions s ON s.team_id=r.team_id AND s.round='ROUND_1_PPT'
  WHERE r.deleted_at IS NULL AND r.registration_status='REGISTERED' AND (
- aud='ALL_REGISTERED' OR (aud='NO_PPT_YET' AND (s.id IS NULL OR s.status='DRAFT'))
+ aud='ALL_REGISTERED' OR (aud='NO_PPT_YET' AND m.direct_entry_approved_at IS NULL AND (s.id IS NULL OR s.status='DRAFT'))
  OR (aud='R1_SUBMITTED' AND s.status IN ('SUBMITTED','LOCKED','LATE'))
  OR (aud='SHORTLISTED' AND m.track_status IN ('SHORTLISTED','BYPASSED_DIRECT','R2_CONFIRMED','R2_CHECKED_IN','FINAL_SUBMITTED','WINNER'))
  OR (aud='R2_CONFIRMED' AND m.track_status IN ('R2_CONFIRMED','R2_CHECKED_IN','FINAL_SUBMITTED','WINNER'))
@@ -2437,7 +2437,7 @@ CREATE FUNCTION public.hackathon_public_winners(p_slug text) RETURNS TABLE(code 
     AS $$
  SELECT c.code,c.display_name,t.id,t.name,fre.placement,coalesce(fre.label,''),coalesce(fre.prize_note,''),fr.published_at
  FROM public.hackathon_editions e JOIN public.hackathon_campuses c ON c.edition_id=e.id
- JOIN public.events ev ON ev.id=c.event_id AND ev.deleted_at IS NULL AND ev.fest_visibility='PUBLISHED'
+ JOIN public.events ev ON ev.id=c.event_id AND ev.deleted_at IS NULL AND ev.fest_visibility IN ('PUBLISHED','ENDED')
  JOIN public.fest_results fr ON fr.event_id=c.event_id AND fr.kind='FINAL' AND fr.status='PUBLISHED'
  JOIN public.fest_result_entries fre ON fre.result_id=fr.id JOIN public.teams t ON t.id=fre.team_id AND t.event_id=c.event_id
  WHERE e.slug=p_slug AND e.status IN ('ACTIVE','ARCHIVED') AND t.deleted_at IS NULL ORDER BY c.sort_order,fre.placement NULLS LAST;
@@ -2652,6 +2652,27 @@ CREATE FUNCTION public.hackathon_scope(cid uuid, roles text[]) RETURNS boolean
     JOIN public.fest_members m ON m.fest_id=e.fest_id AND m.active AND m.user_id=public.current_user_id()
     WHERE c.id=cid AND ev.deleted_at IS NULL AND (m.fest_role::text IN ('SRC','SRC_1YR','SRC_2YR')
       OR (m.department_id=ev.department_id AND m.fest_role::text=ANY(roles))));
+$$;
+
+--
+-- Name: hackathon_stage_ready(uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.hackathon_stage_ready(cid uuid, next_stage text) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+ SELECT coalesce(public.hackathon_scope(c.id,ARRAY['HEAD','SUBHEAD']) AND (CASE next_stage WHEN 'SHORTLISTED' THEN e.r2_confirm_by>now() AND EXISTS(SELECT FROM public.fest_results WHERE event_id=c.event_id AND status='PUBLISHED' AND kind='SHORTLIST')
+WHEN 'COMPLETED' THEN EXISTS(SELECT FROM public.fest_results WHERE event_id=c.event_id AND status='PUBLISHED' AND kind='FINAL')
+WHEN 'CHECKIN' THEN EXISTS(SELECT FROM public.fest_results f WHERE f.event_id=c.event_id AND f.status='PUBLISHED' AND f.kind='SHORTLIST' AND now()>=f.published_at+make_interval(mins=>e.appeal_window_minutes)) AND NOT EXISTS(SELECT FROM public.hackathon_appeals WHERE campus_id=c.id AND status IN ('OPEN','REVIEWING'))
+AND NOT EXISTS(SELECT FROM public.hackathon_team_meta WHERE campus_id=c.id AND track_status IN ('SHORTLISTED','BYPASSED_DIRECT') AND coalesce(reserve_until,e.r2_confirm_by)>now())
+AND EXISTS(SELECT FROM public.hackathon_team_meta WHERE campus_id=c.id AND track_status='R2_CONFIRMED')
+WHEN 'R1_EVAL' THEN (e.r1_closes_at IS NULL OR now()>=e.r1_closes_at) AND EXISTS(SELECT FROM public.hackathon_submissions WHERE campus_id=c.id AND round='ROUND_1_PPT' AND status IN ('SUBMITTED','LOCKED','LATE')) AND NOT EXISTS(SELECT FROM public.hackathon_submissions WHERE campus_id=c.id AND status='DRAFT' AND late_allowed_until>now())
+WHEN 'DEMOS' THEN now()>=least(c.phase_ends_at,c.hackathon_ends_at,c.hackathon_starts_at+interval '510 minutes') AND NOT EXISTS(SELECT FROM public.hackathon_submissions WHERE campus_id=c.id AND status='DRAFT' AND round='ROUND_2_FINAL' AND late_allowed_until>now()) AND EXISTS(SELECT FROM public.hackathon_submissions WHERE campus_id=c.id AND round='ROUND_2_FINAL' AND status IN ('SUBMITTED','LOCKED','LATE'))
+ELSE true END
+),false)
+ FROM public.hackathon_campuses c JOIN public.hackathon_editions e ON c.edition_id=e.id
+ WHERE c.id=cid AND e.status='ACTIVE'
 $$;
 
 --
@@ -8115,6 +8136,7 @@ CREATE TABLE public.hackathon_campuses (
     sort_order integer DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    no_award_reason text,
     CONSTRAINT hackathon_campuses_check CHECK ((shortlist_target_max >= shortlist_target_min)),
     CONSTRAINT hackathon_campuses_code_check CHECK ((code ~ '^[a-z0-9_-]+$'::text)),
     CONSTRAINT hackathon_campuses_current_phase_check CHECK ((current_phase = ANY (ARRAY['REGISTRATION'::text, 'R1_SUBMISSION'::text, 'R1_EVAL'::text, 'SHORTLISTED'::text, 'CHECKIN'::text, 'OPENING'::text, 'PS_BRIEFING'::text, 'HACKING'::text, 'FINAL_SUBMISSION'::text, 'DEMOS'::text, 'JUDGING'::text, 'COMPLETED'::text]))),

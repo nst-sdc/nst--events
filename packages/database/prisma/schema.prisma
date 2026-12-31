@@ -2702,6 +2702,7 @@ model HackathonCampus {
   hackathonEndsAt            DateTime? @map("hackathon_ends_at") @db.Timestamptz(6)
   currentPhase               String    @default("REGISTRATION") @map("current_phase")
   phaseStartedAt             DateTime? @map("phase_started_at") @db.Timestamptz(6)
+  noAwardReason              String? @map("no_award_reason")
   phaseEndsAt                DateTime? @map("phase_ends_at") @db.Timestamptz(6)
   phasePausedAt              DateTime? @map("phase_paused_at") @db.Timestamptz(6)
   phasePausedRemainingSec    Int?      @map("phase_paused_remaining_sec")

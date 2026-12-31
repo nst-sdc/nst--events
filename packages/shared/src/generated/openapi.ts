@@ -5632,6 +5632,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/staff/mentor/requests/{id}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Release claimed mentor request back to open queue */
+        post: operations["post_v1_staff_mentor_requests_id_release"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/staff/mentor/requests/{id}/resolve": {
         parameters: {
             query?: never;
@@ -16733,6 +16750,35 @@ export interface operations {
         };
     };
     post_v1_staff_mentor_requests_id_claim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenericObject"];
+                };
+            };
+            /** @description Request rejected or operation failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_v1_staff_mentor_requests_id_release: {
         parameters: {
             query?: never;
             header?: never;
