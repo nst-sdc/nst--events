@@ -2,9 +2,15 @@ export const campaign = 'nst-tekron-2027-agentic-ai';
 export const campuses = [
   {
     key: 'ru',
-    name: 'RU',
-    city: 'Delhi NCR',
+    name: 'Delhi NCR',
+    city: 'Rishihood',
     codes: ['ru', 'delhi', 'rishihood'],
+  },
+  {
+    key: 'pune',
+    name: 'Pune',
+    city: 'ADYPU',
+    codes: ['pune'],
   },
   {
     key: 'bangalore',
@@ -16,10 +22,14 @@ export const campuses = [
     key: 'hyderabad',
     name: 'Hyderabad',
     city: 'Telangana',
-
     codes: ['hyderabad', 'hyd'],
   },
 ];
+// Old registration links and event bindings still use the original campus code.
+export function campusLabel(name: string) {
+  return /^ru(?: campus)?$/i.test(name.trim()) ? 'Delhi NCR' : name;
+}
+
 export type Campus = (typeof campuses)[number];
 export type EventLink = {
   code: string;

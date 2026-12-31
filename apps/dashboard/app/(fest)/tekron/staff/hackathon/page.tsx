@@ -1,6 +1,6 @@
 'use client';
 
-import { campaign, campuses as campaignCampuses } from '../../hackathon/campaign';
+import { campaign, campusLabel, campuses as campaignCampuses } from '../../hackathon/campaign';
 import { SubmissionsPanel } from '@/components/tekron/hackathon/SubmissionsPanel';
 import { JudgingPanel } from '@/components/tekron/hackathon/JudgingPanel';
 import { HackDayPanel } from '@/components/tekron/hackathon/HackDayPanel';
@@ -112,8 +112,8 @@ export default function StaffHackathonCommandCenter() {
   const [newEditionName, setNewEditionName] = useState('NST × Tekron 3.0 Agentic AI Hackathon');
   const [newEditionSlug, setNewEditionSlug] = useState<string>(campaign);
   const [newCampus, setNewCampus] = useState({
-    code: 'ru',
-    displayName: 'RU Campus',
+    code: campaignCampuses[0].key,
+    displayName: campaignCampuses[0].name,
     eventId: '',
     isOutstation: true,
     starts: '',
@@ -132,6 +132,13 @@ export default function StaffHackathonCommandCenter() {
   const promoteCount = judgeRound === 'ROUND_2_FINAL' ? 1 : shortlistCount;
   const [coverage, setCoverage] = useState<ReviewCoverage[]>([]);
   const selectedEdition = editions.find((e) => e.id === editionId);
+  const campusLinks =
+    selectedEdition?.slug === campaign
+      ? campaignCampuses.map(({ name, codes }) => ({
+          name,
+          count: campuses.filter((campus) => codes.includes(campus.code.toLowerCase())).length,
+        }))
+      : [];
   const [showNew, setShowNew] = useState(false);
   const [twist, setTwist] = useState({
     title: 'Hack Day Twist',
@@ -217,7 +224,7 @@ export default function StaffHackathonCommandCenter() {
     if (res.ok) {
       const list = ((await res.json())?.campuses as CampusOverview[]) ?? [];
       if (request.signal.aborted) return;
-      setCampuses(list);
+      setCampuses(list.map((c) => ({ ...c, displayName: campusLabel(c.displayName) })));
       setSelectedCampusId(
         (current) =>
           list.find(
@@ -1111,11 +1118,37 @@ export default function StaffHackathonCommandCenter() {
             </summary>
             <p className="my-3 text-xs text-zinc-400">
               Leave unconfirmed dates blank in draft. Activation publishes the schedule and any
-              saved problem statements. Link RU, Bangalore and Hyderabad. Set the upload deadline 8
-              hours and 30 minutes after development starts. Link published team events with 3–4
-              members. Registration must finish by the PPT deadline. Leave time for review, appeals
-              and RSVP before each campus build.
+              saved problem statements. Set the upload deadline 8 hours and 30 minutes after
+              development starts. Link published team events with 3–4 members. Registration must
+              finish by the PPT deadline. Leave time for review, appeals and RSVP before each campus
+              build.
             </p>
+            {campusLinks.length > 0 && (
+              <div className="my-4">
+                <p className="text-xs text-zinc-300">
+                  Link one event per campus. Pune competes locally and hosts the showcase.
+                </p>
+                <ul
+                  className="mt-2 grid grid-cols-2 gap-2 md:grid-cols-4"
+                  aria-label="Campus event links"
+                >
+                  {campusLinks.map(({ name, count }) => (
+                    <li key={name} className="rounded-lg bg-zinc-950 p-3">
+                      {name}
+                      <span
+                        className={
+                          count === 1
+                            ? 'block text-xs text-emerald-300'
+                            : 'block text-xs text-amber-300'
+                        }
+                      >
+                        {count === 1 ? 'Linked' : count === 0 ? 'Needs event' : 'Duplicate links'}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -1319,7 +1352,7 @@ export default function StaffHackathonCommandCenter() {
                         eventId: '',
                         starts: '',
                         ends: '',
-                        isOutstation: true,
+                        isOutstation: code !== 'pune',
                       });
                     }}
                   >
@@ -1339,7 +1372,7 @@ export default function StaffHackathonCommandCenter() {
                         isOutstation: e.target.value.trim().toLowerCase() !== 'pune',
                       })
                     }
-                    placeholder="code (e.g., ru)"
+                    placeholder="code (e.g., pune)"
                     className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs"
                   />
                 )}

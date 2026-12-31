@@ -3,7 +3,7 @@ import Hackathon from './Hackathon';
 
 const title = '12-hour Agentic AI Hackathon';
 const description =
-  'Form a team of 3–4 NST students at RU, Bangalore or Hyderabad. Find the schedule and problem statements here once the Tekron 3.0 organisers publish them.';
+  'Form a team of 3–4 NST students in Delhi NCR, Pune, Bangalore or Hyderabad. Find the schedule and problem statements here once the Tekron 3.0 organisers publish them.';
 const url =
   (process.env.NEXT_PUBLIC_APP_URL || 'https://events.nstsdc.org').replace(/\/$/, '') +
   '/tekron/hackathon';

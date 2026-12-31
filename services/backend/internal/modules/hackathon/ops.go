@@ -554,7 +554,8 @@ AND e.reg_opens_at<e.reg_closes_at AND e.reg_closes_at<=e.r1_closes_at AND e.r1_
 AND e.r1_closes_at<=e.r1_eval_opens_at AND e.r1_eval_opens_at<e.r1_eval_closes_at AND e.r1_eval_closes_at<e.r2_confirm_by
 AND EXISTS(SELECT FROM hackathon_campuses WHERE edition_id=e.id)
 AND (e.slug<>'nst-tekron-2027-agentic-ai' OR
- ((SELECT count(*) FROM hackathon_campuses WHERE edition_id=e.id)=3
+ ((SELECT count(*) FROM hackathon_campuses WHERE edition_id=e.id)=4
+ AND EXISTS(SELECT FROM hackathon_campuses WHERE edition_id=e.id AND code='pune')
  AND EXISTS(SELECT FROM hackathon_campuses WHERE edition_id=e.id AND code IN ('ru','rishihood','delhi'))
  AND EXISTS(SELECT FROM hackathon_campuses WHERE edition_id=e.id AND code IN ('blr','bangalore','bengaluru'))
  AND EXISTS(SELECT FROM hackathon_campuses WHERE edition_id=e.id AND code IN ('hyd','hyderabad'))))
@@ -568,7 +569,7 @@ OR c.hackathon_starts_at>=c.hackathon_ends_at OR e.logistics_cutoff_at IS NULL O
 			return err
 		}
 		if !ready {
-			return httputil.Conflict("SETUP_INCOMPLETE", "Check all deadlines and published team events. The inter-campus hackathon requires RU, Bangalore and Hyderabad with registration enabled for 3–4 students.")
+			return httputil.Conflict("SETUP_INCOMPLETE", "Check all deadlines and published team events. The inter-campus hackathon requires Delhi NCR, Pune, Bangalore and Hyderabad with registration enabled for 3–4 students.")
 		}
 		return nil
 	})

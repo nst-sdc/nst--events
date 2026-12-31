@@ -44,7 +44,7 @@ export function HackathonFeature() {
       <div>
         <span className={s.kicker}>Featured competition</span>
         <h3>Inter-NST Hackathon</h3>
-        <p>Build an AI agent in 12 hours at RU, Pune, Bangalore or Hyderabad.</p>
+        <p>Build an AI agent in 12 hours in Delhi NCR, Pune, Bangalore or Hyderabad.</p>
         <span className={s.featureLink}>
           View hackathon <ArrowUpRight aria-hidden="true" />
         </span>

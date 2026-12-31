@@ -42,3 +42,39 @@ it('saves incomplete draft schedules in IST and keeps activation gated', async (
     r1ClosesAt: null,
   });
 });
+
+it('links a local Pune competition without inheriting another campus event or accommodation', async () => {
+  request.mockImplementation(async (path) => {
+    if (path.endsWith('/hackathons'))
+      return Response.json({
+        editions: [{ id: 'ed', slug: campaign, name: 'Intercampus', status: 'DRAFT' }],
+      });
+    if (path.endsWith('/overview')) return Response.json({ campuses: [] });
+    return Response.json({});
+  });
+  staffView(<Staff />, {
+    caps: { 'hackathon.manage_edition': true, 'hackathon.view_submissions': true },
+  });
+  const campus = await screen.findByLabelText('Registration campus');
+  expect(screen.getAllByText('Needs event')).toHaveLength(4);
+  expect(screen.getByRole('option', { name: 'Delhi NCR' }).getAttribute('value')).toBe('ru');
+  expect((screen.getByPlaceholderText('Display Name') as HTMLInputElement).value).toBe('Delhi NCR');
+  const event = screen.getByLabelText('Campus event') as HTMLSelectElement;
+  fireEvent.change(event, { target: { value: 'a' } });
+  fireEvent.change(campus, { target: { value: 'pune' } });
+  expect(event.value).toBe('');
+  const accommodation = screen.getByLabelText('Outstation accommodation') as HTMLInputElement;
+  expect(accommodation.checked).toBe(false);
+  fireEvent.change(event, { target: { value: 'a' } });
+  fireEvent.click(screen.getByText('Save campus'));
+  await screen.findByText('Linked Pune.');
+  const save = request.mock.calls.find(([path]) => path.endsWith('/ed/campuses'));
+  expect(JSON.parse(String(save?.[1]?.body))).toMatchObject({
+    code: 'pune',
+    displayName: 'Pune',
+    isOutstation: false,
+    eventId: 'a',
+  });
+  fireEvent.change(campus, { target: { value: 'hyderabad' } });
+  expect(accommodation.checked).toBe(true);
+});

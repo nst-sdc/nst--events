@@ -179,7 +179,7 @@ export function journey(d: MyHackathon, now: number) {
     if (winner)
       return step(
         'Campus winner',
-        'Review your passes, documents and Pune arrangements.',
+        'Review your passes, documents and showcase arrangements.',
         'winner',
         d.logisticsCutoffAt,
         'Documents due',

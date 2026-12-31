@@ -14,12 +14,12 @@ The participant hub at `/tekron/hackathon/me` should show the corresponding next
 
 ## Operating rules to confirm before opening registration
 
-The 12-hour event includes check-in, briefing, development, upload and demos. RU, Bangalore and Hyderabad compete. Pune hosts the showcase. Treat the schedule and problem statements as unconfirmed until staff publish them.
+The 12-hour event includes check-in, briefing, development, upload and demos. Delhi NCR, Pune, Bangalore and Hyderabad compete. Pune also hosts the showcase. Treat the schedule and problem statements as unconfirmed until staff publish them.
 
 1. In **Overview → Schedule in IST**, save the edition as a draft. Leave unknown dates blank. On an existing active edition, review the registration and pitch dates after migration. The migration leaves active dates in place.
 2. Set the full campus event start and end in **Staff → Events**. In **Link or edit a campus**, set the development start and upload cutoff separately. The build and upload window is capped at eight hours and 30 minutes. The public timeline uses the linked event for the full campus day and the published festival for the Pune dates.
 3. Use **Broadcasts & PS** to prepare briefs in a draft. Activating the edition makes the saved briefs public. You can also activate with no briefs and publish them later. Changes to an active edition are public immediately.
-4. Complete the schedule and link all three published team events before choosing **Check setup and activate**. Check the participant page and calendar against the backend times. Downloaded calendar files are snapshots. Download a new one after a schedule change.
+4. Complete the schedule and link all four published team events before choosing **Check setup and activate**. Check the participant page and calendar against the backend times. Downloaded calendar files are snapshots. Download a new one after a schedule change.
 5. Keep the edition active through results, appeals and logistics. Once archived, the campaign page still shows published winners and the team workspace closes.
 
 | Decision | Recommended default |

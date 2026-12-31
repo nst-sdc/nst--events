@@ -16,7 +16,7 @@ import { tekronFetch } from '@/lib/tekron-fetch';
 import { tekronSignInUrl } from '@/lib/tekron-sign-in';
 import { PublishedEventResults } from '@/components/tekron/PublishedEventResults';
 import { publicRead, watchSchedule } from '../refresh';
-import { campaign, ist, range } from '../campaign';
+import { campaign, campusLabel, ist, range } from '../campaign';
 import {
   at,
   journey,
@@ -378,7 +378,7 @@ function Hub({
       <header className={s.hero}>
         <div>
           <div className={s.eyebrow}>
-            {d.campusName} / {d.isLeader ? 'Team leader' : 'Team member'}
+            {campusLabel(d.campusName)} / {d.isLeader ? 'Team leader' : 'Team member'}
           </div>
           <h1>{d.teamName}</h1>
           <div className={s.actions}>
@@ -622,7 +622,7 @@ function Hub({
             <>
               <section className={s.card}>
                 <span className={s.eyebrow}>12-hour hackathon</span>
-                <h2>{d.campusName} · Hack day</h2>
+                <h2>{campusLabel(d.campusName)} · Hack day</h2>
                 <p>{range(d.eventStartsAt, d.eventEndsAt)}</p>
                 <div className={s.member}>
                   <Clock3 />
@@ -779,7 +779,10 @@ function Hub({
                     <br />
                     Tekron pass · {readable(logistics.tekronPassStatus)}
                     <br />
-                    Accommodation · {readable(logistics.accommodationStatus)}
+                    Accommodation ·{' '}
+                    {logistics.accommodationStatus === 'N_A'
+                      ? 'Not applicable'
+                      : readable(logistics.accommodationStatus)}
                   </p>
                   {canVerify ? (
                     <form

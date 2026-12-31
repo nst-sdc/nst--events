@@ -46,7 +46,7 @@ it('uses the full seven calendar days in IST', () => {
   expect(eventFor({ ...edition, campuses: [link, link] }, campuses[0], start)).toBeUndefined();
   expect(eventFor({ ...edition, status: 'DRAFT' }, campuses[0], start)).toBeUndefined();
   expect(eventFor(edition, campuses[1], start)).toBeUndefined();
-  expect(campuses.map((c) => c.key)).toEqual(['ru', 'bangalore', 'hyderabad']);
+  expect(campuses.map((c) => c.key)).toEqual(['ru', 'pune', 'bangalore', 'hyderabad']);
 });
 it('keeps unknown dates, countdown and sample briefs off the page', async () => {
   vi.stubGlobal(
@@ -90,7 +90,7 @@ it('uses the live backend schedule in the campus, countdown and calendar', async
   );
   render(<Hackathon />);
   expect(await screen.findByRole('timer')).toBeTruthy();
-  expect(screen.getByRole('button', { name: /RU .*21 Mar 2027/ })).toBeTruthy();
+  expect(screen.getByRole('button', { name: /Delhi NCR .*21 Mar 2027/ })).toBeTruthy();
   expect(screen.getByText('2 problems available')).toBeTruthy();
   const ics = decodeURIComponent(screen.getByText('Add to calendar').getAttribute('href')!);
   expect(ics).toContain('DTSTART:20270303T183000Z');
@@ -109,18 +109,23 @@ it('opens the native team form for a verified campus and clears it after a switc
                 event: {
                   id: 'a',
                   registration_type: 'TEAM',
-                  title: 'RU challenge',
+                  title: 'Delhi NCR challenge',
                 },
               }
             : { edition },
       ),
     ),
   );
+  history.replaceState(null, '', '/tekron/hackathon?campus=ru');
   render(<Hackathon />);
-  fireEvent.click(screen.getByRole('button', { name: /RU / }));
-  await waitFor(() => expect(screen.getByText('Join RU challenge')).toBeTruthy());
+  await waitFor(() =>
+    expect(
+      screen.getByRole('button', { name: /Delhi NCR campus/ }).getAttribute('aria-pressed'),
+    ).toBe('true'),
+  );
+  await waitFor(() => expect(screen.getByText('Join Delhi NCR challenge')).toBeTruthy());
   fireEvent.click(screen.getByRole('button', { name: /Hyderabad/ }));
-  expect(screen.queryByText('Join RU challenge')).toBeNull();
+  expect(screen.queryByText('Join Delhi NCR challenge')).toBeNull();
   expect(screen.getByText(/not accepting/)).toBeTruthy();
 });
 it('hands participants to the pitch window when registration ends', async () => {
@@ -150,7 +155,32 @@ it('shows the published winners after archive without advertising a new registra
     ),
   );
   render(<Hackathon />);
-  expect(await screen.findByText('RU · Orbit')).toBeTruthy();
+  expect(await screen.findByText('Delhi NCR · Orbit')).toBeTruthy();
   expect(await screen.findByText('Hackathon complete')).toBeTruthy();
   expect(screen.queryByText('Choose your campus')).toBeNull();
+});
+it('opens a shared Pune link only for its own published team event and clears it on campus change', async () => {
+  history.replaceState(null, '', '/tekron/hackathon?campus=pune');
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-03-09T00:00:00Z'));
+  const pune = { ...link, code: 'pune', eventSlug: 'pune-build', eventId: 'pune-id' };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url.endsWith('/winners')) return Response.json({ winners: [] });
+      if (url.endsWith('/pune-build'))
+        return Response.json({
+          event: { id: 'pune-id', registration_type: 'TEAM', title: 'Pune build' },
+        });
+      return Response.json({ edition: { ...edition, campuses: [link, pune] } });
+    }),
+  );
+  render(<Hackathon />);
+  expect(await screen.findByText('Join Pune build')).toBeTruthy();
+  expect(screen.getByRole('button', { name: /Pune campus/ }).getAttribute('aria-pressed')).toBe(
+    'true',
+  );
+  expect(screen.getByText('Delhi NCR · Pune · Bangalore · Hyderabad')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /Bangalore campus/ }));
+  expect(screen.queryByText('Join Pune build')).toBeNull();
+  expect(screen.getByText(/not accepting/)).toBeTruthy();
 });

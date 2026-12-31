@@ -132,6 +132,7 @@ it('requires a confirmed checked-in team before the effective upload cutoff', ()
 it('shows the join code during registration and no fabricated briefs', async () => {
   mount({ currentPhase: 'REGISTRATION', regClosesAt: time(1), r1OpensAt: time(2) });
   expect(await screen.findByText('ORBIT')).toBeTruthy();
+  expect(screen.getByText('Delhi NCR / Team leader')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Problems' }));
   expect(await screen.findByText(/Official briefs will appear/)).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Review submission' })).toBeNull();

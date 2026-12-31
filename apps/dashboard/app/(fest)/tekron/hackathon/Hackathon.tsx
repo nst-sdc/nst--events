@@ -23,6 +23,7 @@ import {
   registrationWindow,
   registrationCalendar,
   campusFor,
+  campusLabel,
   range,
   ist,
   campaign,
@@ -58,7 +59,7 @@ const milestones = [
   ],
   [
     'Campus winners',
-    'One team takes first place at each campus. Winners complete verification and coordinate their Pune visit with the organisers.',
+    'One team takes first place at each campus. Winners from all four campuses complete verification for the Tekron showcase in Pune.',
   ],
   [
     'Tekron 3.0 · Pune',
@@ -75,7 +76,7 @@ const criteria = [
 const questions = [
   [
     'Who can compete?',
-    'NST students at RU, Bangalore and Hyderabad. Form one team of 3–4 students from the same campus. Pune hosts Tekron 3.0.',
+    'NST students in Delhi NCR, Pune, Bangalore and Hyderabad can compete. Form a team of 3–4 students from the same campus. Pune also hosts the Tekron 3.0 showcase.',
   ],
   [
     'How does my team register?',
@@ -91,7 +92,7 @@ const questions = [
   ],
   [
     'What do campus winners receive?',
-    'The proposed winner package includes Tekron passes and three days of accommodation in Pune. The organisers will confirm arrangements after verification. Travel funding is not confirmed.',
+    'Each campus winner is eligible for the proposed Tekron passes. The proposed three days of accommodation in Pune are for visiting teams. Organisers will confirm arrangements after verification. Travel funding is not confirmed.',
   ],
   [
     'What is the Hackbriven connection?',
@@ -387,7 +388,7 @@ export default function Hackathon() {
             <div>
               <MapPin />
               <span>
-                Campuses<strong>RU · Bangalore · Hyderabad</strong>
+                Campuses<strong>{campuses.map((c) => c.name).join(' · ')}</strong>
               </span>
             </div>
             <div>
@@ -404,7 +405,7 @@ export default function Hackathon() {
             <h2>Campus winners</h2>
             {winners.map((w) => (
               <h3 key={w.teamId}>
-                {w.campusName} · {w.teamName}
+                {campusLabel(w.campusName)} · {w.teamName}
               </h3>
             ))}
           </section>
@@ -611,7 +612,7 @@ export default function Hackathon() {
             <h2>
               From pitch
               <br />
-              to Pune.
+              to showcase.
             </h2>
             <p>Dates appear here when the organisers publish them. All times are in IST.</p>
           </div>
