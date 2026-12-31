@@ -102,23 +102,22 @@ jobs:
         run: |
           TARGET_SHA="${{ steps.vars.outputs.target_sha }}"
 
-          echo "Querying GitHub Actions API for last successful deploy run on main..."
-          PREV_DEPLOY_SHA=$(gh api "repos/${{ github.repository }}/actions/workflows/deploy.yml/runs?status=success&branch=main&per_page=1" --jq '.workflow_runs[0].head_sha // empty' 2>/dev/null || true)
-
-          # Validate that PREV_DEPLOY_SHA is a clean hex git SHA; ignore API error payloads
-          if [[ ! "$PREV_DEPLOY_SHA" =~ ^[a-f0-9]{7,40}$ ]]; then
-            PREV_DEPLOY_SHA=""
+          echo "Reading actually deployed dashboard image tag from Kubernetes..."
+          PREV_DEPLOY_SHA=""
+          RUNNING_IMG=$(kubectl get deployment nst-dashboard -n nst-events -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true)
+          if [[ "$RUNNING_IMG" =~ :([a-f0-9]{7,40})$ ]]; then
+            PREV_DEPLOY_SHA="${BASH_REMATCH[1]}"
+            echo "Discovered live deployed commit from running nst-dashboard deployment: ${PREV_DEPLOY_SHA}"
           fi
 
+          # Fallback only if the live deployment cannot be inspected.
           if [ -z "$PREV_DEPLOY_SHA" ]; then
-            echo "No successful deploy.yml run found in GitHub Actions history. Checking live K8s cluster..."
+            echo "Checking live nst-api deployment image tag..."
             RUNNING_IMG=$(kubectl get deployment nst-api -n nst-events -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true)
             if [[ "$RUNNING_IMG" =~ :([a-f0-9]{7,40})$ ]]; then
               PREV_DEPLOY_SHA="${BASH_REMATCH[1]}"
               echo "Discovered previous deployed commit from running nst-api deployment: ${PREV_DEPLOY_SHA}"
             fi
-          else
-            echo "Discovered last successful deploy run SHA from GitHub API: ${PREV_DEPLOY_SHA}"
           fi
 
           if [ -z "$PREV_DEPLOY_SHA" ]; then

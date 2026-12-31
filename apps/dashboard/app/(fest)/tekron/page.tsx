@@ -4,6 +4,7 @@ import s from '../../../components/tekron/landing.module.css';
 import Link from 'next/link';
 import React from 'react';
 import {
+  HackathonFeature,
   RetryLineup,
   TekronEventCatalog,
   type FestEventCard,
@@ -20,16 +21,21 @@ export const metadata = {
 export const revalidate = 30;
 
 async function loadSection(path: string) {
-  try {
-    const response = await fetch(`${getServerApiBase()}/v1/fests/tekron${path}`, {
-      headers: { 'X-App-Version': '1.0.0', 'X-Client-Platform': 'web' },
-      signal: AbortSignal.timeout(5000),
-      next: { revalidate: 30 },
-    });
-    return response.ok ? await response.json() : null;
-  } catch {
-    return null;
+  const url = `${getServerApiBase()}/v1/fests/tekron${path}`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch(url, {
+        headers: { 'X-App-Version': '1.0.0', 'X-Client-Platform': 'web' },
+        signal: AbortSignal.timeout(8000),
+        next: { revalidate: 30 },
+      });
+      if (response.ok) return await response.json();
+      if (response.status < 500) return null;
+    } catch {
+      // Retry once on transient network/timeout error during rollout or blip.
+    }
   }
+  return null;
 }
 
 interface LeaderboardPerson {
@@ -86,7 +92,8 @@ function formatEventDateRange(
     return fmt(min, { day: 'numeric', month: 'short', year: 'numeric' });
   }
   const sameMonthYear =
-    fmt(min, { year: 'numeric', month: '2-digit' }) === fmt(max, { year: 'numeric', month: '2-digit' });
+    fmt(min, { year: 'numeric', month: '2-digit' }) ===
+    fmt(max, { year: 'numeric', month: '2-digit' });
   if (sameMonthYear) {
     return `${fmt(min, { day: 'numeric' })}–${fmt(max, { day: 'numeric', month: 'short', year: 'numeric' })}`;
   }
@@ -99,7 +106,7 @@ export default async function TekronHubPage() {
     loadSection('/events'),
     loadSection('/leaderboard/people'),
   ]);
-  const events: FestEventCard[] = eventsData?.events ?? [];
+  const events: FestEventCard[] = Array.isArray(eventsData?.events) ? eventsData.events : [];
   const people: LeaderboardPerson[] = leaderboard?.people ?? [];
   const schedule: ScheduleItem[] = festData?.schedule ?? [];
   const sponsors: SponsorItem[] = festData?.sponsors ?? [];
@@ -179,9 +186,12 @@ export default async function TekronHubPage() {
             {eventsData ? (
               <TekronEventCatalog events={events} />
             ) : (
-              <div className={s.notice}>
-                We couldn’t load the event lineup. <RetryLineup />
-              </div>
+              <>
+                <HackathonFeature />
+                <div className={s.notice}>
+                  We couldn’t load the event lineup. <RetryLineup />
+                </div>
+              </>
             )}
           </section>
           <section id="about" className={s.block}>
@@ -192,13 +202,12 @@ export default async function TekronHubPage() {
               </div>
               <div>
                 <p>
-                  Every year, the NST Student Developer Club brings students from across India to Newton
-                  School of Technology, ADYPU Pune, for hackathons, competitions and hands-on workshops.
+                  Tekron brings students from across India to ADYPU Pune for hackathons,
+                  competitions and workshops hosted by the NST Student Developer Club.
                 </p>
                 <p>
-                  Enter solo or share a six-character code to bring your team together. Sign in when
-                  you’re ready to register, then track your points and collect verified certificates in
-                  My Tekron.
+                  Compete solo or invite your team with a six-character code. Your registrations,
+                  points and certificates stay together in My Tekron.
                 </p>
                 <Link href="/tekron/sign-in" className={s.textLink}>
                   Join Tekron <ArrowUpRight />
