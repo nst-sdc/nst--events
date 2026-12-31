@@ -98,10 +98,11 @@ it('previews the audience and reuses a single broadcast key after a lost respons
   for (const expected of [/Confirmation unavailable/, /Queued for 7/]) {
     fireEvent.click(screen.getByText('Review broadcast'));
     await screen.findByText('Send to 7 recipients?');
-    const button = screen.getByRole('button', { name: 'Send broadcast' });
+    const button = await screen.findByRole('button', { name: 'Send broadcast' });
     fireEvent.click(button);
     fireEvent.click(button);
     await screen.findByText(expected);
+    await waitFor(() => expect(screen.queryByText('Send to 7 recipients?')).toBeNull());
   }
   expect(keys).toHaveLength(2);
   expect(keys[0]).toBeTruthy();
