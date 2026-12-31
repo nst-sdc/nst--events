@@ -2892,6 +2892,7 @@ type HackathonCampuse struct {
 	SortOrder                  int32              `json:"sort_order"`
 	CreatedAt                  time.Time          `json:"created_at"`
 	UpdatedAt                  time.Time          `json:"updated_at"`
+	NoAwardReason              pgtype.Text        `json:"no_award_reason"`
 }
 
 type HackathonEdition struct {
