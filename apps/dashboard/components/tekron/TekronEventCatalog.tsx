@@ -16,6 +16,7 @@ export interface FestEventCard {
   is_paid: boolean;
   price_paise: number;
   start_time?: string | null;
+  end_time?: string | null;
   registration_state?: string | null;
 }
 

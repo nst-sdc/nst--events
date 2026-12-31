@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+export STATE_DIR="${STATE_DIR:-/etc/nst-free}"
+config="$STATE_DIR/runtime.env"
+die() { echo "$*" >&2; exit 1; }
+[[ $STATE_DIR == /* && $STATE_DIR != / ]] || die "Use a private absolute state directory."
+if [[ ${1:-} == init ]]; then
+  [[ ! -e $config ]] || die "Configuration exists. Refusing to replace keys."
+  mkdir -p "$STATE_DIR"
+  chmod 700 "$STATE_DIR"
+  (
+    set -C
+    {
+      printf '%s\n' 'SITE=events.nstsdc.org' 'ALLOWED_EMAIL_DOMAINS=adypu.edu.in,newtonschool.co'
+      printf '%s\n' 'GOOGLE_CLIENT_ID=' 'GOOGLE_CLIENT_SECRET=' 'EXPO_ACCESS_TOKEN=' 'CAMPUS_CIDR_BLOCKS='
+      for name in DB_ADMIN DB_APP DB_WORKER JWT_SECRET COOKIE_SECRET AUTH_EVENTS_IP_PEPPER METRICS_TOKEN GRAFANA_PASSWORD; do
+        key=$(openssl rand -hex 32)
+        printf '%s=%s\n' "$name" "$key"
+      done
+    } > "$config"
+  )
+  echo "Created private settings in $config. No resources provisioned."
+  exit
+fi
+[[ -f $config ]] || die "Run nst init first."
+# Use only the private file for Compose substitutions, never the developer's root .env.
+dc() { env -i PATH="$PATH" HOME="$HOME" STATE_DIR="$STATE_DIR" COMPOSE_PARALLEL_LIMIT=1 docker compose --env-file "$config" -f compose.yaml "$@"; }
+value() { sed -n "s/^$1=//p" "$config"; }
+ready() {
+  dc exec -T gateway nginx -t &&
+    dc exec -T gateway wget -T 8 -qO /dev/null http://api:3001/ready &&
+    dc exec -T gateway wget -T 8 -qO /dev/null http://worker:3002/ready &&
+    dc exec -T gateway wget -T 15 -qO /dev/null http://127.0.0.1:8080/tekron
+}
+case ${1:-} in
+  check)
+    dc --profile '*' config --quiet
+    echo 'Compose configuration valid. Account quotas and capacity require separate checks.'
+    ;;
+  start)
+    [[ $(uname -s) == Linux && $(uname -m) == aarch64 ]] || die "Expected the Linux ARM64 VM."
+    for name in GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET EXPO_ACCESS_TOKEN; do
+      [[ -n $(value "$name") ]] || die "Missing $name in private settings"
+    done
+    for name in DB_APP DB_WORKER DB_ADMIN METRICS_TOKEN; do
+      [[ $(value "$name") =~ ^[a-f0-9]{64}$ ]] || die "Invalid generated $name"
+    done
+    value METRICS_TOKEN > "$STATE_DIR/metrics-new"
+    mv "$STATE_DIR/metrics-new" "$STATE_DIR/metrics-token"
+    # Mounted as individual files. The parent directory is accessible only to its owner.
+    chmod 444 "$STATE_DIR/metrics-token"
+    dc --profile maintenance build db migrate pool api worker dashboard
+    dc up -d --wait db
+    # pg_dump contains application data only. The cluster roles live outside its scope.
+    printf "ALTER ROLE nst_app PASSWORD '%s';\nALTER ROLE nst_worker PASSWORD '%s';\n" \
+      "$(value DB_APP)" "$(value DB_WORKER)" |
+      dc exec -T db psql -X -v ON_ERROR_STOP=1 -U postgres -d nst_events
+    dc run --rm --no-deps migrate
+    dc up -d pool api worker dashboard gateway prometheus grafana
+    for _ in {1..30}; do
+      if ready; then echo 'Private deployment ready. Test before enabling public traffic.'; exit; fi
+      sleep 3
+    done
+    die 'Private deployment failed readiness. Inspect nst status.'
+    ;;
+  status) dc --profile '*' ps; ready ;;
+  backup)
+    if ! command -v age >/dev/null || ! command -v rclone >/dev/null; then die 'Install age and rclone on the VM.'; fi
+    [[ -s $STATE_DIR/recipient && -s $STATE_DIR/rclone.conf ]] || die 'Missing backup public key or remote.'
+    exec 9>"$STATE_DIR/backup.lock"
+    flock -n 9 || die 'Backup already active'
+    work=$(mktemp -d "$STATE_DIR/.backup.XXXXXXXX")
+    trap 'rm -rf -- "$work"' EXIT
+    dc exec -T db pg_dump -U postgres -d nst_events -Fc --lock-wait-timeout=15s > "$work/data"
+    dc exec -T db pg_restore -l < "$work/data" > "$work/toc"
+    grep -q 'TABLE DATA public event_registrations ' "$work/toc" || die 'Missing registrations'
+    grep -q 'TABLE DATA public hackathon_submissions ' "$work/toc" || die 'Missing submissions'
+    age -R "$STATE_DIR/recipient" -o "$work/dump.age" "$work/data"
+    [[ $(wc -c < "$work/dump.age") -le 1000000000 ]] || die 'Backup exceeds the 1 GB slot cap'
+    # A dedicated unversioned bucket, 12 rotating slots. Check tenancy headroom separately.
+    slot=$(( $(date -u +%s) / 7200 % 12 ))
+    remote="oracle:nst-events-backups/slot-$slot.dump.age"
+    export RCLONE_CONFIG="$STATE_DIR/rclone.conf"
+    rclone copyto --no-traverse --ignore-times "$work/dump.age" "$remote"
+    rclone cat "$remote" | cmp - "$work/dump.age"
+    date -u +%s > "$STATE_DIR/last-backup"
+    echo "Verified encrypted slot $slot."
+    ;;
+  publish)
+    [[ ${2:-} == public || ${2:-} == cloudflare ]] || die 'Choose public (direct TLS) or cloudflare (existing tunnel)'
+    ready
+    [[ -s $STATE_DIR/last-backup ]] || die 'Verify a backup before cutover.'
+    [[ $(( $(date -u +%s) - $(cat "$STATE_DIR/last-backup") )) -le 9000 ]] || die 'Backup is stale'
+    if [[ $2 == cloudflare ]]; then
+      [[ -s $STATE_DIR/tunnel-token ]] || die 'Missing named tunnel token'
+      chmod 444 "$STATE_DIR/tunnel-token"
+      dc --profile cloudflare up -d --no-deps tunnel
+    else
+      dc --profile public up -d --no-deps https
+    fi
+    ;;
+  *) die 'Usage: nst init|check|start|status|backup|publish [public|cloudflare]' ;;
+esac
