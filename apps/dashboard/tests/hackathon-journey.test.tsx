@@ -195,3 +195,41 @@ it('ends the build and exposes winner verification only for winners', async () =
   expect(screen.queryByRole('button', { name: 'Review submission' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Request help' })).toBeNull();
 });
+it('keeps final submission open during a late extension even if phaseEndsAt is missing', async () => {
+  mount({
+    currentPhase: 'FINAL_SUBMISSION',
+    serverTime: time(19),
+    phaseEndsAt: null,
+    hackathonEndsAt: time(18),
+    trackStatus: 'R2_CHECKED_IN',
+    members: team.members.map((m) => ({ ...m, checkedIn: true })),
+    submissions: [
+      {
+        id: 'sub-r2',
+        round: 'ROUND_2_FINAL',
+        status: 'DRAFT',
+        problemSummary: '',
+        targetUsers: '',
+        solutionSummary: '',
+        agenticApproach: '',
+        architectureNotes: '',
+        techStack: [],
+        impactFeasibility: '',
+        assumptions: '',
+        externalDeckUrl: '',
+        repoUrl: 'https://github.com/example/agent',
+        commitSha: '',
+        demoUrl: '',
+        videoUrl: '',
+        finalDeckUrl: '',
+        thirdPartyApisUsed: '',
+        setupInstructions: '',
+        lateAllowedUntil: time(20),
+        version: 1,
+        submittedAt: null,
+      },
+    ],
+  });
+  await screen.findByLabelText(/Repository link/);
+  expect(screen.getByRole('button', { name: 'Review submission' })).toBeTruthy();
+});

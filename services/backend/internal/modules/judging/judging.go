@@ -336,6 +336,14 @@ func (h *Handler) assignTeams(w http.ResponseWriter, r *http.Request) {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text,2))`, editionID.String()); err != nil {
 			return err
 		}
+		var campusFilter *uuid.UUID
+		if raw := strings.TrimSpace(r.URL.Query().Get("campusId")); raw != "" {
+			cid, pErr := uuid.Parse(raw)
+			if pErr != nil {
+				return httputil.BadRequest("Invalid campusId query param")
+			}
+			campusFilter = &cid
+		}
 		var missing int
 		err := tx.QueryRow(ctx, `
 			WITH candidates AS MATERIALIZED (
@@ -349,7 +357,7 @@ func (h *Handler) assignTeams(w http.ResponseWriter, r *http.Request) {
 			LEFT JOIN hackathon_judge_team_assignments j ON j.team_id=s.team_id AND j.round=s.round AND NOT j.excluded_due_to_coi
 			LEFT JOIN candidates a ON a.id=j.assignment_id
 			LEFT JOIN hackathon_evaluations v ON v.team_id=s.team_id AND v.round=s.round AND v.judge_user_id=a.user_id AND v.status IN ('SUBMITTED','LOCKED')
-			WHERE s.edition_id=$1 AND s.round=$2 AND s.status IN ('SUBMITTED','LOCKED','LATE')
+			WHERE s.edition_id=$1 AND s.round=$2 AND s.status IN ('SUBMITTED','LOCKED','LATE') AND ($3::uuid IS NULL OR s.campus_id=$3)
 			GROUP BY s.team_id,s.campus_id,e.third_judge_diff_threshold
 			), choices AS (
 			SELECT t.*,p.user_id,p.id FROM teams t CROSS JOIN LATERAL (
@@ -368,7 +376,7 @@ func (h *Handler) assignTeams(w http.ResponseWriter, r *http.Request) {
 			ON CONFLICT(round,judge_user_id,team_id) DO NOTHING RETURNING team_id
 			)
 			SELECT (SELECT count(*) FROM added),count(*) FILTER(WHERE t.assigned+(SELECT count(*) FROM added x WHERE x.team_id=t.team_id)<t.required) FROM teams t
-		`, editionID, round).Scan(&created, &missing)
+		`, editionID, round, campusFilter).Scan(&created, &missing)
 		if err != nil {
 			return err
 		}
@@ -507,22 +515,33 @@ func (h *Handler) getJudgeQueue(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
 	type queueItem struct {
-		TeamID          uuid.UUID      `json:"teamId"`
-		CampusID        uuid.UUID      `json:"campusId"`
-		DisplayLabel    string         `json:"displayLabel"`
-		Round           string         `json:"round"`
-		Status          string         `json:"status"`
-		ExternalDeckURL string         `json:"externalDeckUrl"`
-		RepoURL         string         `json:"repoUrl"`
-		DemoURL         string         `json:"demoUrl"`
-		ProblemSummary  string         `json:"problemSummary"`
-		AgenticApproach string         `json:"agenticApproach"`
-		Scores          map[string]int `json:"scores"`
-		WeightedTotal   *float64       `json:"weightedTotal"`
-		EligibilityPass *bool          `json:"eligibilityPass"`
-		OverallComment  string         `json:"overallComment"`
-		Revision        int            `json:"revision"`
-		EvaluationID    *uuid.UUID     `json:"evaluationId"`
+		TeamID             uuid.UUID      `json:"teamId"`
+		CampusID           uuid.UUID      `json:"campusId"`
+		DisplayLabel       string         `json:"displayLabel"`
+		Round              string         `json:"round"`
+		Status             string         `json:"status"`
+		ExternalDeckURL    string         `json:"externalDeckUrl"`
+		RepoURL            string         `json:"repoUrl"`
+		CommitSHA          string         `json:"commitSha"`
+		DemoURL            string         `json:"demoUrl"`
+		VideoURL           string         `json:"videoUrl"`
+		FinalDeckURL       string         `json:"finalDeckUrl"`
+		ProblemSummary     string         `json:"problemSummary"`
+		TargetUsers        string         `json:"targetUsers"`
+		SolutionSummary    string         `json:"solutionSummary"`
+		AgenticApproach    string         `json:"agenticApproach"`
+		ArchitectureNotes  string         `json:"architectureNotes"`
+		TechStack          []string       `json:"techStack"`
+		ImpactFeasibility  string         `json:"impactFeasibility"`
+		Assumptions        string         `json:"assumptions"`
+		ThirdPartyAPIsUsed string         `json:"thirdPartyApisUsed"`
+		SetupInstructions  string         `json:"setupInstructions"`
+		Scores             map[string]int `json:"scores"`
+		WeightedTotal      *float64       `json:"weightedTotal"`
+		EligibilityPass    *bool          `json:"eligibilityPass"`
+		OverallComment     string         `json:"overallComment"`
+		Revision           int            `json:"revision"`
+		EvaluationID       *uuid.UUID     `json:"evaluationId"`
 	}
 	var rub RubricDef
 	items := make([]queueItem, 0, 32)
@@ -553,8 +572,12 @@ func (h *Handler) getJudgeQueue(w http.ResponseWriter, r *http.Request) {
 		}
 		rows, qErr := tx.Query(ctx, `
 			SELECT jta.team_id, jta.campus_id, t.name, jta.status,
-			       COALESCE(s.external_deck_url,''), COALESCE(s.repo_url,''), COALESCE(s.demo_url,''),
-			       COALESCE(s.problem_summary,''), COALESCE(s.agentic_approach,''),
+			       COALESCE(s.external_deck_url,''), COALESCE(s.repo_url,''), COALESCE(s.commit_sha,''),
+			       COALESCE(s.demo_url,''), COALESCE(s.video_url,''), COALESCE(s.final_deck_url,''),
+			       COALESCE(s.problem_summary,''), COALESCE(s.target_users,''), COALESCE(s.solution_summary,''),
+			       COALESCE(s.agentic_approach,''), COALESCE(s.architecture_notes,''), COALESCE(s.tech_stack,'{}'::text[]),
+			       COALESCE(s.impact_feasibility,''), COALESCE(s.assumptions,''),
+			       COALESCE(s.third_party_apis_used,''), COALESCE(s.setup_instructions,''),
 			       COALESCE(ev.criterion_scores, '{}'::jsonb), ev.weighted_total, ev.eligibility_pass,
 			       COALESCE(ev.overall_comment,''), ev.id,coalesce(ev.revision,0)
 			FROM hackathon_judge_team_assignments jta
@@ -577,8 +600,12 @@ func (h *Handler) getJudgeQueue(w http.ResponseWriter, r *http.Request) {
 			var rawScores []byte
 			if sErr := rows.Scan(
 				&it.TeamID, &it.CampusID, &teamName, &it.Status,
-				&it.ExternalDeckURL, &it.RepoURL, &it.DemoURL,
-				&it.ProblemSummary, &it.AgenticApproach,
+				&it.ExternalDeckURL, &it.RepoURL, &it.CommitSHA,
+				&it.DemoURL, &it.VideoURL, &it.FinalDeckURL,
+				&it.ProblemSummary, &it.TargetUsers, &it.SolutionSummary,
+				&it.AgenticApproach, &it.ArchitectureNotes, &it.TechStack,
+				&it.ImpactFeasibility, &it.Assumptions,
+				&it.ThirdPartyAPIsUsed, &it.SetupInstructions,
 				&rawScores, &it.WeightedTotal, &it.EligibilityPass, &it.OverallComment, &it.EvaluationID, &it.Revision,
 			); sErr != nil {
 				return sErr

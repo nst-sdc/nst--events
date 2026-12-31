@@ -91,9 +91,30 @@ func TestNextHackathonDecision(t *testing.T) {
 		}
 	})
 
+	t.Run("does not skip active PS_BRIEFING timer", func(t *testing.T) {
+		s := full
+		s.CurrentPhase = "PS_BRIEFING"
+		briefEnd := base.Add(72*time.Hour + 20*time.Minute)
+		s.PhaseEndsAt = &briefEnd
+		d := NextHackathonDecision(s, base.Add(72*time.Hour+5*time.Minute))
+		if d.NextPhase != "" {
+			t.Fatalf("must not skip active briefing timer, got %+v", d)
+		}
+		d = NextHackathonDecision(s, briefEnd)
+		if d.NextPhase != "HACKING" {
+			t.Fatalf("expected HACKING once briefing ends, got %+v", d)
+		}
+	})
+
 	t.Run("starts HACKING with eight hours to build and thirty minutes to upload", func(t *testing.T) {
 		s := full
-		s.CurrentPhase = "CHECKIN"
+		for _, stage := range []string{"CHECKIN", "OPENING"} {
+			s.CurrentPhase = stage
+			if NextHackathonDecision(s, base.Add(72*time.Hour)).NextPhase != "" {
+				t.Fatal("briefing skipped")
+			}
+		}
+		s.CurrentPhase = "PS_BRIEFING"
 		s.RegState = "CLOSED"
 		d := NextHackathonDecision(s, base.Add(72*time.Hour))
 		if d.NextPhase != "HACKING" || d.PhaseEndsAt == nil || !d.PhaseEndsAt.Equal(base.Add(80*time.Hour+30*time.Minute)) {
@@ -106,6 +127,10 @@ func TestNextHackathonDecision(t *testing.T) {
 		s.CurrentPhase = "HACKING"
 		s.RegState = "CLOSED"
 		d := NextHackathonDecision(s, base.Add(84*time.Hour))
+		s.HasFinalExtension = true
+		if held := NextHackathonDecision(s, base.Add(84*time.Hour)); held.LockRound2 || held.NextPhase != "" {
+			t.Fatal("must wait for final draft extension")
+		}
 		if !d.LockRound2 || d.NextPhase != "DEMOS" {
 			t.Fatalf("expected LockRound2 + DEMOS, got %+v", d)
 		}

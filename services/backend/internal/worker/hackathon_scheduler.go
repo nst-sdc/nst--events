@@ -26,6 +26,7 @@ type HackathonSchedule struct {
 	HackathonEndsAt     *time.Time
 	PhaseEndsAt         *time.Time
 	HasActiveLateOver   bool
+	HasFinalExtension   bool
 	R1SubmittedCount    int
 	FinalSubmittedCount int
 }
@@ -80,7 +81,7 @@ func NextHackathonDecision(s HackathonSchedule, now time.Time) HackathonDecision
 		d.LockRound1 = true
 	}
 	deadline := submissionDeadline(s)
-	if deadline != nil && !now.Before(*deadline) {
+	if deadline != nil && !now.Before(*deadline) && !s.HasFinalExtension {
 		d.LockRound2 = true
 	}
 
@@ -97,14 +98,14 @@ func NextHackathonDecision(s HackathonSchedule, now time.Time) HackathonDecision
 			d.NextPhase = "R1_EVAL"
 			d.Reason = "auto: r1_eval_opens_at reached"
 		}
-	case "CHECKIN", "OPENING", "PS_BRIEFING":
-		if s.HackathonStartsAt != nil && !now.Before(*s.HackathonStartsAt) {
+	case "PS_BRIEFING":
+		if s.HackathonStartsAt != nil && !now.Before(*s.HackathonStartsAt) && (s.PhaseEndsAt == nil || !now.Before(*s.PhaseEndsAt)) && deadline != nil && now.Before(*deadline) {
 			d.NextPhase = "HACKING"
 			d.PhaseEndsAt = deadline
 			d.Reason = "auto: hackathon_starts_at reached"
 		}
 	case "HACKING", "FINAL_SUBMISSION":
-		if deadline != nil && !now.Before(*deadline) && s.FinalSubmittedCount > 0 {
+		if d.LockRound2 && s.FinalSubmittedCount > 0 {
 			d.NextPhase = "DEMOS"
 			d.Reason = "auto: hackathon_ends_at reached"
 		}
@@ -164,8 +165,10 @@ func RunHackathonAutomation(
 				EXISTS (
 					SELECT 1 FROM hackathon_submissions s
 					WHERE s.campus_id = c.id AND s.round = 'ROUND_1_PPT'
-					  AND s.late_allowed_until IS NOT NULL AND s.late_allowed_until > $1
+					  AND s.status='DRAFT' AND s.late_allowed_until > $1
 				) AS has_late_override,
+                EXISTS (SELECT FROM hackathon_submissions s WHERE s.campus_id=c.id
+                 AND s.round='ROUND_2_FINAL' AND s.status='DRAFT' AND s.late_allowed_until>$1),
 				(SELECT count(*)::int FROM hackathon_submissions s WHERE s.campus_id = c.id AND s.round = 'ROUND_1_PPT' AND s.status IN ('SUBMITTED','LOCKED','LATE')) AS r1_count,
 				(SELECT count(*)::int FROM hackathon_submissions s WHERE s.campus_id = c.id AND s.round = 'ROUND_2_FINAL' AND s.status IN ('SUBMITTED','LOCKED','LATE')) AS final_count
 			FROM hackathon_editions e
@@ -184,7 +187,7 @@ func RunHackathonAutomation(
 				&r.Schedule.EditionActive, &r.Schedule.AutoAdvance, &r.Schedule.CurrentPhase, &r.Schedule.RegState,
 				&r.Schedule.RegOpensAt, &r.Schedule.RegClosesAt, &r.Schedule.R1OpensAt, &r.Schedule.R1ClosesAt, &r.Schedule.R1EvalOpensAt,
 				&r.Schedule.HackathonStartsAt, &r.Schedule.HackathonEndsAt, &r.Schedule.PhaseEndsAt,
-				&r.Schedule.HasActiveLateOver, &r.Schedule.R1SubmittedCount, &r.Schedule.FinalSubmittedCount,
+				&r.Schedule.HasActiveLateOver, &r.Schedule.HasFinalExtension, &r.Schedule.R1SubmittedCount, &r.Schedule.FinalSubmittedCount,
 			); err != nil {
 				rows.Close()
 				return fmt.Errorf("scan hackathon schedule: %w", err)
@@ -254,7 +257,9 @@ func RunHackathonAutomation(
 					    phase_started_at = $3,
 					    phase_ends_at = $4,
 					    updated_at = $3
-					WHERE id = $1 AND current_phase = $5
+					WHERE id = $1 AND current_phase = $5 AND NOT EXISTS (
+ SELECT FROM hackathon_submissions s WHERE s.campus_id=$1 AND s.status='DRAFT'
+ AND s.late_allowed_until>clock_timestamp() AND ((s.round='ROUND_2_FINAL' AND $2='DEMOS') OR (s.round='ROUND_1_PPT' AND $2='R1_EVAL')))
 				`, c.CampusID, d.NextPhase, now, d.PhaseEndsAt, c.Schedule.CurrentPhase)
 				if err != nil {
 					return fmt.Errorf("auto-advance campus phase: %w", err)

@@ -128,7 +128,22 @@ export function journey(d: MyHackathon, now: number) {
   const registration = early && now >= at(d.regOpensAt) && now < at(d.regClosesAt);
   const pitchEnd =
     at(pitch?.lateAllowedUntil) > at(d.r1ClosesAt) ? pitch!.lateAllowedUntil : d.r1ClosesAt;
-  const projectEnd = at(d.phaseEndsAt) < at(d.hackathonEndsAt) ? d.phaseEndsAt : d.hackathonEndsAt;
+  const phaseEndMs = at(d.phaseEndsAt);
+  const hackEndMs = at(d.hackathonEndsAt);
+  const cutoff =
+    Number.isFinite(phaseEndMs) && Number.isFinite(hackEndMs)
+      ? phaseEndMs < hackEndMs
+        ? d.phaseEndsAt
+        : d.hackathonEndsAt
+      : Number.isFinite(phaseEndMs)
+        ? d.phaseEndsAt
+        : d.hackathonEndsAt;
+  const cutoffMs = at(cutoff);
+  const extMs = at(project?.lateAllowedUntil);
+  const projectEnd =
+    Number.isFinite(extMs) && (!Number.isFinite(cutoffMs) || extMs > cutoffMs)
+      ? project!.lateAllowedUntil
+      : cutoff;
   const pitchOpen =
     early &&
     ['FORMING', 'REGISTERED'].includes(status) &&

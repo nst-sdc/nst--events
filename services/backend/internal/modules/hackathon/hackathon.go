@@ -52,6 +52,7 @@ func (h *Handler) MountRoutes(r chi.Router, authn func(http.Handler) http.Handle
 	// Mentor queue routes
 	r.With(authn).Get("/staff/mentor/queue", h.listMentorQueue)
 	r.With(authn).Post("/staff/mentor/requests/{id}/claim", h.claimMentorRequest)
+	r.With(authn).Post("/staff/mentor/requests/{id}/release", h.releaseMentorRequest)
 	r.With(authn).Post("/staff/mentor/requests/{id}/resolve", h.resolveMentorRequest)
 
 	// Staff / organiser / central / rep routes
@@ -728,6 +729,7 @@ WHERE m.team_id=$1 AND e.id=$2 AND c.id=$3 AND e.status='ACTIVE' AND c.current_p
 }
 
 type submissionInput struct {
+	Version            *int     `json:"version"`
 	ProblemSummary     string   `json:"problemSummary"`
 	TargetUsers        string   `json:"targetUsers"`
 	SolutionSummary    string   `json:"solutionSummary"`
@@ -797,6 +799,10 @@ func (h *Handler) saveSubmissionDraft(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
+	if in.Version == nil || *in.Version < 0 {
+		httputil.HandleError(w, httputil.BadRequest("Refresh your draft before saving"))
+		return
+	}
 	var subID uuid.UUID
 	var version int
 	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
@@ -838,18 +844,18 @@ func (h *Handler) saveSubmissionDraft(w http.ResponseWriter, r *http.Request) {
 				setup_instructions = EXCLUDED.setup_instructions,
 				version = hackathon_submissions.version + 1,
 				updated_at = now()
-			WHERE hackathon_submissions.status = 'DRAFT'
+			WHERE hackathon_submissions.status = 'DRAFT' AND hackathon_submissions.version=$21
 			RETURNING id, version
 		`, teamID, editionID, campusID, round,
 			strings.TrimSpace(in.ProblemSummary), strings.TrimSpace(in.TargetUsers), strings.TrimSpace(in.SolutionSummary),
 			strings.TrimSpace(in.AgenticApproach), strings.TrimSpace(in.ArchitectureNotes), in.TechStack,
 			strings.TrimSpace(in.ImpactFeasibility), strings.TrimSpace(in.Assumptions), deckURL,
 			repoURL, strings.TrimSpace(in.CommitSHA), demoURL, videoURL, finalDeckURL,
-			strings.TrimSpace(in.ThirdPartyAPIsUsed), strings.TrimSpace(in.SetupInstructions),
+			strings.TrimSpace(in.ThirdPartyAPIsUsed), strings.TrimSpace(in.SetupInstructions), *in.Version,
 		).Scan(&subID, &version)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		httputil.HandleError(w, httputil.Conflict("SUBMISSION_LOCKED", "This submission is already locked"))
+		httputil.HandleError(w, httputil.Conflict("SUBMISSION_LOCKED", "This draft changed or was submitted elsewhere. Refresh before editing."))
 		return
 	}
 	if err != nil {
@@ -895,7 +901,7 @@ func (h *Handler) checkSubmissionWindow(ctx context.Context, tx pgx.Tx, teamID, 
 	err := tx.QueryRow(ctx, `
 		SELECT c.current_phase,coalesce(m.track_status,''),
 		CASE WHEN $4='ROUND_1_PPT' THEN e.r1_opens_at ELSE c.hackathon_starts_at END,
-		CASE WHEN $4='ROUND_1_PPT' THEN e.r1_closes_at ELSE least(c.hackathon_ends_at,c.phase_ends_at) END,
+		CASE WHEN $4='ROUND_1_PPT' THEN e.r1_closes_at ELSE least(c.hackathon_ends_at,c.phase_ends_at,c.hackathon_starts_at+interval '510 minutes') END,
 		e.allow_late_r1,s.late_allowed_until,exists(select from public.hackathon_roster($1) where checked_in)
 		FROM hackathon_campuses c JOIN hackathon_editions e ON e.id=c.edition_id
 		LEFT JOIN hackathon_team_meta m ON m.team_id=$1 AND m.campus_id=c.id
@@ -929,6 +935,13 @@ func (h *Handler) submitSubmission(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
+	var input struct {
+		Version int `json:"version"`
+	}
+	if err := httputil.DecodeJSON(r, &input); err != nil {
+		httputil.HandleError(w, err)
+		return
+	}
 	var subStatus string
 	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
 		editionID, campusID, lErr := h.ensureTeamLeader(ctx, tx, teamID, uid)
@@ -970,13 +983,13 @@ func (h *Handler) submitSubmission(w http.ResponseWriter, r *http.Request) {
 		}
 
 		uErr := tx.QueryRow(ctx, `
-			UPDATE hackathon_submissions s SET status=CASE WHEN s.is_late OR ($2='ROUND_1_PPT' AND now()>=e.r1_closes_at) THEN 'LATE' ELSE 'SUBMITTED' END,
-			is_late=s.is_late OR coalesce($2='ROUND_1_PPT' AND now()>=e.r1_closes_at,false),
+			UPDATE hackathon_submissions s SET status=CASE WHEN s.is_late OR s.late_allowed_until IS NOT NULL OR ($2='ROUND_1_PPT' AND now()>=e.r1_closes_at) THEN 'LATE' ELSE 'SUBMITTED' END,
+			is_late=s.is_late OR s.late_allowed_until IS NOT NULL OR coalesce($2='ROUND_1_PPT' AND now()>=e.r1_closes_at,false),
 			submitted_by=$3,submitted_at=now(),checklist_complete=true,updated_at=now(),version=s.version+1
-			FROM hackathon_editions e WHERE e.id=s.edition_id AND s.team_id=$1 AND s.round=$2 AND s.status='DRAFT' RETURNING s.status
-		`, teamID, round, uid).Scan(&subStatus)
+			FROM hackathon_editions e WHERE e.id=s.edition_id AND s.team_id=$1 AND s.round=$2 AND s.status='DRAFT' AND s.version=$4 RETURNING s.status
+		`, teamID, round, uid, input.Version).Scan(&subStatus)
 		if errors.Is(uErr, pgx.ErrNoRows) {
-			return httputil.Conflict("SUBMISSION_LOCKED", "Submission already finalized")
+			return httputil.Conflict("SUBMISSION_LOCKED", "The draft changed. Refresh and check the latest version before submitting.")
 		}
 		if uErr != nil {
 			return uErr
