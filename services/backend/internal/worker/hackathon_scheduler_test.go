@@ -122,6 +122,19 @@ func TestNextHackathonDecision(t *testing.T) {
 		}
 	})
 
+	t.Run("a long phase timer cannot extend the upload cap", func(t *testing.T) {
+		s := full
+		s.CurrentPhase = "FINAL_SUBMISSION"
+		s.PhaseEndsAt = at(82 * time.Hour)
+		if d := NextHackathonDecision(s, base.Add(80*time.Hour+30*time.Minute)); !d.LockRound2 || d.NextPhase != "DEMOS" {
+			t.Fatalf("missed upload cap: %+v", d)
+		}
+		s.PhaseEndsAt = at(79 * time.Hour)
+		if d := NextHackathonDecision(s, base.Add(79*time.Hour)); !d.LockRound2 {
+			t.Fatal("ignored earlier phase deadline")
+		}
+	})
+
 	t.Run("locks final submissions and advances to DEMOS at hackathon_ends_at", func(t *testing.T) {
 		s := full
 		s.CurrentPhase = "HACKING"

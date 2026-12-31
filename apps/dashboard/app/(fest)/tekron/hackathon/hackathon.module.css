@@ -68,7 +68,6 @@
 }
 .header .inner,
 .header nav,
-.brand,
 .hub,
 .row,
 .actions,
@@ -92,20 +91,6 @@
 }
 .header .inner {
   height: 82px;
-}
-.brand {
-  font: 700 20px/1 var(--display);
-  letter-spacing: -0.05em;
-  gap: 8px;
-}
-.brand svg {
-  color: var(--accent);
-}
-.brand small {
-  font: 500 12px var(--mono);
-  color: var(--accent);
-  margin-left: -4px;
-  align-self: flex-start;
 }
 .header nav {
   gap: clamp(16px, 2.5vw, 40px);
@@ -626,13 +611,6 @@
 @media (max-width: 620px) {
   .header .inner {
     height: 64px;
-  }
-  .brand {
-    font-size: 17px;
-    gap: 6px;
-  }
-  .brand svg {
-    width: 28px;
   }
   .hub {
     font-size: 13px;

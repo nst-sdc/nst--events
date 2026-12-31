@@ -473,7 +473,7 @@ func (h *Handler) getMyHackathon(w http.ResponseWriter, r *http.Request) {
 			       tm.problem_statement_id,
 			       COALESCE(tm.api_credit_ref, ''),
 			       tm.demo_slot_order, tm.demo_starts_at, COALESCE(tm.demo_room, ''),tm.reserve_until,
-                   c.hackathon_starts_at,c.hackathon_ends_at,c.ps_locked,coalesce(ev.slug,''),ev.start_time,ev.end_time,
+                   c.hackathon_starts_at,c.hackathon_ends_at,(c.ps_locked OR coalesce(tm.ps_locked,false)),coalesce(ev.slug,''),ev.start_time,ev.end_time,
                    appeals.shortlist,appeals.final
 			FROM event_registrations er
 			JOIN hackathon_campuses c ON c.event_id = er.event_id AND c.edition_id = $2
@@ -612,7 +612,17 @@ func (h *Handler) selectProblemStatement(w http.ResponseWriter, r *http.Request)
 			return lErr
 		}
 		var psLocked bool
-		if qErr := tx.QueryRow(ctx, `SELECT ps_locked FROM hackathon_campuses WHERE id = $1`, campusID).Scan(&psLocked); qErr != nil {
+		if err := lockTeamSubmission(ctx, tx, campusID, teamID); err != nil {
+			return err
+		}
+		if qErr := tx.QueryRow(ctx, `
+ SELECT c.ps_locked OR coalesce(m.ps_locked,false) OR NOT (
+   (c.current_phase IN ('REGISTRATION','R1_SUBMISSION') AND coalesce(m.track_status,'REGISTERED') IN ('FORMING','REGISTERED'))
+   OR (c.current_phase IN ('CHECKIN','OPENING','PS_BRIEFING','HACKING','FINAL_SUBMISSION') AND coalesce(m.track_status,'') IN ('R2_CONFIRMED','R2_CHECKED_IN')))
+ OR EXISTS(SELECT FROM hackathon_submissions s WHERE s.team_id=$2 AND s.status<>'DRAFT'
+    AND (s.round='ROUND_2_FINAL' OR m.problem_statement_id IS NOT NULL))
+ FROM hackathon_campuses c JOIN hackathon_editions e ON e.id=c.edition_id AND e.status='ACTIVE'
+ LEFT JOIN hackathon_team_meta m ON m.team_id=$2 WHERE c.id=$1`, campusID, teamID).Scan(&psLocked); qErr != nil {
 			return qErr
 		}
 		if psLocked {
@@ -635,8 +645,7 @@ func (h *Handler) selectProblemStatement(w http.ResponseWriter, r *http.Request)
 		if maxPerCampus != nil {
 			var count int
 			if cErr := tx.QueryRow(ctx, `
-				SELECT COUNT(*)::int FROM hackathon_team_meta
-				WHERE campus_id = $1 AND problem_statement_id = $2 AND team_id <> $3
+				SELECT public.hackathon_problem_usage($1,$2,$3)
 			`, campusID, body.ProblemStatementID, teamID).Scan(&count); cErr != nil {
 				return cErr
 			}
@@ -889,8 +898,7 @@ func (w submissionWindow) validate(now time.Time, round string) error {
 	return nil
 }
 
-func (h *Handler) checkSubmissionWindow(ctx context.Context, tx pgx.Tx, teamID, editionID, campusID uuid.UUID, round string) error {
-	var w submissionWindow
+func lockTeamSubmission(ctx context.Context, tx pgx.Tx, campusID, teamID uuid.UUID) error {
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(hashtextextended($1::text,4))", campusID.String()); err != nil {
 		return err
 	}
@@ -898,6 +906,14 @@ func (h *Handler) checkSubmissionWindow(ctx context.Context, tx pgx.Tx, teamID, 
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1::text,0))", teamID.String()); err != nil {
 		return err
 	}
+	return nil
+}
+
+func (h *Handler) checkSubmissionWindow(ctx context.Context, tx pgx.Tx, teamID, editionID, campusID uuid.UUID, round string) error {
+	if err := lockTeamSubmission(ctx, tx, campusID, teamID); err != nil {
+		return err
+	}
+	var w submissionWindow
 	err := tx.QueryRow(ctx, `
 		SELECT c.current_phase,coalesce(m.track_status,''),
 		CASE WHEN $4='ROUND_1_PPT' THEN e.r1_opens_at ELSE c.hackathon_starts_at END,
@@ -942,6 +958,10 @@ func (h *Handler) submitSubmission(w http.ResponseWriter, r *http.Request) {
 		httputil.HandleError(w, err)
 		return
 	}
+	if input.Version < 1 {
+		httputil.HandleError(w, httputil.BadRequest("Save a draft before submitting"))
+		return
+	}
 	var subStatus string
 	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
 		editionID, campusID, lErr := h.ensureTeamLeader(ctx, tx, teamID, uid)
@@ -952,8 +972,16 @@ func (h *Handler) submitSubmission(w http.ResponseWriter, r *http.Request) {
 			return wErr
 		}
 		var minSize, maxSize, count int
-		if err := tx.QueryRow(ctx, `SELECT team_min,team_max,(SELECT count(*) FROM public.hackathon_roster($2)) FROM hackathon_editions WHERE id=$1`, editionID, teamID).Scan(&minSize, &maxSize, &count); err != nil {
+		var missingBrief bool
+		if err := tx.QueryRow(ctx, `SELECT team_min,team_max,(SELECT count(*) FROM public.hackathon_roster($2)),
+ EXISTS(SELECT FROM hackathon_problem_statements WHERE edition_id=$1 AND active)
+ AND NOT EXISTS(SELECT FROM hackathon_team_meta m JOIN hackathon_problem_statements p ON p.id=m.problem_statement_id
+ WHERE m.team_id=$2 AND p.edition_id=$1 AND p.active)
+ FROM hackathon_editions WHERE id=$1`, editionID, teamID).Scan(&minSize, &maxSize, &count, &missingBrief); err != nil {
 			return err
+		}
+		if missingBrief {
+			return httputil.Conflict("PROBLEM_REQUIRED", "Choose a published problem in the Problems tab before submitting")
 		}
 		if count < minSize || count > maxSize {
 			return httputil.Conflict("TEAM_INCOMPLETE", fmt.Sprintf("Your team needs %d–%d registered members", minSize, maxSize))
@@ -983,10 +1011,13 @@ func (h *Handler) submitSubmission(w http.ResponseWriter, r *http.Request) {
 		}
 
 		uErr := tx.QueryRow(ctx, `
-			UPDATE hackathon_submissions s SET status=CASE WHEN s.is_late OR s.late_allowed_until IS NOT NULL OR ($2='ROUND_1_PPT' AND now()>=e.r1_closes_at) THEN 'LATE' ELSE 'SUBMITTED' END,
-			is_late=s.is_late OR s.late_allowed_until IS NOT NULL OR coalesce($2='ROUND_1_PPT' AND now()>=e.r1_closes_at,false),
-			submitted_by=$3,submitted_at=now(),checklist_complete=true,updated_at=now(),version=s.version+1
-			FROM hackathon_editions e WHERE e.id=s.edition_id AND s.team_id=$1 AND s.round=$2 AND s.status='DRAFT' AND s.version=$4 RETURNING s.status
+			UPDATE hackathon_submissions s SET status=CASE WHEN now()>=deadline.cutoff THEN 'LATE' ELSE 'SUBMITTED' END,
+            is_late=coalesce(now()>=deadline.cutoff,false),
+            submitted_by=$3,submitted_at=now(),checklist_complete=true,updated_at=now(),version=s.version+1
+            FROM (SELECT c.id,CASE WHEN $2='ROUND_1_PPT' THEN e.r1_closes_at
+             ELSE least(c.phase_ends_at,c.hackathon_ends_at,c.hackathon_starts_at+interval '510 minutes') END AS cutoff
+             FROM hackathon_campuses c JOIN hackathon_editions e ON e.id=c.edition_id) deadline
+            WHERE deadline.id=s.campus_id AND s.team_id=$1 AND s.round=$2 AND s.status='DRAFT' AND s.version=$4 RETURNING s.status
 		`, teamID, round, uid, input.Version).Scan(&subStatus)
 		if errors.Is(uErr, pgx.ErrNoRows) {
 			return httputil.Conflict("SUBMISSION_LOCKED", "The draft changed. Refresh and check the latest version before submitting.")
@@ -1001,7 +1032,8 @@ func (h *Handler) submitSubmission(w http.ResponseWriter, r *http.Request) {
 		_, tErr := tx.Exec(ctx, `
 			INSERT INTO hackathon_team_meta (team_id, edition_id, campus_id, track_status, updated_at)
 			VALUES ($1, $2, $3, $4, now())
-			ON CONFLICT (team_id) DO UPDATE SET track_status = EXCLUDED.track_status, updated_at = now()
+			ON CONFLICT (team_id) DO UPDATE SET track_status = EXCLUDED.track_status,
+ ps_locked=hackathon_team_meta.ps_locked OR hackathon_team_meta.problem_statement_id IS NOT NULL, updated_at = now()
 		`, teamID, editionID, campusID, nextTrack)
 		return tErr
 	})

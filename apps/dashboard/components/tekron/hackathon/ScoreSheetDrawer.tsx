@@ -43,6 +43,17 @@ export interface JudgeQueueItem {
   externalDeckUrl: string;
   repoUrl: string;
   demoUrl: string;
+  videoUrl?: string;
+  finalDeckUrl?: string;
+  setupInstructions?: string;
+  commitSha?: string;
+  thirdPartyApisUsed?: string;
+  targetUsers?: string;
+  solutionSummary?: string;
+  architectureNotes?: string;
+  techStack?: string[];
+  impactFeasibility?: string;
+  assumptions?: string;
   problemSummary: string;
   agenticApproach: string;
   scores: Record<string, number>;
@@ -53,7 +64,10 @@ export interface JudgeQueueItem {
   revision: number;
 }
 
-export function computeLocalTotal(rubric: RubricDef, scores: Record<string, number>): number | null {
+export function computeLocalTotal(
+  rubric: RubricDef,
+  scores: Record<string, number>,
+): number | null {
   let sum = 0;
   for (const c of rubric.criteria) {
     const s = scores[c.code];
@@ -73,7 +87,12 @@ interface Props {
   submitting: boolean;
   onSaveField: (
     item: JudgeQueueItem,
-    payload: { field: string; score?: number | null; text?: string; eligibilityPass?: boolean | null },
+    payload: {
+      field: string;
+      score?: number | null;
+      text?: string;
+      eligibilityPass?: boolean | null;
+    },
   ) => Promise<void>;
   onSubmitSheet: (item: JudgeQueueItem) => Promise<void>;
   onClose: () => void;
@@ -132,7 +151,8 @@ export function ScoreSheetDrawer({
                 )}
               </div>
               <p className="mt-0.5 text-xs text-zinc-400">
-                {rubric.name} {savingField ? '· Saving…' : saveError ? '· Save failed' : '· Auto-save on'}
+                {rubric.name}{' '}
+                {savingField ? '· Saving…' : saveError ? '· Save failed' : '· Auto-save on'}
               </p>
             </div>
             <div className="flex items-center gap-3">
@@ -208,16 +228,56 @@ export function ScoreSheetDrawer({
 
         {/* Scrollable Body */}
         <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          {[
+            ['Demo video', item.videoUrl],
+            ['Final slides', item.finalDeckUrl],
+          ].map(
+            ([label, url]) =>
+              url?.startsWith('https://') && (
+                <a
+                  key={label}
+                  className="mr-4 text-cyan-200 underline"
+                  href={url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {label}
+                </a>
+              ),
+          )}
+          {[
+            ['Project version', item.commitSha],
+            ['Setup and testing', item.setupInstructions],
+            ['Models and services', item.thirdPartyApisUsed],
+            ['Target users', item.targetUsers],
+            ['Proposed solution', item.solutionSummary],
+            ['Architecture', item.architectureNotes],
+            ['Tools', item.techStack?.join(', ')],
+            ['Impact and feasibility', item.impactFeasibility],
+            ['Assumptions', item.assumptions],
+          ].map(
+            ([label, value]) =>
+              value && (
+                <div key={label} className="text-sm">
+                  <strong>{label}</strong>
+                  <p className="whitespace-pre-wrap break-words">{value}</p>
+                </div>
+              ),
+          )}
           {showProposal && (
             <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/70 p-4 text-sm">
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-zinc-400">Problem Summary</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-zinc-400">
+                  Problem Summary
+                </p>
                 <p className="mt-1 whitespace-pre-wrap text-zinc-200">
                   {item.problemSummary || 'No summary provided.'}
                 </p>
               </div>
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-zinc-400">Agentic AI Approach</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-zinc-400">
+                  Agentic AI Approach
+                </p>
                 <p className="mt-1 whitespace-pre-wrap text-zinc-200">
                   {item.agenticApproach || 'No details provided.'}
                 </p>
@@ -267,10 +327,16 @@ export function ScoreSheetDrawer({
             const current = item.scores[c.code];
             const levelIdx =
               current != null
-                ? Math.min(SCORE_LEVELS.length, Math.ceil((current * SCORE_LEVELS.length) / rubric.maxScore)) - 1
+                ? Math.min(
+                    SCORE_LEVELS.length,
+                    Math.ceil((current * SCORE_LEVELS.length) / rubric.maxScore),
+                  ) - 1
                 : null;
             return (
-              <fieldset key={c.code} className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
+              <fieldset
+                key={c.code}
+                className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4"
+              >
                 <div className="mb-2 flex items-baseline justify-between gap-2">
                   <div>
                     <p className="text-sm font-semibold text-white">

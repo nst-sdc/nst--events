@@ -38,8 +38,8 @@ func computeNextAutomationStep(now time.Time, status string, autoAdvance bool, r
 		{"Round 1 PPT submission opens", r1Opens},
 		{"Round 1 PPT submission closes & locks", r1Closes},
 		{"Round 1 evaluation opens", r1EvalOpens},
-		{"12-hour Hack Day timer starts", hackStart},
-		{"Final submissions lock & demos open", hackEnd},
+		{"Scheduled build start after briefing confirmation", hackStart},
+		{"Scheduled final deadline, subject to draft extensions", hackEnd},
 	}
 	for _, s := range steps {
 		if s.at != nil && s.at.After(now) {
@@ -69,9 +69,11 @@ func (h *Handler) getAutomation(w http.ResponseWriter, r *http.Request) {
 		if qErr := tx.QueryRow(ctx, `
 			SELECT e.fest_id, e.status, e.auto_advance,
 			       e.reg_opens_at, e.reg_closes_at, e.r1_opens_at, e.r1_closes_at, e.r1_eval_opens_at,
-			       MIN(c.hackathon_starts_at), MAX(c.hackathon_ends_at)
+			       MIN(c.hackathon_starts_at), MAX(least(c.hackathon_ends_at,c.hackathon_starts_at+interval '510 minutes',
+                   CASE WHEN c.current_phase IN ('HACKING','FINAL_SUBMISSION') THEN c.phase_ends_at END))
 			FROM hackathon_editions e
 			LEFT JOIN hackathon_campuses c ON c.edition_id = e.id
+                AND public.hackathon_scope(c.id,ARRAY['HEAD','CAMPUS_REP','FACULTY_COORDINATOR'])
 			WHERE e.id = $1
 			GROUP BY e.id
 		`, editionID).Scan(
@@ -88,7 +90,7 @@ func (h *Handler) getAutomation(w http.ResponseWriter, r *http.Request) {
 		if sErr != nil {
 			return sErr
 		}
-		if !festauthz.Allow(subj, festauthz.CapHackathonViewSubmits, festauthz.Target{FestID: festID}) &&
+		if !festauthz.CapabilitySnapshot(subj, festID)[string(festauthz.CapHackathonViewSubmits)] &&
 			!festauthz.Allow(subj, festauthz.CapFestOps, festauthz.Target{FestID: festID}) {
 			return httputil.Forbidden("Hackathon organizer access required")
 		}

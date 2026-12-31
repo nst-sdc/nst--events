@@ -10,7 +10,7 @@ import { initialParam } from '@/components/tekron/staff/Pages';
 import { StaffConfirmModal } from '@/components/tekron/staff/ui';
 type Campus = Workspace['campuses'][number];
 type Slot = { id: string; label: string; claimed: number };
-import { nextCampusPhase, buildMinutes } from '@/components/tekron/hackathon/commandTypes';
+import { nextCampusPhase } from '@/components/tekron/hackathon/commandTypes';
 const field = 'rounded-lg border border-zinc-600 bg-zinc-900 p-3';
 export default function HackDay() {
   const campuses = useWorkspace()?.campuses.filter((c) => c.meals || c.timer) ?? [];
@@ -49,7 +49,7 @@ function Station({ campus: c }: { campus: Campus }) {
   const pending = useRef(false);
   const [message, report] = useState('');
   const [error, fail] = useState('');
-  const [pendingPhase, setPendingPhase] = useState<{ phase: string; minutes: number } | null>(null);
+  const [pendingPhase, setPendingPhase] = useState<{ phase: string } | null>(null);
   useEffect(() => {
     if (!c.meals) return;
     const controller = new AbortController();
@@ -112,8 +112,8 @@ function Station({ campus: c }: { campus: Campus }) {
             e.preventDefault();
             const data = new FormData(e.currentTarget);
             const phase = String(data.get('phase') || '');
-            const minutes = Number(data.get('minutes'));
-            if (phase) setPendingPhase({ phase, minutes });
+
+            if (phase) setPendingPhase({ phase });
           }}
         >
           <h2 className="text-lg font-semibold">Current phase · {c.currentPhase}</h2>
@@ -128,20 +128,6 @@ function Station({ campus: c }: { campus: Campus }) {
               {nextCampusPhase(c.currentPhase) ?? 'Complete'}
             </option>
           </select>
-          {nextCampusPhase(c.currentPhase) === 'HACKING' && (
-            <label>
-              Build minutes
-              <input
-                className={field}
-                name="minutes"
-                required
-                type="number"
-                min={1}
-                max={1440}
-                defaultValue={buildMinutes}
-              />
-            </label>
-          )}
           <button disabled={busy || !nextCampusPhase(c.currentPhase)} className={field}>
             Start phase
           </button>
@@ -198,8 +184,10 @@ function Station({ campus: c }: { campus: Campus }) {
         description={
           pendingPhase
             ? pendingPhase.phase === 'HACKING'
-              ? `Start a ${pendingPhase.minutes}-minute build at ${c.displayName}, limited by the configured end time?`
-              : `Advance ${c.displayName} to the next phase? The final upload shares the build deadline.`
+              ? `Start the build at ${c.displayName}? The scheduled upload deadline stays fixed.`
+              : pendingPhase.phase === 'PS_BRIEFING'
+                ? 'Confirm briefing is complete. The build may start automatically at the scheduled time.'
+                : `Advance ${c.displayName} to the next phase? The final upload shares the build deadline.`
             : ''
         }
         confirmLabel="Start phase"
@@ -212,7 +200,6 @@ function Station({ campus: c }: { campus: Campus }) {
           void submit(base + '/phase', {
             phase: next.phase,
             expectedPhase: c.currentPhase,
-            durationMinutes: next.phase === 'HACKING' ? next.minutes : 0,
           });
         }}
       />

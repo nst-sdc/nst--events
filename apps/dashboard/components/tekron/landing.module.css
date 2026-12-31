@@ -113,11 +113,10 @@
   text-transform: uppercase;
   gap: 12px;
 }
-.brand span {
+.brand img {
   width: 46px;
   height: 46px;
-  background: center/100% no-repeat url('/tekron/emblem.webp');
-
+  flex-shrink: 0;
   border-radius: 50%;
 }
 .bar nav,
@@ -831,7 +830,7 @@
     font-size: 14px;
     gap: 8px;
   }
-  .brand span {
+  .brand img {
     width: 34px;
     height: 34px;
   }

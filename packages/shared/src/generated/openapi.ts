@@ -6175,6 +6175,7 @@ export interface components {
             action: string;
         };
         HackathonSaveSubmissionDraftRequest: {
+            version: number;
             problemSummary?: string;
             targetUsers?: string;
             solutionSummary?: string;
@@ -6315,6 +6316,7 @@ export interface components {
             until: string;
         };
         HackathonControlPhaseTimerRequest: {
+            noAwardReason?: string;
             expectedPhase: string;
             phase: string;
             durationMinutes?: number;
@@ -15127,7 +15129,13 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    version: number;
+                };
+            };
+        };
         responses: {
             /** @description OK */
             200: {
@@ -15701,7 +15709,9 @@ export interface operations {
     };
     post_v1_staff_hackathons_id_assign_teams_round: {
         parameters: {
-            query?: never;
+            query?: {
+                campusId?: string;
+            };
             header?: never;
             path: {
                 id: string;

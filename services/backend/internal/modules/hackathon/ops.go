@@ -192,6 +192,7 @@ func (h *Handler) listMentorQueue(w http.ResponseWriter, r *http.Request) {
 		Summary        string     `json:"summary"`
 		TableLocation  string     `json:"tableLocation"`
 		Status         string     `json:"status"`
+		Mine           bool       `json:"mine"`
 		MentorName     string     `json:"mentorName"`
 		ResolutionNote string     `json:"resolutionNote"`
 		CreatedAt      time.Time  `json:"createdAt"`
@@ -208,7 +209,7 @@ func (h *Handler) listMentorQueue(w http.ResponseWriter, r *http.Request) {
 		}
 		rows, qErr := tx.Query(ctx, `
 			SELECT mr.id, mr.team_id, t.name, mr.category, mr.summary, mr.table_location, mr.status,
-			       COALESCE(u.full_name, ''), COALESCE(mr.resolution_note, ''), mr.created_at, mr.resolved_at
+			       COALESCE(u.full_name, ''), coalesce(mr.mentor_user_id=public.current_user_id(),false), COALESCE(mr.resolution_note, ''), mr.created_at, mr.resolved_at
 			FROM hackathon_mentor_requests mr
 			JOIN teams t ON t.id = mr.team_id
 			LEFT JOIN users u ON u.id = mr.mentor_user_id
@@ -222,7 +223,7 @@ func (h *Handler) listMentorQueue(w http.ResponseWriter, r *http.Request) {
 		defer rows.Close()
 		for rows.Next() {
 			var it itemDTO
-			if sErr := rows.Scan(&it.ID, &it.TeamID, &it.TeamName, &it.Category, &it.Summary, &it.TableLocation, &it.Status, &it.MentorName, &it.ResolutionNote, &it.CreatedAt, &it.ResolvedAt); sErr != nil {
+			if sErr := rows.Scan(&it.ID, &it.TeamID, &it.TeamName, &it.Category, &it.Summary, &it.TableLocation, &it.Status, &it.MentorName, &it.Mine, &it.ResolutionNote, &it.CreatedAt, &it.ResolvedAt); sErr != nil {
 				return sErr
 			}
 			items = append(items, it)
@@ -283,19 +284,27 @@ func (h *Handler) transitionMentorRequest(w http.ResponseWriter, r *http.Request
 		if cErr := h.requireCap(ctx, tx, uid, festID, deptID, festauthz.CapHackathonMentorQueue); cErr != nil {
 			return cErr
 		}
+		manager := false
+		if targetStatus == "OPEN" {
+			subj, err := festauthz.LoadSubject(ctx, tx, uid)
+			if err != nil {
+				return err
+			}
+			manager = festauthz.Allow(subj, festauthz.CapHackathonManageCampus, festauthz.Target{FestID: festID, DepartmentID: deptID})
+		}
 		tag, err := tx.Exec(ctx, `
-			UPDATE hackathon_mentor_requests SET status=$3,
-			mentor_user_id=CASE WHEN $3='OPEN' THEN NULL ELSE $2 END,
+   UPDATE hackathon_mentor_requests SET status=$3,
+			mentor_user_id=CASE WHEN $3='OPEN' THEN NULL ELSE $2::uuid END,
 			updated_at=now(),
 			claimed_at=CASE WHEN $3='CLAIMED' THEN now() WHEN $3='OPEN' THEN NULL ELSE claimed_at END,
 			resolved_at=CASE WHEN $3='RESOLVED' THEN now() ELSE NULL END,
 			resolution_note=$4
 			WHERE id=$1 AND (
 				($3='CLAIMED' AND status='OPEN') OR
-				($3='OPEN' AND status IN ('CLAIMED','IN_PROGRESS')) OR
+				($3='OPEN' AND (mentor_user_id=$2 OR $5::boolean) AND status IN ('CLAIMED','IN_PROGRESS')) OR
 				($3='RESOLVED' AND mentor_user_id=$2 AND status IN ('CLAIMED','IN_PROGRESS'))
 			)
-		`, reqID, uid, targetStatus, note)
+		`, reqID, uid, targetStatus, note, manager)
 		if err != nil {
 			return err
 		}
@@ -559,26 +568,7 @@ OR (c.no_award_reason IS NULL AND NOT EXISTS(SELECT FROM hackathon_winner_logist
 		if previous == "DRAFT" && (body.Status == nil || *body.Status == "DRAFT") {
 			return nil
 		}
-		// Keep linked campus event registration windows aligned on active schedule updates
-		// so extending reg/R1 deadlines after registration closes does not trip readiness checks.
-		if previous == "ACTIVE" && (body.RegOpensAt != nil || body.RegClosesAt != nil) {
-			if _, err := tx.Exec(ctx, `
-				UPDATE events ev
-				SET registration_start_time = e.reg_opens_at,
-				    registration_end_time = e.reg_closes_at,
-				    registration_state = CASE
-				      WHEN ev.registration_state = 'CLOSED' AND e.reg_closes_at > now() THEN 'OPEN'::"TekronRegState"
-				      WHEN ev.registration_state = 'OPEN' AND now() < e.reg_opens_at THEN 'SCHEDULED'::"TekronRegState"
-				      ELSE ev.registration_state
-				    END,
-				    updated_at = now()
-				FROM hackathon_campuses c
-				JOIN hackathon_editions e ON e.id = c.edition_id
-				WHERE e.id = $1 AND c.event_id = ev.id AND ev.deleted_at IS NULL
-			`, editionID); err != nil {
-				return err
-			}
-		}
+		// The registration trigger synchronizes linked Tekron events before validation.
 		var ready bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM hackathon_editions e WHERE e.id=$1
 AND e.reg_opens_at<e.reg_closes_at AND e.reg_closes_at<=e.r1_closes_at AND e.r1_opens_at<e.r1_closes_at
@@ -591,8 +581,8 @@ AND (e.slug<>'nst-tekron-2027-agentic-ai' OR
  AND EXISTS(SELECT FROM hackathon_campuses WHERE edition_id=e.id AND code IN ('blr','bangalore','bengaluru'))
  AND EXISTS(SELECT FROM hackathon_campuses WHERE edition_id=e.id AND code IN ('hyd','hyderabad'))))
 AND NOT EXISTS(SELECT FROM hackathon_campuses c LEFT JOIN events v ON v.id=c.event_id WHERE c.edition_id=e.id AND
-(v.id IS NULL OR v.deleted_at IS NOT NULL OR v.state<>'PUBLISHED' OR v.fest_visibility<>'PUBLISHED' OR v.registration_type<>'TEAM'
-OR (e.slug='nst-tekron-2027-agentic-ai' AND (v.slug IS NULL OR (v.registration_state='CLOSED' AND ($2='DRAFT' OR e.reg_closes_at>now())) OR e.team_min<>3 OR e.team_max<>4))
+(v.id IS NULL OR v.deleted_at IS NOT NULL OR (($2='DRAFT' OR e.reg_closes_at>now()) AND (v.state<>'PUBLISHED' OR v.fest_visibility<>'PUBLISHED')) OR v.registration_type<>'TEAM'
+OR (e.slug='nst-tekron-2027-agentic-ai' AND (v.slug IS NULL OR (v.registration_state='CLOSED' AND $2='DRAFT') OR e.team_min<>3 OR e.team_max<>4))
 OR v.team_min IS DISTINCT FROM e.team_min OR v.team_max IS DISTINCT FROM e.team_max OR v.department_id IS NULL
 OR v.start_time-interval '1 hour'>c.hackathon_starts_at OR v.end_time<c.hackathon_ends_at OR v.registration_start_time>e.reg_opens_at OR v.registration_end_time<e.reg_closes_at
 OR c.hackathon_starts_at IS NULL OR c.hackathon_ends_at IS NULL OR e.r2_confirm_by>=c.hackathon_starts_at
@@ -666,6 +656,7 @@ func (h *Handler) upsertCampus(w http.ResponseWriter, r *http.Request) {
 			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM hackathon_editions e JOIN hackathon_campuses c ON c.edition_id=e.id JOIN events v ON v.id=c.event_id
 WHERE e.id=$1 AND c.event_id=$2 AND c.current_phase IN ('REGISTRATION','R1_SUBMISSION','R1_EVAL','SHORTLISTED','CHECKIN','OPENING','PS_BRIEFING')
 AND e.r2_confirm_by<$3::timestamptz AND $4::timestamptz<e.logistics_cutoff_at AND v.start_time-interval '1 hour'<=$3 AND v.end_time>=$4
+AND ($5::int>1 OR NOT EXISTS(SELECT FROM hackathon_team_meta m WHERE m.campus_id=c.id AND m.direct_entry_approved_at IS NOT NULL))
 AND (c.shortlist_target_max=$5 OR NOT EXISTS(SELECT FROM fest_results f WHERE f.event_id=c.event_id AND f.status='PUBLISHED')))`, editionID, body.EventID, body.HackathonStartsAt, body.HackathonEndsAt, body.ShortlistTargetMax).Scan(&ok); err != nil {
 				return err
 			}
@@ -861,6 +852,7 @@ func (h *Handler) getEditionOverview(w http.ResponseWriter, r *http.Request) {
 		ShortlistedCount   int        `json:"shortlistedCount"`
 		R2ConfirmedCount   int        `json:"r2ConfirmedCount"`
 		CheckedInCount     int        `json:"checkedInCount"`
+		Attendees          int        `json:"attendees"`
 		FinalSubmitted     int        `json:"finalSubmitted"`
 		OpenEscalations    int        `json:"openEscalations"`
 		OpenMentorRequests int        `json:"openMentorRequests"`
@@ -883,13 +875,18 @@ func (h *Handler) getEditionOverview(w http.ResponseWriter, r *http.Request) {
 			       (SELECT COUNT(*)::int FROM teams t WHERE t.event_id = c.event_id AND t.deleted_at IS NULL),
 			       (SELECT COUNT(*)::int FROM hackathon_submissions s WHERE s.campus_id = c.id AND s.round = 'ROUND_1_PPT' AND s.status IN ('SUBMITTED','LOCKED','LATE')),
 			       (SELECT COUNT(*)::int FROM hackathon_team_meta tm WHERE tm.campus_id = c.id AND tm.direct_entry_approved_at IS NOT NULL),
-			       (SELECT COUNT(*)::int FROM hackathon_team_meta tm WHERE tm.campus_id = c.id AND tm.track_status IN ('SHORTLISTED','R2_CONFIRMED','R2_CHECKED_IN','FINAL_SUBMITTED','WINNER')),
+			       (SELECT COUNT(*)::int FROM hackathon_team_meta tm WHERE tm.campus_id = c.id AND tm.track_status IN ('BYPASSED_DIRECT','SHORTLISTED','R2_CONFIRMED','R2_CHECKED_IN','FINAL_SUBMITTED','WINNER')),
 			       (SELECT COUNT(*)::int FROM hackathon_team_meta tm WHERE tm.campus_id = c.id AND tm.track_status IN ('R2_CONFIRMED','R2_CHECKED_IN','FINAL_SUBMITTED','WINNER')),
-			       (SELECT count(*) FROM teams t WHERE t.event_id=c.event_id AND EXISTS(SELECT FROM public.hackathon_roster(t.id) WHERE checked_in)),
+			       attendance.teams, attendance.people,
 			       (SELECT COUNT(*)::int FROM hackathon_submissions s WHERE s.campus_id = c.id AND s.round = 'ROUND_2_FINAL' AND s.status IN ('SUBMITTED','LOCKED','LATE')),
 			       (SELECT COUNT(*)::int FROM hackathon_rep_reports rr WHERE rr.campus_id = c.id AND rr.report_type = 'DEVIATION_ESCALATION' AND rr.status = 'OPEN'),
 			       (SELECT COUNT(*)::int FROM hackathon_mentor_requests mr WHERE mr.campus_id = c.id AND mr.status = 'OPEN')
 			FROM hackathon_campuses c
+			CROSS JOIN LATERAL (
+				SELECT count(DISTINCT t.id)::int AS teams, count(*)::int AS people
+				FROM teams t CROSS JOIN LATERAL public.hackathon_roster(t.id) r
+				WHERE t.event_id=c.event_id AND t.deleted_at IS NULL AND r.checked_in
+			) attendance
 			WHERE c.edition_id = $1 AND public.hackathon_scope(c.id,ARRAY['HEAD','CAMPUS_REP','FACULTY_COORDINATOR'])
 			ORDER BY c.sort_order ASC, c.display_name ASC
 		`, editionID)
@@ -902,7 +899,7 @@ func (h *Handler) getEditionOverview(w http.ResponseWriter, r *http.Request) {
 			if sErr := rows.Scan(
 				&cs.ID, &cs.EventID, &cs.Code, &cs.DisplayName, &cs.CurrentPhase, &cs.PhaseEndsAt, &cs.IsOutstation, &cs.HackathonStartsAt, &cs.HackathonEndsAt, &cs.ShortlistTargetMax,
 				&cs.TotalTeams, &cs.R1Submitted, &cs.DirectEntryCount, &cs.ShortlistedCount,
-				&cs.R2ConfirmedCount, &cs.CheckedInCount, &cs.FinalSubmitted, &cs.OpenEscalations, &cs.OpenMentorRequests,
+				&cs.R2ConfirmedCount, &cs.CheckedInCount, &cs.Attendees, &cs.FinalSubmitted, &cs.OpenEscalations, &cs.OpenMentorRequests,
 			); sErr != nil {
 				return sErr
 			}
@@ -916,6 +913,11 @@ func (h *Handler) getEditionOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"campuses": campuses})
 }
+
+const canExtendDraftSQL = `e.status='ACTIVE' AND s.status='DRAFT'
+ AND (s.late_allowed_until IS NULL OR s.late_allowed_until<=clock_timestamp())
+ AND ((s.round='ROUND_1_PPT' AND c.current_phase IN ('REGISTRATION','R1_SUBMISSION') AND clock_timestamp()>=e.r1_opens_at AND e.r1_closes_at IS NOT NULL)
+ OR (s.round='ROUND_2_FINAL' AND c.current_phase IN ('HACKING','FINAL_SUBMISSION') AND clock_timestamp()>=c.hackathon_starts_at AND c.hackathon_ends_at IS NOT NULL))`
 
 func (h *Handler) listCampusSubmissions(w http.ResponseWriter, r *http.Request) {
 	uid, err := httputil.RequireUserID(r)
@@ -934,18 +936,20 @@ func (h *Handler) listCampusSubmissions(w http.ResponseWriter, r *http.Request) 
 	}
 	ctx := r.Context()
 	type subRow struct {
-		ID              uuid.UUID  `json:"id"`
-		TeamID          uuid.UUID  `json:"teamId"`
-		TeamName        string     `json:"teamName"`
-		Round           string     `json:"round"`
-		Status          string     `json:"status"`
-		ExternalDeckURL string     `json:"externalDeckUrl"`
-		RepoURL         string     `json:"repoUrl"`
-		DemoURL         string     `json:"demoUrl"`
-		ProblemSummary  string     `json:"problemSummary"`
-		AgenticApproach string     `json:"agenticApproach"`
-		IsLate          bool       `json:"isLate"`
-		SubmittedAt     *time.Time `json:"submittedAt"`
+		ID               uuid.UUID  `json:"id"`
+		TeamID           uuid.UUID  `json:"teamId"`
+		TeamName         string     `json:"teamName"`
+		Round            string     `json:"round"`
+		Status           string     `json:"status"`
+		ExternalDeckURL  string     `json:"externalDeckUrl"`
+		RepoURL          string     `json:"repoUrl"`
+		DemoURL          string     `json:"demoUrl"`
+		ProblemSummary   string     `json:"problemSummary"`
+		AgenticApproach  string     `json:"agenticApproach"`
+		IsLate           bool       `json:"isLate"`
+		SubmittedAt      *time.Time `json:"submittedAt"`
+		LateAllowedUntil *time.Time `json:"lateAllowedUntil"`
+		CanExtend        bool       `json:"canExtend"`
 	}
 	items := make([]subRow, 0, 50)
 	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
@@ -959,8 +963,10 @@ func (h *Handler) listCampusSubmissions(w http.ResponseWriter, r *http.Request) 
 		rows, qErr := tx.Query(ctx, `
 			SELECT s.id, s.team_id, t.name, s.round, s.status,
 			       COALESCE(s.external_deck_url,''), COALESCE(s.repo_url,''), COALESCE(s.demo_url,''),
-			       s.problem_summary, s.agentic_approach, s.is_late, s.submitted_at
+			       s.problem_summary, s.agentic_approach, s.is_late, s.submitted_at,s.late_allowed_until,
+                coalesce(`+canExtendDraftSQL+`,false)
 			FROM hackathon_submissions s
+            JOIN hackathon_campuses c ON c.id=s.campus_id JOIN hackathon_editions e ON e.id=c.edition_id
 			JOIN teams t ON t.id = s.team_id
 			WHERE s.campus_id = $1 AND s.round = $2
 			ORDER BY s.submitted_at DESC NULLS LAST, t.name ASC
@@ -971,7 +977,7 @@ func (h *Handler) listCampusSubmissions(w http.ResponseWriter, r *http.Request) 
 		defer rows.Close()
 		for rows.Next() {
 			var it subRow
-			if sErr := rows.Scan(&it.ID, &it.TeamID, &it.TeamName, &it.Round, &it.Status, &it.ExternalDeckURL, &it.RepoURL, &it.DemoURL, &it.ProblemSummary, &it.AgenticApproach, &it.IsLate, &it.SubmittedAt); sErr != nil {
+			if sErr := rows.Scan(&it.ID, &it.TeamID, &it.TeamName, &it.Round, &it.Status, &it.ExternalDeckURL, &it.RepoURL, &it.DemoURL, &it.ProblemSummary, &it.AgenticApproach, &it.IsLate, &it.SubmittedAt, &it.LateAllowedUntil, &it.CanExtend); sErr != nil {
 				return sErr
 			}
 			items = append(items, it)
@@ -1098,14 +1104,14 @@ func (h *Handler) approveDirectEntry(w http.ResponseWriter, r *http.Request) {
 		}
 		var linked bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM hackathon_campuses c JOIN teams t ON t.event_id=c.event_id JOIN hackathon_editions e ON e.id=c.edition_id WHERE c.edition_id=$1 AND c.id=$2 AND t.id=$3 AND t.deleted_at IS NULL AND e.status='ACTIVE' AND c.current_phase IN ('REGISTRATION','R1_SUBMISSION','R1_EVAL')
-AND (SELECT count(*) FROM public.hackathon_roster(t.id)) BETWEEN e.team_min AND e.team_max
+AND c.shortlist_target_max>1 AND (SELECT count(*) FROM public.hackathon_roster(t.id)) BETWEEN e.team_min AND e.team_max
 AND NOT EXISTS(SELECT FROM hackathon_team_meta WHERE campus_id=c.id AND direct_entry_approved_at IS NOT NULL)
 AND NOT EXISTS(SELECT FROM hackathon_submissions WHERE team_id=t.id AND round='ROUND_1_PPT' AND status IN ('SUBMITTED','LOCKED','LATE'))
 AND NOT EXISTS(SELECT FROM fest_results WHERE event_id=c.event_id AND kind='SHORTLIST' AND status='PUBLISHED'))`, editionID, campusID, body.TeamID).Scan(&linked); err != nil {
 			return err
 		}
 		if !linked {
-			return httputil.BadRequest("Direct entry requires a complete registered roster before PPT submission and an unused campus place")
+			return httputil.BadRequest("Direct entry requires a complete registered roster before PPT submission and room for a direct entry and a ranked team")
 		}
 		tag, uErr := tx.Exec(ctx, `
 			INSERT INTO hackathon_team_meta (
@@ -1176,15 +1182,12 @@ func (h *Handler) grantLateOverride(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		tag, uErr := tx.Exec(ctx, `
- UPDATE hackathon_submissions s SET late_override_by=$2,late_override_reason=$3,late_allowed_until=clock_timestamp()+interval '30 minutes',updated_at=now()
+ UPDATE hackathon_submissions s SET late_override_by=$2,late_override_reason=$3,late_allowed_until=greatest(clock_timestamp(),
+ CASE WHEN s.round='ROUND_1_PPT' THEN e.r1_closes_at ELSE least(c.phase_ends_at,c.hackathon_ends_at,c.hackathon_starts_at+interval '510 minutes') END)+interval '30 minutes',updated_at=now()
  FROM hackathon_campuses c JOIN hackathon_editions e ON e.id=c.edition_id
- WHERE s.id=$1 AND s.campus_id=$4 AND s.status='DRAFT' AND c.id=s.campus_id AND e.id=$5 AND e.status='ACTIVE'
- AND (s.late_allowed_until IS NULL OR s.late_allowed_until<=clock_timestamp())
- AND ((s.round='ROUND_1_PPT' AND c.current_phase IN ('REGISTRATION','R1_SUBMISSION') AND clock_timestamp()>=e.r1_closes_at)
- OR (s.round='ROUND_2_FINAL' AND c.current_phase IN ('HACKING','FINAL_SUBMISSION') AND clock_timestamp()>=least(c.phase_ends_at,c.hackathon_ends_at,c.hackathon_starts_at+interval '510 minutes')))
- `, subID, uid, strings.TrimSpace(body.Reason), campusID, editionID)
+ WHERE s.id=$1 AND s.campus_id=$4 AND c.id=s.campus_id AND e.id=$5 AND `+canExtendDraftSQL, subID, uid, strings.TrimSpace(body.Reason), campusID, editionID)
 		if uErr == nil && tag.RowsAffected() != 1 {
-			return httputil.Conflict("NOT_DRAFT", "An extension requires an expired draft deadline, no live extension and an open submission stage")
+			return httputil.Conflict("NOT_DRAFT", "An extension requires a draft, no live extension and an open submission stage")
 		}
 		return uErr
 	})
@@ -1308,9 +1311,6 @@ FROM hackathon_campuses c JOIN hackathon_editions e ON e.id=c.edition_id WHERE c
 			if stop != nil && (endsAt == nil || stop.Before(*endsAt)) {
 				endsAt = stop
 			}
-		}
-		if phase == "DEMOS" && existing != nil && now.Before(*existing) {
-			return httputil.Conflict("BUILD_OPEN", "Wait until the submission deadline")
 		}
 		if err := tx.QueryRow(ctx, `
  UPDATE hackathon_campuses
@@ -1962,15 +1962,20 @@ func (h *Handler) listWinnerLogistics(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	type rowDTO struct {
-		TeamID                uuid.UUID `json:"teamId"`
-		TeamName              string    `json:"teamName"`
-		CampusName            string    `json:"campusName"`
-		VerificationStatus    string    `json:"verificationStatus"`
-		TekronPassStatus      string    `json:"tekronPassStatus"`
-		AccommodationRequired bool      `json:"accommodationRequired"`
-		AccommodationStatus   string    `json:"accommodationStatus"`
-		TravelStatus          string    `json:"travelStatus"`
-		ShowcaseOptIn         bool      `json:"showcaseOptIn"`
+		TeamID                uuid.UUID  `json:"teamId"`
+		TeamName              string     `json:"teamName"`
+		CampusName            string     `json:"campusName"`
+		VerificationStatus    string     `json:"verificationStatus"`
+		TekronPassStatus      string     `json:"tekronPassStatus"`
+		AccommodationRequired bool       `json:"accommodationRequired"`
+		AccommodationStatus   string     `json:"accommodationStatus"`
+		TravelStatus          string     `json:"travelStatus"`
+		ShowcaseOptIn         bool       `json:"showcaseOptIn"`
+		EmergencyContactName  string     `json:"emergencyContactName"`
+		EmergencyContactPhone string     `json:"emergencyContactPhone"`
+		ArrivalMode           string     `json:"arrivalMode"`
+		ArrivalAt             *time.Time `json:"arrivalAt"`
+		DepartureAt           *time.Time `json:"departureAt"`
 		Documents             []struct {
 			Name string `json:"name"`
 			URL  string `json:"url"`
@@ -1987,7 +1992,7 @@ func (h *Handler) listWinnerLogistics(w http.ResponseWriter, r *http.Request) {
 		}
 		rows, qErr := tx.Query(ctx, `
 			SELECT wl.team_id, t.name, c.display_name, wl.verification_status, wl.tekron_pass_status,
-			       wl.accommodation_required, wl.accommodation_status, wl.travel_status, wl.showcase_opt_in,coalesce((SELECT jsonb_agg(jsonb_build_object('name',d.verified_full_name,'url',d.id_doc_url)) FROM hackathon_winner_member_docs d WHERE d.logistics_id=wl.id),'[]'::jsonb)
+			       wl.accommodation_required, wl.accommodation_status, wl.travel_status, wl.showcase_opt_in,coalesce(wl.emergency_contact_name,''),coalesce(wl.emergency_contact_phone,''),coalesce(wl.arrival_mode,''),wl.arrival_at,wl.departure_at,coalesce((SELECT jsonb_agg(jsonb_build_object('name',d.verified_full_name,'url',d.id_doc_url)) FROM hackathon_winner_member_docs d WHERE d.logistics_id=wl.id),'[]'::jsonb)
 			FROM hackathon_winner_logistics wl
 			JOIN teams t ON t.id = wl.team_id
 			JOIN hackathon_campuses c ON c.id = wl.campus_id
@@ -2000,7 +2005,7 @@ func (h *Handler) listWinnerLogistics(w http.ResponseWriter, r *http.Request) {
 		defer rows.Close()
 		for rows.Next() {
 			var it rowDTO
-			if sErr := rows.Scan(&it.TeamID, &it.TeamName, &it.CampusName, &it.VerificationStatus, &it.TekronPassStatus, &it.AccommodationRequired, &it.AccommodationStatus, &it.TravelStatus, &it.ShowcaseOptIn, &it.Documents); sErr != nil {
+			if sErr := rows.Scan(&it.TeamID, &it.TeamName, &it.CampusName, &it.VerificationStatus, &it.TekronPassStatus, &it.AccommodationRequired, &it.AccommodationStatus, &it.TravelStatus, &it.ShowcaseOptIn, &it.EmergencyContactName, &it.EmergencyContactPhone, &it.ArrivalMode, &it.ArrivalAt, &it.DepartureAt, &it.Documents); sErr != nil {
 				return sErr
 			}
 			items = append(items, it)
@@ -2113,16 +2118,20 @@ func (h *Handler) listAppeals(w http.ResponseWriter, r *http.Request) {
 		if fErr != nil {
 			return fErr
 		}
-		if cErr := h.requireCap(ctx, tx, uid, festID, nil, festauthz.CapHackathonViewSubmits); cErr != nil {
-			return cErr
+		subj, err := festauthz.LoadSubject(ctx, tx, uid)
+		if err != nil {
+			return err
+		}
+		if !festauthz.CapabilitySnapshot(subj, festID)[string(festauthz.CapHackathonViewSubmits)] {
+			return httputil.Forbidden("No campus access")
 		}
 		rows, qErr := tx.Query(ctx, `
 			SELECT a.id, t.name, c.display_name, a.round, a.reason, a.status, COALESCE(a.resolution,''), a.created_at
 			FROM hackathon_appeals a
 			JOIN teams t ON t.id = a.team_id
 			JOIN hackathon_campuses c ON c.id = a.campus_id
-			WHERE c.edition_id = $1
-			ORDER BY a.created_at DESC
+			WHERE c.edition_id = $1 AND public.hackathon_scope(c.id,ARRAY['HEAD','CAMPUS_REP','FACULTY_COORDINATOR'])
+   ORDER BY a.created_at DESC
 		`, editionID)
 		if qErr != nil {
 			return qErr
@@ -2268,18 +2277,23 @@ func (h *Handler) listBroadcasts(w http.ResponseWriter, r *http.Request) {
 		SentAt         time.Time  `json:"sentAt"`
 	}
 	items := make([]bDTO, 0, 20)
-	err = database.WithUserContextTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
-		festID, fErr := h.loadEditionFest(ctx, tx, editionID)
-		if fErr != nil {
-			return fErr
+	var campus *uuid.UUID
+	if raw := r.URL.Query().Get("campusId"); raw != "" {
+		id, parseErr := uuid.Parse(raw)
+		if parseErr != nil {
+			httputil.HandleError(w, httputil.BadRequest("Invalid campus"))
+			return
 		}
-		if cErr := h.requireCap(ctx, tx, uid, festID, nil, festauthz.CapHackathonViewSubmits); cErr != nil {
-			return cErr
+		campus = &id
+	}
+	err = database.WithUserContextReadOnlyTx(ctx, h.pool, uid, func(tx pgx.Tx, _ *sqlc.Queries) error {
+		if err := h.authorizeBroadcast(ctx, tx, uid, editionID, campus); err != nil {
+			return err
 		}
 		rows, qErr := tx.Query(ctx, `
 			SELECT id, campus_id, audience, subject, body, recipient_count, sent_at
-			FROM hackathon_broadcasts WHERE edition_id = $1 ORDER BY sent_at DESC LIMIT 50
-		`, editionID)
+			FROM hackathon_broadcasts WHERE edition_id = $1 AND ($2::uuid IS NULL OR campus_id=$2 OR campus_id IS NULL) ORDER BY sent_at DESC LIMIT 50
+  `, editionID, campus)
 		if qErr != nil {
 			return qErr
 		}

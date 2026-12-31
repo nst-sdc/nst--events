@@ -76,9 +76,7 @@ test('remarks and pending edits stay with their team', () => {
       }}
     />,
   );
-  expect((view.getByRole('textbox') as HTMLTextAreaElement).value).toBe(
-    'Team B remark',
-  );
+  expect((view.getByRole('textbox') as HTMLTextAreaElement).value).toBe('Team B remark');
   fireEvent.blur(view.getByRole('textbox'));
   expect(props.onSaveField).toHaveBeenCalledTimes(1);
   expect(props.onSaveField).toHaveBeenCalledWith(item, {
@@ -88,21 +86,13 @@ test('remarks and pending edits stay with their team', () => {
 });
 test('submit waits for a complete, saved and eligible decision', () => {
   const v = render(<ScoreSheetDrawer {...props} savingField="impact" />);
-  const submit = () =>
-    v.getByRole('button', { name: 'Submit' }) as HTMLButtonElement;
+  const submit = () => v.getByRole('button', { name: 'Submit' }) as HTMLButtonElement;
   expect(submit().disabled).toBe(true);
   v.rerender(<ScoreSheetDrawer {...props} saveError="save failed" />);
   expect(submit().disabled).toBe(true);
-  v.rerender(
-    <ScoreSheetDrawer {...props} item={{ ...item, eligibilityPass: null }} />,
-  );
+  v.rerender(<ScoreSheetDrawer {...props} item={{ ...item, eligibilityPass: null }} />);
   expect(submit().disabled).toBe(true);
-  v.rerender(
-    <ScoreSheetDrawer
-      {...props}
-      item={{ ...item, scores: {}, weightedTotal: null }}
-    />,
-  );
+  v.rerender(<ScoreSheetDrawer {...props} item={{ ...item, scores: {}, weightedTotal: null }} />);
   expect(submit().disabled).toBe(true);
   v.rerender(<ScoreSheetDrawer {...props} />);
   expect(submit().disabled).toBe(false);
@@ -119,6 +109,29 @@ test('a successful score save cannot hide an unsaved remark', () => {
   v.rerender(<ScoreSheetDrawer {...props} item={newer} />);
   const submit = () => v.getByRole('button', { name: 'Submit' }) as HTMLButtonElement;
   expect(submit().disabled).toBe(true);
-  v.rerender(<ScoreSheetDrawer {...props} item={{ ...newer, overallComment: 'Check prototype' }} />);
+  v.rerender(
+    <ScoreSheetDrawer {...props} item={{ ...newer, overallComment: 'Check prototype' }} />,
+  );
   expect(submit().disabled).toBe(false);
+});
+
+test('judges can use the submitted video, slide deck and setup notes', () => {
+  const view = render(
+    <ScoreSheetDrawer
+      {...props}
+      item={{
+        ...item,
+        videoUrl: 'https://example.org/demo',
+        finalDeckUrl: 'https://example.org/slides',
+        setupInstructions: 'Run the example',
+      }}
+    />,
+  );
+  expect(view.getByRole('link', { name: 'Demo video' }).getAttribute('href')).toBe(
+    'https://example.org/demo',
+  );
+  expect(view.getByRole('link', { name: 'Final slides' }).getAttribute('href')).toBe(
+    'https://example.org/slides',
+  );
+  expect(view.getByText(/Run the example/)).toBeTruthy();
 });

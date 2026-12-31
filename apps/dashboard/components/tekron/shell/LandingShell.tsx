@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Menu, X } from 'lucide-react';
+import { TekronBrand } from './TekronBrand';
 import { TekronAuthButton } from '../TekronAuthButton';
 import { eras, useEra } from '../useEra';
 import ui from '../participant.module.css';
@@ -16,15 +17,6 @@ const links = [
   ['Leaderboard', '/tekron/leaderboards'],
   ['About', '/tekron#about'],
 ] as const;
-
-function Brand({ onClick }: { onClick?: () => void }) {
-  return (
-    <Link href="/tekron#home" onClick={onClick} className={s.brand} aria-label="Tekron home">
-      <span aria-hidden="true" />
-      Tekron
-    </Link>
-  );
-}
 
 export function LandingShell({
   children,
@@ -107,7 +99,7 @@ export function LandingShell({
       </a>
       <header ref={header} className={s.header} data-solid={scrolled || open}>
         <div className={s.bar}>
-          <Brand onClick={() => setOpen(false)} />
+          <TekronBrand onClick={() => setOpen(false)} />
           <nav aria-label="Tekron primary navigation">{menu}</nav>
           <div className={s.access}>
             <Link href="/tekron/me" className={s.portal}>
@@ -160,7 +152,7 @@ export function LandingShell({
       )}
       <footer className={s.footer}>
         <div className={s.inner}>
-          <Brand />
+          <TekronBrand />
           <nav aria-label="Tekron footer navigation">
             {menu}
             {more}

@@ -71,11 +71,21 @@ type Props = {
   record?: Submission;
   locked: string;
   complete: boolean;
+  needsBrief: boolean;
   busy: boolean;
   deadline?: string | null;
   onSave: (payload: Record<string, string | string[]>, submit: boolean) => Promise<boolean>;
 };
-export function SubmissionForm({ final, record, locked, complete, busy, deadline, onSave }: Props) {
+export function SubmissionForm({
+  final,
+  record,
+  locked,
+  complete,
+  needsBrief,
+  busy,
+  deadline,
+  onSave,
+}: Props) {
   const fields = final ? project : pitch;
   const [edits, edit] = useState<Record<string, string>>({});
   const [review, setReview] = useState(false);
@@ -193,6 +203,11 @@ export function SubmissionForm({ final, record, locked, complete, busy, deadline
       )}
       {!locked && (
         <>
+          {needsBrief && (
+            <p className={s.warn}>
+              Choose a brief in Problems before submitting. You can still save a draft.
+            </p>
+          )}
           {!complete && <p className={s.warn}>Complete your team roster before submitting.</p>}
           {invalid.length > 0 && (
             <p className={s.hint}>
@@ -202,7 +217,8 @@ export function SubmissionForm({ final, record, locked, complete, busy, deadline
           )}
           {review && (
             <p className={s.warn}>
-              Check every link. Confirming locks this submission for the team.
+              Open each link in a private window to check judge access. Confirming locks your
+              submission and any selected brief.
             </p>
           )}
           <div className={s.actions}>
@@ -217,13 +233,19 @@ export function SubmissionForm({ final, record, locked, complete, busy, deadline
             )}
             <button
               className={s.primary}
-              disabled={busy || !complete || !!invalid.length || changed}
-              onClick={() => (review ? void save(true) : setReview(true))}
+              disabled={busy || needsBrief || !complete || !!invalid.length || changed}
+              onClick={() => {
+                if (review) void save(true);
+                else {
+                  setVersion(record?.version ?? 0);
+                  setReview(true);
+                }
+              }}
             >
               <Send size={16} />
               {review ? 'Confirm submission' : 'Review submission'}
             </button>
-            {version !== null && !review && <small>Unsaved changes</small>}
+            {Object.keys(edits).length > 0 && !review && <small>Unsaved changes</small>}
           </div>
         </>
       )}

@@ -44,6 +44,7 @@ export interface CampusOverview {
   shortlistedCount: number;
   r2ConfirmedCount: number;
   checkedInCount: number;
+  attendees?: number;
   finalSubmitted: number;
   openEscalations: number;
   openMentorRequests: number;
@@ -74,6 +75,8 @@ export interface SubRow {
   demoUrl: string;
   problemSummary: string;
   isLate: boolean;
+  canExtend?: boolean;
+  lateAllowedUntil?: string | null;
   submittedAt: string | null;
 }
 
@@ -125,6 +128,11 @@ export interface WinnerRow {
   accommodationStatus: string;
   travelStatus: string;
   showcaseOptIn: boolean;
+  emergencyContactName?: string;
+  emergencyContactPhone?: string;
+  arrivalMode?: string;
+  arrivalAt?: string | null;
+  departureAt?: string | null;
   documents?: Array<{ name: string; url: string }>;
 }
 

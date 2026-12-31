@@ -47,7 +47,7 @@ func submissionDeadline(s HackathonSchedule) *time.Time {
 	deadline := s.HackathonEndsAt
 	if s.CurrentPhase == "HACKING" || s.CurrentPhase == "FINAL_SUBMISSION" {
 		if s.PhaseEndsAt != nil && (deadline == nil || s.PhaseEndsAt.Before(*deadline)) {
-			return s.PhaseEndsAt
+			deadline = s.PhaseEndsAt
 		}
 	}
 	if s.HackathonStartsAt != nil {

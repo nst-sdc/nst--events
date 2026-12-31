@@ -17,6 +17,7 @@ import {
   Clock3,
   MapPin,
 } from 'lucide-react';
+import { TekronBrand } from '@/components/tekron/shell/TekronBrand';
 import { publicRead, watchSchedule } from './refresh';
 import type { TekronEventSummary } from '@/components/tekron/RegisterPanel';
 import {
@@ -296,15 +297,7 @@ export default function Hackathon() {
       </a>
       <header className={s.header}>
         <div className={s.inner}>
-          <Link href="/tekron" aria-label="Tekron home" className={s.brand}>
-            <svg viewBox="0 0 42 36" width="35" aria-hidden="true">
-              <path
-                fill="currentColor"
-                d="M7 1h35l-5 8H2zm-5 12h18L7 35H0l9-15H0zm22 0h11l-4 7h-4l-9 15h-8z"
-              />
-            </svg>
-            TEKRON <small>3.0</small>
-          </Link>
+          <TekronBrand />
           <nav aria-label="Hackathon">
             <a href="#register">Registration</a>
             {!archived && <a href="#brief">Challenge</a>}

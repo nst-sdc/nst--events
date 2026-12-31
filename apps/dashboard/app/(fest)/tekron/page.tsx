@@ -1,10 +1,11 @@
+import { tekronEmblem } from '@/components/tekron/shell/TekronBrand';
 import TekronLanding from './TekronLanding';
 import { loadPublicSection } from './loadPublicSection';
 
 export const metadata = {
   title: { absolute: 'Tekron 3.0 — A Journey Through Time | Newton School of Technology' },
   alternates: { canonical: '/tekron' },
-  icons: { icon: '/tekron/emblem.webp' },
+  icons: { icon: tekronEmblem },
 };
 
 export const revalidate = 30;

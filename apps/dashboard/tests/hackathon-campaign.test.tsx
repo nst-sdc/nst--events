@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import Hackathon from '../app/(fest)/tekron/hackathon/Hackathon';
+import { metadata as hackathonMetadata } from '../app/(fest)/tekron/hackathon/page';
+import { metadata as landingMetadata } from '../app/(fest)/tekron/page';
 import {
   campaign,
   campuses,
@@ -47,6 +49,17 @@ it('uses the full seven calendar days in IST', () => {
   expect(eventFor({ ...edition, status: 'DRAFT' }, campuses[0], start)).toBeUndefined();
   expect(eventFor(edition, campuses[1], start)).toBeUndefined();
   expect(campuses.map((c) => c.key)).toEqual(['ru', 'pune', 'bangalore', 'hyderabad']);
+});
+it('links the hackathon header to Tekron home using the same emblem and tab icon', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response(null, { status: 404 })),
+  );
+  render(<Hackathon />);
+  const home = await screen.findByRole('link', { name: 'Tekron home' });
+  expect(home.getAttribute('href')).toBe('/tekron#home');
+  expect(home.querySelector('img')?.getAttribute('src')).toBe(landingMetadata.icons.icon);
+  expect(hackathonMetadata.icons).toEqual(landingMetadata.icons);
 });
 it('keeps unknown dates, countdown and sample briefs off the page', async () => {
   vi.stubGlobal(

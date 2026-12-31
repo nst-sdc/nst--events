@@ -128,22 +128,17 @@ export function journey(d: MyHackathon, now: number) {
   const registration = early && now >= at(d.regOpensAt) && now < at(d.regClosesAt);
   const pitchEnd =
     at(pitch?.lateAllowedUntil) > at(d.r1ClosesAt) ? pitch!.lateAllowedUntil : d.r1ClosesAt;
-  const phaseEndMs = at(d.phaseEndsAt);
-  const hackEndMs = at(d.hackathonEndsAt);
-  const cutoff =
-    Number.isFinite(phaseEndMs) && Number.isFinite(hackEndMs)
-      ? phaseEndMs < hackEndMs
-        ? d.phaseEndsAt
-        : d.hackathonEndsAt
-      : Number.isFinite(phaseEndMs)
-        ? d.phaseEndsAt
-        : d.hackathonEndsAt;
-  const cutoffMs = at(cutoff);
-  const extMs = at(project?.lateAllowedUntil);
+  // A briefing timer is not the upload deadline. Older editions may have a longer campus day.
+  const deadlines = [at(d.hackathonEndsAt), at(d.hackathonStartsAt) + 510 * 60_000];
+  if (building) deadlines.push(at(d.phaseEndsAt));
+  const cutoff = Math.min(...deadlines.filter(Number.isFinite));
+  const extension = at(project?.lateAllowedUntil);
   const projectEnd =
-    Number.isFinite(extMs) && (!Number.isFinite(cutoffMs) || extMs > cutoffMs)
-      ? project!.lateAllowedUntil
-      : cutoff;
+    Number.isFinite(extension) && extension > cutoff
+      ? project?.lateAllowedUntil
+      : Number.isFinite(cutoff)
+        ? new Date(cutoff).toISOString()
+        : null;
   const pitchOpen =
     early &&
     ['FORMING', 'REGISTERED'].includes(status) &&
@@ -178,8 +173,10 @@ export function journey(d: MyHackathon, now: number) {
   const canChoose =
     d.isLeader &&
     !d.psLocked &&
-    status !== 'DISQUALIFIED' &&
-    (early || (finalist && ['CHECKIN', 'OPENING', 'PS_BRIEFING', 'HACKING'].includes(phase))) &&
+    ((early && ['FORMING', 'REGISTERED'].includes(status)) ||
+      (['R2_CONFIRMED', 'R2_CHECKED_IN'].includes(status) &&
+        ['CHECKIN', 'OPENING', 'PS_BRIEFING', 'HACKING', 'FINAL_SUBMISSION'].includes(phase))) &&
+    (!pitch || pitch.status === 'DRAFT' || !d.problemStatementId) &&
     (!project || project.status === 'DRAFT');
   function step(
     title: string,

@@ -1,3 +1,4 @@
+import { tekronEmblem } from '@/components/tekron/shell/TekronBrand';
 import type { Metadata } from 'next';
 import Hackathon from './Hackathon';
 
@@ -19,6 +20,7 @@ export const metadata: Metadata = {
   title,
   description,
   alternates: { canonical: url },
+  icons: { icon: tekronEmblem },
   openGraph: { title, description, url, images, type: 'website' },
   twitter: { card: 'summary_large_image', title, description, images },
 };

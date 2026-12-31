@@ -326,12 +326,14 @@ export default function StaffHackathonCommandCenter() {
               setProblems((data?.problemStatements as ProblemStatement[]) ?? []);
           }),
         );
-        if (tab === 'comms') {
+        if (tab === 'comms' && canBroadcast && selectedCampusId) {
           jobs.push(
-            read(`/v1/staff/hackathons/${editionId}/broadcasts`).then((data) => {
-              if (!controller.signal.aborted)
-                setBroadcasts((data?.broadcasts as BroadcastRow[]) ?? []);
-            }),
+            read(`/v1/staff/hackathons/${editionId}/broadcasts?campusId=${selectedCampusId}`).then(
+              (data) => {
+                if (!controller.signal.aborted)
+                  setBroadcasts((data?.broadcasts as BroadcastRow[]) ?? []);
+              },
+            ),
           );
         }
       }
@@ -351,6 +353,7 @@ export default function StaffHackathonCommandCenter() {
     canManageMeals,
     canManageEdition,
     canWinnerLogistics,
+    canBroadcast,
   ]);
 
   useEffect(() => {
@@ -604,18 +607,25 @@ export default function StaffHackathonCommandCenter() {
   };
 
   const grantLateOverride = async (subId: string) => {
+    const reason = window
+      .prompt(
+        'Why does this draft need 30 extra minutes? The extension starts at the deadline or now, whichever is later.',
+      )
+      ?.trim();
+    if (!reason) return;
     const res = await tekronFetch(
       `/v1/staff/hackathons/${editionId}/campuses/${selectedCampusId}/submissions/${subId}/late-override`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason: 'Approved by Command Center' }),
+        body: JSON.stringify({ reason }),
       },
     );
     if (res.ok) {
       flash('Late submission override granted.', null);
       await loadTabData();
-    } else flash(null, 'Failed to grant late override.');
+    } else
+      flash(null, (await res.json().catch(() => ({}))).detail || 'Failed to grant late override.');
   };
 
   const setPhase = (phase: string) => {
@@ -702,9 +712,13 @@ export default function StaffHackathonCommandCenter() {
   };
 
   const autoAssign = async () => {
-    const res = await tekronFetch(`/v1/staff/hackathons/${editionId}/assign-teams/${judgeRound}`, {
-      method: 'POST',
-    });
+    if (!selectedCampusId) return flash(null, 'Choose a campus first.');
+    const res = await tekronFetch(
+      `/v1/staff/hackathons/${editionId}/assign-teams/${judgeRound}?campusId=${encodeURIComponent(selectedCampusId)}`,
+      {
+        method: 'POST',
+      },
+    );
     if (res.ok) {
       const j = await res.json();
       flash(
@@ -791,7 +805,11 @@ export default function StaffHackathonCommandCenter() {
     const res = await tekronFetch(`/v1/staff/hackathons/${editionId}/problem-statements`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...psForm, sortOrder: problems.length + 1 }),
+      body: JSON.stringify(
+        problems.some((p) => p.code === psForm.code.trim())
+          ? psForm
+          : { ...psForm, sortOrder: problems.length + 1 },
+      ),
     });
     if (res.ok) {
       flash(`Saved ${psForm.code}.`, null);
@@ -934,7 +952,7 @@ export default function StaffHackathonCommandCenter() {
             ['Total Teams', totals.teams, 'text-white'],
             ['R1 Submitted', totals.r1, 'text-indigo-300'],
             ['Shortlisted', totals.shortlisted, 'text-violet-300'],
-            ['Checked In', totals.checkedIn, 'text-emerald-300'],
+            ['Teams checked in', totals.checkedIn, 'text-emerald-300'],
             ['Mentor Queue', totals.mentors, 'text-cyan-300'],
             [
               'Escalations',
@@ -969,7 +987,11 @@ export default function StaffHackathonCommandCenter() {
 
       {/* Edition / Campus Setup if empty */}
       {editionId && tab === 'overview' && (
-        <AutomationBanner editionId={editionId} canToggle={canManageEdition} />
+        <AutomationBanner
+          key={JSON.stringify(selectedEdition)}
+          editionId={editionId}
+          canToggle={canManageEdition}
+        />
       )}
       {editionId && canManageEdition && tab === 'overview' && (
         <button className="text-sm text-indigo-300" onClick={() => setShowNew(!showNew)}>
@@ -1070,7 +1092,10 @@ export default function StaffHackathonCommandCenter() {
                     Shortlisted: <strong className="text-zinc-200">{c.shortlistedCount}</strong>
                   </span>
                   <span>
-                    In: <strong className="text-emerald-300">{c.checkedInCount}</strong>
+                    Present:{' '}
+                    <strong className="text-emerald-300">
+                      {c.checkedInCount} teams · {c.attendees ?? '—'} people
+                    </strong>
                   </span>
                   {c.openEscalations > 0 && (
                     <span className="font-semibold text-rose-400">{c.openEscalations} alert</span>
@@ -1249,7 +1274,7 @@ export default function StaffHackathonCommandCenter() {
                     'bg-emerald-500',
                   ],
                   [
-                    'Checked In (12-Hr)',
+                    'Teams with ≥1 check-in',
                     activeCampus.checkedInCount,
                     Math.max(activeCampus.shortlistedCount, 1),
                     'bg-teal-400',
@@ -1412,7 +1437,7 @@ export default function StaffHackathonCommandCenter() {
                   Shortlist seats including direct entry{' '}
                   <input
                     type="number"
-                    min={1}
+                    min={activeCampus?.directEntryCount ? 2 : 1}
                     max={50}
                     className="w-16 rounded bg-zinc-950 p-2"
                     value={newCampus.seats}
@@ -1639,6 +1664,7 @@ export default function StaffHackathonCommandCenter() {
                           )}
                         {canDirectEntry &&
                           !activeCampus?.directEntryCount &&
+                          (activeCampus?.shortlistTargetMax ?? 15) > 1 &&
                           ['REGISTERED', 'FORMING'].includes(t.trackStatus) && (
                             <button
                               type="button"
@@ -1667,7 +1693,7 @@ export default function StaffHackathonCommandCenter() {
           subs={subs}
           subRound={subRound}
           onRound={(round) => switchStage('submissions', round)}
-          canManageEdition={canManageEdition}
+          canManageEdition={canManageEdition || !!caps['hackathon.manage_campus']}
           grantLateOverride={grantLateOverride}
         />
       )}
@@ -1739,6 +1765,60 @@ export default function StaffHackathonCommandCenter() {
         </>
       )}
 
+      {tab === 'hackday' &&
+        canManageEdition &&
+        selectedEdition?.status === 'ACTIVE' &&
+        activeCampus &&
+        [
+          'REGISTRATION',
+          'R1_SUBMISSION',
+          'R1_EVAL',
+          'SHORTLISTED',
+          'HACKING',
+          'FINAL_SUBMISSION',
+          'DEMOS',
+          'JUDGING',
+        ].includes(activeCampus.currentPhase) && (
+          <details className="rounded-xl border border-amber-500/40 p-4">
+            <summary className="cursor-pointer text-sm text-amber-200">
+              Close {activeCampus.displayName} without a winner
+            </summary>
+            <p className="my-3 text-sm">
+              For an expired round with no qualifying entries or no accepted invitations. This
+              permanently ends competition at this campus. Check direct entries, extensions and
+              appeals first.
+            </p>
+            <form
+              key={activeCampus.id}
+              className="flex flex-wrap gap-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const noAwardReason = String(new FormData(e.currentTarget).get('reason')).trim();
+                if (
+                  window.confirm(
+                    'End ' + activeCampus.displayName + ' without an award? This cannot be undone.',
+                  )
+                )
+                  void runAction(
+                    '/campuses/' + activeCampus.id + '/phase',
+                    { expectedPhase: activeCampus.currentPhase, phase: 'COMPLETED', noAwardReason },
+                    'Campus closed without award',
+                  );
+              }}
+            >
+              <input
+                className="grow rounded bg-zinc-950 p-2"
+                name="reason"
+                required
+                minLength={10}
+                maxLength={500}
+                aria-label="Reason for no award"
+                placeholder="Reason for closing without an award"
+              />
+              <button className="rounded border px-3 py-2">Review closure</button>
+            </form>
+          </details>
+        )}
       {/* TAB: 12-HR HACK DAY */}
       {tab === 'hackday' && (
         <HackDayPanel
@@ -1829,6 +1909,7 @@ export default function StaffHackathonCommandCenter() {
           {canBroadcast && activeCampus && (
             <BroadcastComposer
               key={editionId + activeCampus.id}
+              canSendAll={canManageEdition}
               edition={editionId}
               campus={activeCampus}
               history={broadcasts}
@@ -1975,7 +2056,7 @@ export default function StaffHackathonCommandCenter() {
         title={pendingPhase ? `Start ${pendingPhase.replaceAll('_', ' ')}?` : 'Start phase?'}
         description={
           pendingPhase && activeCampus
-            ? `Advance ${activeCampus.displayName} to ${pendingPhase.replaceAll('_', ' ')}? ${pendingPhase === 'HACKING' ? 'Development and upload share an 8½-hour window ending no later than ' + toLocalInput(activeCampus.hackathonEndsAt).replace('T', ' ') + ' IST.' : pendingPhase === 'FINAL_SUBMISSION' ? 'The build deadline stays in force.' : 'The previous phase will close.'}`
+            ? `Advance ${activeCampus.displayName} to ${pendingPhase.replaceAll('_', ' ')}? ${pendingPhase === 'PS_BRIEFING' ? 'Confirm the briefing is complete. Automation may start the build at the scheduled time.' : pendingPhase === 'HACKING' ? 'Development and upload share an 8½-hour window ending no later than ' + toLocalInput(activeCampus.hackathonEndsAt).replace('T', ' ') + ' IST.' : pendingPhase === 'FINAL_SUBMISSION' ? 'The build deadline stays in force.' : 'The previous phase will close.'}`
             : ''
         }
         confirmLabel="Start phase"

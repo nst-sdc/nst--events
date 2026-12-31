@@ -63,12 +63,15 @@ const team: MyHackathon = {
   })),
   submissions: [],
 };
-function mount(changes: Partial<MyHackathon> = {}) {
+function mount(
+  changes: Partial<MyHackathon> = {},
+  problemStatements: { id: string; title: string }[] = [],
+) {
   history.replaceState(null, '', '/?edition=' + campaign);
   const db = { ...team, ...changes };
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () => Response.json({ problemStatements: [] })),
+    vi.fn(async () => Response.json({ problemStatements })),
   );
   fetchMock.mockImplementation(async (path, opts) => {
     if (path.startsWith('/v1/me/')) return Response.json(db);
@@ -84,15 +87,15 @@ function mount(changes: Partial<MyHackathon> = {}) {
         db.submissions = [
           {
             ...JSON.parse(opts.body as string),
-            round: 'ROUND_1_PPT',
+            round: path.endsWith('ROUND_2_FINAL') ? 'ROUND_2_FINAL' : 'ROUND_1_PPT',
             id: 'receipt-1',
             status: 'DRAFT',
-            version: 1,
+            version: JSON.parse(opts.body as string).version + 1,
           },
         ];
       else db.submissions = [{ ...db.submissions[0], status: 'SUBMITTED', submittedAt: time(0) }];
     }
-    return Response.json({ ok: true });
+    return Response.json({ ok: true, version: db.submissions[0]?.version });
   });
   render(<Hub />);
   return db;
@@ -161,6 +164,11 @@ it('keeps local edits on refresh and across tabs, then saves, submits and displa
       .filter(([url]) => url.includes('/submissions/'))
       .map(([, init]) => init?.method),
   ).toEqual(['PUT', 'POST']);
+  expect(
+    fetchMock.mock.calls
+      .filter(([url]) => url.includes('/submissions/'))
+      .map(([, init]) => JSON.parse(init?.body as string).version),
+  ).toEqual([0, 1]);
   expect(within(screen.getByRole('complementary')).getByText('receipt-1')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Save draft' })).toBeNull();
 });
@@ -232,4 +240,64 @@ it('keeps final submission open during a late extension even if phaseEndsAt is m
   });
   await screen.findByLabelText(/Repository link/);
   expect(screen.getByRole('button', { name: 'Review submission' })).toBeTruthy();
+});
+
+it('keeps drafting available when a published brief still needs to be selected', async () => {
+  mount({}, [{ id: 'p', title: 'Access' }]);
+  await screen.findByText(/Choose a brief in Problems/);
+  expect((screen.getByRole('button', { name: 'Save draft' }) as HTMLButtonElement).disabled).toBe(
+    false,
+  );
+  expect(
+    (screen.getByRole('button', { name: 'Review submission' }) as HTMLButtonElement).disabled,
+  ).toBe(true);
+});
+it('locks a submitted pitch choice but lets finalists choose a later published brief', () => {
+  const finalist: MyHackathon = {
+    ...team,
+    currentPhase: 'HACKING',
+    trackStatus: 'R2_CONFIRMED',
+    submissions: [{ round: 'ROUND_1_PPT', status: 'SUBMITTED' } as Submission],
+  };
+  expect(journey({ ...finalist, problemStatementId: 'selected' }, Date.now()).canChoose).toBe(
+    false,
+  );
+  expect(journey(finalist, Date.now()).canChoose).toBe(true);
+});
+
+it('keeps the final upload cap even with a longer campus day and timer', () => {
+  const record = {
+    ...team,
+    currentPhase: 'HACKING',
+    trackStatus: 'R2_CHECKED_IN',
+    hackathonEndsAt: time(20),
+    phaseEndsAt: time(18),
+    members: team.members.map((m) => ({ ...m, checkedIn: true })),
+  };
+  expect(journey(record, Date.parse(time(16))).projectOpen).toBe(true);
+  expect(journey(record, Date.parse(time(17))).projectOpen).toBe(false);
+});
+it('submits the exact saved version of an existing final project', async () => {
+  mount({
+    currentPhase: 'HACKING',
+    serverTime: time(10),
+    trackStatus: 'R2_CHECKED_IN',
+    members: team.members.map((m) => ({ ...m, checkedIn: true })),
+    submissions: [
+      {
+        round: 'ROUND_2_FINAL',
+        status: 'DRAFT',
+        version: 4,
+        repoUrl: 'https://example.org/code',
+      } as Submission,
+    ],
+  });
+  fireEvent.click(await screen.findByRole('button', { name: 'Review submission' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm submission' }));
+  await screen.findByText('Submission received.');
+  expect(
+    fetchMock.mock.calls
+      .filter(([url]) => url.includes('/submissions/ROUND_2_FINAL'))
+      .map(([, init]) => JSON.parse(init?.body as string).version),
+  ).toEqual([4, 5]);
 });

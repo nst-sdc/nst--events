@@ -14,12 +14,19 @@ const audiences = {
   WINNERS: 'Winners',
 };
 type Props = {
+  canSendAll?: boolean;
   edition: string;
   campus: { id: string; displayName: string };
   history: BroadcastRow[];
   refresh: () => Promise<void>;
 };
-export function BroadcastComposer({ edition, campus, history, refresh }: Props) {
+export function BroadcastComposer({
+  edition,
+  campus,
+  history,
+  refresh,
+  canSendAll = false,
+}: Props) {
   const path = '/v1/staff/hackathons/' + encodeURIComponent(edition) + '/broadcasts';
   const [audience, setAudience] = useState<keyof typeof audiences>('NO_PPT_YET');
   const [all, setAll] = useState(false);
@@ -105,10 +112,12 @@ export function BroadcastComposer({ edition, campus, history, refresh }: Props) 
             ))}
           </select>
         </label>
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />
-          Include all campuses
-        </label>
+        {canSendAll && (
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />
+            Include all campuses
+          </label>
+        )}
         <p className="text-sm text-zinc-300">Sending to {scope}</p>
         <input
           className={field}

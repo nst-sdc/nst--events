@@ -93,6 +93,7 @@ it('previews the audience and reuses a single broadcast key after a lost respons
       refresh={refresh}
     />,
   );
+  expect(screen.queryByText('Include all campuses')).toBeNull();
   fireEvent.change(screen.getByLabelText('Subject'), { target: { value: 'Reminder' } });
   fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Upload today' } });
   for (const expected of [/Confirmation unavailable/, /Queued for 7/]) {
@@ -160,9 +161,9 @@ it('reviews the currently selected round after promoting a shortlist', async () 
   expect((screen.getByLabelText('Teams to promote') as HTMLInputElement).disabled).toBe(true);
   fireEvent.click(screen.getByText('Assign campus final judges'));
   await waitFor(() =>
-    expect(request.mock.calls.some(([url]) => url.endsWith('/assign-teams/ROUND_2_FINAL'))).toBe(
-      true,
-    ),
+    expect(
+      request.mock.calls.some(([url]) => url.endsWith('/assign-teams/ROUND_2_FINAL?campusId=pune')),
+    ).toBe(true),
   );
   fireEvent.click(screen.getByText('Round 1 (PPT)'));
   expect(screen.getByText('Promote Top 15')).toBeTruthy();

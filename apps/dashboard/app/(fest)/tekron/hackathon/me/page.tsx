@@ -342,15 +342,19 @@ function Hub({
         record={record}
         locked={locked}
         complete={j.complete}
+        needsBrief={!!problems?.length && !chosen}
         busy={!canWrite}
         deadline={final ? j.projectEnd : j.pitchEnd}
         onSave={(payload, submit) =>
           act(
             async () => {
-              await request(path, 'PUT', payload);
+              const saved = await request(path, 'PUT', {
+                ...payload,
+                version: record?.version ?? 0,
+              });
               if (submit) {
                 try {
-                  await request(path + '/submit', 'POST');
+                  await request(path + '/submit', 'POST', { version: saved.version });
                 } catch (e) {
                   await refresh();
                   throw Error(
@@ -570,7 +574,7 @@ function Hub({
                 <>
                   <p>
                     {j.canChoose
-                      ? 'Choose one brief for your team.'
+                      ? 'Choose one brief for your team. Submitting locks your choice.'
                       : d.isLeader
                         ? 'Selection is locked.'
                         : 'Your team leader selects the problem.'}
@@ -628,9 +632,7 @@ function Hub({
                   <Clock3 />
                   <div>
                     <strong>Development and upload</strong>
-                    <p>
-                      {range(d.hackathonStartsAt, j.building ? j.projectEnd : d.hackathonEndsAt)}
-                    </p>
+                    <p>{range(d.hackathonStartsAt, j.projectEnd)}</p>
                   </div>
                 </div>
                 <div className={s.member}>
@@ -872,7 +874,11 @@ function Hub({
             {(
               [
                 ['team', 'Roster complete', j.complete],
-                ['problems', 'Problem selected', !!chosen],
+                [
+                  'problems',
+                  problems?.length ? 'Problem selected' : 'No brief required yet',
+                  !!chosen || problems?.length === 0,
+                ],
                 ['pitch', 'Pitch submitted', !!j.pitch?.submittedAt],
                 ['live', 'Checked in', j.checked],
                 ['project', 'Project submitted', !!j.project?.submittedAt],
@@ -899,7 +905,7 @@ function Hub({
                 ['RSVP deadline', d.r2ConfirmBy],
                 ['Campus event', d.eventStartsAt],
                 ['Build starts', d.hackathonStartsAt],
-                ['Upload closes', j.building ? j.projectEnd : d.hackathonEndsAt],
+                ['Upload closes', j.projectEnd],
                 ['Demo', d.demoStartsAt],
                 ['Event ends', d.eventEndsAt],
                 ['Winner documents', d.logisticsCutoffAt],

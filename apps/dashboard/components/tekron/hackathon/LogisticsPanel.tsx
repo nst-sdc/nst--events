@@ -50,6 +50,35 @@ export function LogisticsPanel({
                 <tr key={w.teamId}>
                   <td className="px-4 py-2.5 font-semibold text-white">
                     {w.teamName}
+                    {canWinnerLogistics && (
+                      <details className="mt-2 text-sm font-normal">
+                        <summary className="cursor-pointer">Travel and emergency contact</summary>
+                        <p>
+                          {w.emergencyContactName || 'No emergency contact'}{' '}
+                          {w.emergencyContactPhone}
+                        </p>
+                        <p>Arriving by {w.arrivalMode || 'unspecified transport'}</p>
+                        {w.arrivalAt && (
+                          <p>
+                            Arrival{' '}
+                            {new Date(w.arrivalAt).toLocaleString('en-IN', {
+                              timeZone: 'Asia/Kolkata',
+                            })}{' '}
+                            IST
+                          </p>
+                        )}
+                        {w.departureAt && (
+                          <p>
+                            Departure{' '}
+                            {new Date(w.departureAt).toLocaleString('en-IN', {
+                              timeZone: 'Asia/Kolkata',
+                            })}{' '}
+                            IST
+                          </p>
+                        )}
+                        <p>Showcase {w.showcaseOptIn ? 'requested' : 'not requested'}</p>
+                      </details>
+                    )}
                     {canWinnerLogistics &&
                       w.documents?.map((doc, i) =>
                         /^https:\/\//i.test(doc.url) ? (

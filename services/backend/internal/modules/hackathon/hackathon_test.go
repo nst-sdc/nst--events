@@ -57,6 +57,8 @@ func TestSubmissionWindow(t *testing.T) {
 		{"checked in", "ROUND_2_FINAL", submissionWindow{phase: "HACKING", status: "R2_CONFIRMED", checkedIn: true, closes: &after}, true},
 		{"direct entry still needs RSVP", "ROUND_2_FINAL", submissionWindow{phase: "FINAL_SUBMISSION", status: "BYPASSED_DIRECT", checkedIn: true}, false},
 		{"expired timer", "ROUND_2_FINAL", submissionWindow{phase: "HACKING", status: "R2_CHECKED_IN", checkedIn: true, closes: &before, allowLate: true}, false},
+		{"final extension after cutoff", "ROUND_2_FINAL", submissionWindow{phase: "FINAL_SUBMISSION", status: "R2_CONFIRMED", checkedIn: true, closes: &before, override: &after}, true},
+		{"final extension expires exactly on time", "ROUND_2_FINAL", submissionWindow{phase: "FINAL_SUBMISSION", status: "R2_CONFIRMED", checkedIn: true, closes: &before, override: &now}, false},
 		{"no edits during demos", "ROUND_2_FINAL", submissionWindow{phase: "DEMOS", status: "R2_CHECKED_IN", checkedIn: true, override: &after}, false},
 		{"unknown round", "INVALID", submissionWindow{phase: "HACKING", status: "R2_CHECKED_IN", checkedIn: true}, false},
 	} {

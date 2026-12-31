@@ -120,13 +120,22 @@ export function SubmissionsPanel({
                     </div>
                   </td>
                   <td className="px-4 py-3 text-right">
-                    {canManageEdition && (
+                    {s.lateAllowedUntil && s.status === 'DRAFT' && (
+                      <div>
+                        Extension until{' '}
+                        {new Date(s.lateAllowedUntil).toLocaleString('en-IN', {
+                          timeZone: 'Asia/Kolkata',
+                        })}{' '}
+                        IST
+                      </div>
+                    )}
+                    {canManageEdition && s.canExtend && s.status === 'DRAFT' && (
                       <button
                         type="button"
                         onClick={() => void grantLateOverride(s.id)}
                         className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/20"
                       >
-                        Late Override
+                        Grant 30 minutes
                       </button>
                     )}
                   </td>

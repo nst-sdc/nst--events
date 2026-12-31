@@ -22,6 +22,7 @@ interface MentorReq {
   tableLocation: string;
   status: string;
   mentorName: string;
+  mine: boolean;
   resolutionNote: string;
   createdAt: string;
 }
@@ -60,6 +61,7 @@ function Queue({
   campusId: string;
   setCampusId: (id: string) => void;
 }) {
+  const canReleaseOthers = !!useWorkspace()?.caps['hackathon.manage_campus'];
   const [requests, setRequests] = useState<MentorReq[]>([]);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'OPEN' | 'CLAIMED' | 'RESOLVED'>('ALL');
@@ -72,7 +74,9 @@ function Queue({
     setLoadingQueue(true);
     setQueueError(null);
     try {
-      const res = await tekronFetch(`/v1/staff/mentor/queue?campusId=${encodeURIComponent(campusId)}`);
+      const res = await tekronFetch(
+        `/v1/staff/mentor/queue?campusId=${encodeURIComponent(campusId)}`,
+      );
       if (!res.ok) {
         setQueueError(
           'Mentor queue is currently unavailable for this campus or your role is scoped elsewhere.',
@@ -93,13 +97,14 @@ function Queue({
     return () => clearTimeout(timer);
   }, [load]);
 
-  const act = async (id: string, action: 'claim' | 'resolve') => {
+  const act = async (id: string, action: 'claim' | 'resolve' | 'release') => {
     setBusyId(id);
     try {
       const response = await tekronFetch(`/v1/staff/mentor/requests/${id}/${action}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ resolutionNote: notes[id] ?? '' }),
+        body:
+          action === 'resolve' ? JSON.stringify({ resolutionNote: notes[id] ?? '' }) : undefined,
       });
       if (!response.ok) {
         const detail = await response.json().catch(() => null);
@@ -168,7 +173,12 @@ function Queue({
           tone={openCount > 0 ? 'warning' : 'neutral'}
           hint="Waiting for mentor"
         />
-        <StaffKpiCard label="In Progress" value={claimedCount} tone="info" hint="Currently claimed" />
+        <StaffKpiCard
+          label="In Progress"
+          value={claimedCount}
+          tone="info"
+          hint="Currently claimed"
+        />
         <StaffKpiCard label="Resolved" value={resolvedCount} tone="success" hint="Completed" />
       </section>
 
@@ -235,7 +245,10 @@ function Queue({
       ) : (
         <div className="space-y-3">
           {filtered.map((r) => (
-            <article key={r.id} className="rounded-lg border border-[var(--rule)] bg-[var(--sheet)] p-4">
+            <article
+              key={r.id}
+              className="rounded-lg border border-[var(--rule)] bg-[var(--sheet)] p-4"
+            >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
@@ -275,20 +288,34 @@ function Queue({
                       <Hand className="h-3.5 w-3.5" /> Claim
                     </button>
                   )}
-                  <input
-                    value={notes[r.id] ?? ''}
-                    onChange={(e) => setNotes({ ...notes, [r.id]: e.target.value })}
-                    placeholder="Optional resolution note…"
-                    className="flex-1 rounded-lg border border-[var(--rule)] bg-[var(--paper)] px-3 py-2 text-xs text-[var(--ink)]"
-                  />
-                  <button
-                    type="button"
-                    disabled={busyId === r.id}
-                    onClick={() => void act(r.id, 'resolve')}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/12 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5" /> Resolve
-                  </button>
+                  {['CLAIMED', 'IN_PROGRESS'].includes(r.status) &&
+                    (r.mine || canReleaseOthers) && (
+                      <button
+                        className="rounded border px-3 py-2"
+                        disabled={busyId === r.id}
+                        onClick={() => void act(r.id, 'release')}
+                      >
+                        Return to queue
+                      </button>
+                    )}
+                  {r.mine && (
+                    <>
+                      <input
+                        value={notes[r.id] ?? ''}
+                        onChange={(e) => setNotes({ ...notes, [r.id]: e.target.value })}
+                        placeholder="Optional resolution note…"
+                        className="flex-1 rounded-lg border border-[var(--rule)] bg-[var(--paper)] px-3 py-2 text-xs text-[var(--ink)]"
+                      />
+                      <button
+                        type="button"
+                        disabled={busyId === r.id}
+                        onClick={() => void act(r.id, 'resolve')}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/12 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Resolve
+                      </button>
+                    </>
+                  )}
                 </div>
               )}
             </article>
